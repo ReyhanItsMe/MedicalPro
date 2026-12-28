@@ -41,7 +41,7 @@ ADAPTIVE_XML = """<?xml version="1.0" encoding="utf-8"?>
 
 BACKGROUND_XML = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <!-- Merah utama PMI (token --color-pmi-600 di DESIGN.md §2.1) -->
+  <!-- Merah utama PMI, sesuai token pmi-600 di DESIGN.md bagian 2.1 -->
   <color name="ic_launcher_background">#C8102E</color>
 </resources>
 """
