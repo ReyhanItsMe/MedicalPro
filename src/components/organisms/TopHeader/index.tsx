@@ -1,0 +1,90 @@
+import { DatabaseBackup, QrCode } from 'lucide-react'
+import { Avatar } from '@/components/atoms/Avatar'
+import { Button } from '@/components/atoms/Button'
+import { Icon } from '@/components/atoms/Icon'
+import { ConnectionPill, useConnection } from '@/components/molecules/ConnectionPill'
+import { cx, daysUntil } from '@/lib/format'
+import { useApp } from '@/stores/app'
+import { go, openNetwork, useUi, type Page } from '@/stores/ui'
+
+const TITLES: Record<Page, [string, string]> = {
+  dashboard: ['Beranda & Statistik', 'Ringkasan operasional UKS'],
+  patients: ['Pasien & Berobat', 'Layanan kunjungan dan istirahat'],
+  inventory: ['Inventaris', 'Obat, alat P3K & bahan habis pakai'],
+  duty: ['Jaga & Presensi', 'Jadwal relawan, absensi QR & sanksi'],
+  cash: ['Kas & RAB', 'Buku kas dan rencana anggaran biaya'],
+  settings: ['Pengaturan', 'Profil sekolah, kelas, jaringan & backup'],
+}
+
+export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
+  const page = useUi((s) => s.page)
+  const boot = useApp((s) => s.boot)
+  const status = useApp((s) => s.status)
+  const conn = useConnection()
+  const [title, sub] = TITLES[page]
+
+  const last = boot?.settings.last_backup_at
+  const interval = boot?.settings.backup_interval_days ?? 7
+  const backupDue =
+    status?.mode === 'host' && (!last || -daysUntil(last) >= interval)
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-border-subtle bg-bg-canvas/90 pt-safe backdrop-blur-md">
+      <div className="flex h-14 items-center justify-between gap-3 px-4 lg:h-[60px] lg:px-6">
+        <div className="min-w-0">
+          <h1 className="truncate text-h2 lg:text-h1">{title}</h1>
+          <p className="hidden truncate text-caption font-normal text-text-secondary lg:block">{sub}</p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {backupDue && (
+            <button
+              type="button"
+              onClick={() => go('settings', 'backup')}
+              aria-label="Pengingat backup data"
+              className="relative grid size-11 place-items-center rounded-md bg-warning-soft text-warning transition-colors hover:opacity-90"
+            >
+              <Icon as={DatabaseBackup} size={18} />
+              <span className="absolute top-2 right-2 size-2 rounded-full bg-warning" aria-hidden />
+            </button>
+          )}
+
+          {/* Mobile compact connection dot */}
+          <button
+            type="button"
+            onClick={() => openNetwork(true)}
+            aria-label={`Status jaringan: ${conn.label}`}
+            className="flex h-11 items-center gap-2 rounded-md border border-border-subtle px-2.5 text-caption font-semibold text-text-secondary lg:hidden"
+          >
+            <span
+              className={cx(
+                'size-2.5 rounded-full',
+                conn.tone === 'success' ? 'bg-success' : conn.tone === 'danger' ? 'bg-danger' : 'bg-text-muted',
+              )}
+            />
+            {status?.queue_count ? <span className="tnum text-warning">{status.queue_count}</span> : null}
+          </button>
+
+          {/* Desktop actions */}
+          <div className="hidden items-center gap-2 lg:flex">
+            <ConnectionPill />
+            <Button variant="primary" size="sm" icon={QrCode} onClick={onQuickScan}>
+              Scan QR
+            </Button>
+            <button
+              type="button"
+              onClick={() => go('settings')}
+              className="flex h-11 items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-bg-subtle"
+              aria-label="Profil sekolah"
+            >
+              <Avatar name={boot?.account.school_name ?? 'UKS'} className="size-8 text-caption" />
+              <span className="hidden max-w-36 truncate text-caption font-semibold text-text-primary xl:block">
+                {boot?.account.school_name ?? 'MedicalPro'}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+  )
+}

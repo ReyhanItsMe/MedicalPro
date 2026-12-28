@@ -1,0 +1,629 @@
+import {
+  AlertTriangle,
+  Clock,
+  Edit3,
+  HeartPulse,
+  LogOut,
+  Plus,
+  QrCode,
+  Trash2,
+  UserPlus,
+} from 'lucide-react'
+import { useState } from 'react'
+import { Avatar } from '@/components/atoms/Avatar'
+import { Badge } from '@/components/atoms/Badge'
+import { Button } from '@/components/atoms/Button'
+import { CustomInput, NumberInput } from '@/components/atoms/CustomInput'
+import { QrImage } from '@/components/atoms/QrImage'
+import { SkeletonList } from '@/components/atoms/Skeleton'
+import { AlertBanner } from '@/components/molecules/AlertBanner'
+import { CustomSelect } from '@/components/molecules/CustomSelect'
+import { CustomTimePicker } from '@/components/molecules/CustomTimePicker'
+import { EmptyState } from '@/components/molecules/EmptyState'
+import { SearchBar } from '@/components/molecules/SearchBar'
+import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
+import { CustomModal } from '@/components/organisms/CustomModal'
+import { DataTable } from '@/components/organisms/DataTable'
+import { clock, dateTime, duration, isoTime, parseDate } from '@/lib/format'
+import { useDebounced, useNow } from '@/lib/hooks'
+import { call } from '@/services/api'
+import { run, useQuery } from '@/services/query'
+import { useApp } from '@/stores/app'
+import { ask, openTreatment, scanQr, toast } from '@/stores/ui'
+import type { Patient, PatientDetail, SchoolClass, Treatment } from '@/types'
+
+type Tab = 'resting' | 'history' | 'patients'
+const EMPTY_CLASSES: SchoolClass[] = []
+
+export function PatientsPage() {
+  const restLimit = useApp((s) => s.boot?.settings.rest_limit_minutes ?? 120)
+  const bootClasses = useApp((s) => s.boot?.classes)
+  const classes = bootClasses ?? EMPTY_CLASSES
+  const now = useNow(1000)
+
+  const [tab, setTab] = useState<Tab>('resting')
+  const [search, setSearch] = useState('')
+  const qSearch = useDebounced(search, 180)
+  const [filterClass, setFilterClass] = useState<number>(0)
+
+  // Modals
+  const [checkoutTarget, setCheckoutTarget] = useState<Treatment | null>(null)
+  const [coMode, setCoMode] = useState<'now' | 'time' | 'duration'>('now')
+  const [coTime, setCoTime] = useState(() => isoTime(new Date()))
+  const [coDuration, setCoDuration] = useState<number | null>(30)
+
+  const [patientModal, setPatientModal] = useState<Partial<Patient> | null>(null)
+  const [detailId, setDetailId] = useState<number | null>(null)
+  const [qrView, setQrView] = useState<Patient | null>(null)
+
+  const resting = useQuery<Treatment[]>('treatment.list', { status: 'RESTING' })
+  const history = useQuery<Treatment[]>('treatment.list', { search: qSearch, limit: 200 }, tab === 'history')
+  const patients = useQuery<Patient[]>(
+    'patient.list',
+    { search: qSearch, class_id: filterClass || null },
+    tab === 'patients',
+  )
+  const detail = useQuery<PatientDetail>('patient.detail', { id: detailId }, detailId !== null)
+
+  const scanPatient = async () => {
+    const code = await scanQr('Scan QR Kartu Pelajar', 'Jika belum terdaftar, profil pasien akan dibuka otomatis.')
+    if (!code) return
+    try {
+      const found = await call<Patient | null>('patient.by_qr', { qr: code })
+      if (found) openTreatment({ patient: found })
+      else {
+        toast('info', 'QR belum terdaftar', 'Lengkapi profil pasien satu kali saja.')
+        openTreatment({ qr: code })
+      }
+    } catch (e) {
+      toast('error', (e as { message: string }).message)
+    }
+  }
+
+  const doCheckout = async () => {
+    if (!checkoutTarget) return
+    const payload: Record<string, unknown> = { id: checkoutTarget.id }
+    if (coMode === 'duration') payload.duration_minutes = coDuration ?? 0
+    else if (coMode === 'time') {
+      const day = checkoutTarget.check_in_at.slice(0, 10)
+      payload.check_out_at = `${day}T${coTime}:00`
+    }
+    const res = await run('treatment.checkout', payload, `Pasien ${checkoutTarget.full_name} selesai istirahat`)
+    if (res) setCheckoutTarget(null)
+  }
+
+  const removeTreatment = async (t: Treatment) => {
+    const ok = await ask({
+      title: 'Hapus kunjungan ini?',
+      text: `Kunjungan ${t.full_name} akan dihapus dan stok obat yang terpakai akan dikembalikan ke batch asal.`,
+      action: 'Hapus',
+      danger: true,
+    })
+    if (ok) await run('treatment.delete', { id: t.id }, 'Kunjungan dihapus & stok dikembalikan')
+  }
+
+  const savePatient = async () => {
+    if (!patientModal?.full_name?.trim() || !patientModal.class_id) {
+      toast('error', 'Nama lengkap dan kelas wajib diisi')
+      return
+    }
+    const res = await run(
+      'patient.save',
+      {
+        id: patientModal.id ?? null,
+        full_name: patientModal.full_name.trim(),
+        class_id: patientModal.class_id,
+        qr_code: patientModal.qr_code?.trim() || null,
+        allergies: patientModal.allergies?.trim() || null,
+        emergency_contact: patientModal.emergency_contact?.trim() || null,
+      },
+      'Profil pasien disimpan',
+    )
+    if (res) setPatientModal(null)
+  }
+
+  const deletePatient = async (p: Patient) => {
+    const ok = await ask({
+      title: `Hapus ${p.full_name}?`,
+      text: 'Data profil akan dinonaktifkan dan kode QR dilepas agar bisa dipakai ulang.',
+      action: 'Hapus',
+      danger: true,
+    })
+    if (ok) {
+      const res = await run('patient.delete', { id: p.id }, 'Pasien dihapus')
+      if (res && detailId === p.id) setDetailId(null)
+    }
+  }
+
+  return (
+    <div className="grid gap-5">
+      {/* Top action bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" icon={QrCode} onClick={() => void scanPatient()}>
+            Scan QR Kartu Pelajar
+          </Button>
+          <Button variant="secondary" icon={Plus} onClick={() => openTreatment({})}>
+            Input Manual
+          </Button>
+        </div>
+        {tab === 'patients' && (
+          <Button
+            variant="soft"
+            icon={UserPlus}
+            onClick={() => setPatientModal({ full_name: '', class_id: classes[0]?.id ?? undefined })}
+          >
+            Tambah Profil
+          </Button>
+        )}
+      </div>
+
+      {/* Live resting alert banner at top */}
+      {resting.data && resting.data.length > 0 && tab !== 'resting' && (
+        <AlertBanner
+          tone="pmi"
+          icon={HeartPulse}
+          title={`${resting.data.length} pasien sedang istirahat di UKS`}
+          action={
+            <Button size="sm" variant="secondary" onClick={() => setTab('resting')}>
+              Lihat Timer
+            </Button>
+          }
+        />
+      )}
+
+      <SegmentedTabs<Tab>
+        label="Tampilan pasien"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { value: 'resting', label: `Sedang Istirahat (${resting.data?.length ?? 0})` },
+          { value: 'history', label: 'Riwayat Kunjungan' },
+          { value: 'patients', label: 'Data Pasien' },
+        ]}
+      />
+
+      {tab === 'resting' && (
+        <>
+          {resting.loading ? (
+            <SkeletonList rows={3} />
+          ) : resting.data && resting.data.length > 0 ? (
+            <div className="grid gap-4 md:grid-cols-2">
+              {resting.data.map((t) => {
+                const sec = Math.max(0, Math.floor((now - parseDate(t.check_in_at).getTime()) / 1000))
+                const over = sec / 60 > restLimit
+                return (
+                  <div
+                    key={t.id}
+                    className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Avatar name={t.full_name} />
+                        <div className="min-w-0">
+                          <p className="truncate text-h3">{t.full_name}</p>
+                          <p className="text-caption font-normal text-text-secondary">
+                            {t.class_name} · Masuk {dateTime(t.check_in_at)}
+                          </p>
+                        </div>
+                      </div>
+                      <Badge tone={over ? 'warning' : 'pmi'} icon={Clock} className="tnum font-mono">
+                        {clock(sec)}
+                      </Badge>
+                    </div>
+
+                    {t.allergies && (
+                      <div className="flex items-center gap-2 rounded-sm bg-danger-soft px-3 py-1.5 text-caption font-semibold text-danger">
+                        <AlertTriangle size={14} />
+                        Alergi: {t.allergies}
+                      </div>
+                    )}
+
+                    {over && (
+                      <div className="flex items-center gap-2 rounded-sm bg-warning-soft px-3 py-1.5 text-caption font-semibold text-warning">
+                        <AlertTriangle size={14} />
+                        Durasi melebihi batas {duration(restLimit)}! Periksa kondisi pasien.
+                      </div>
+                    )}
+
+                    <div className="text-body">
+                      <p className="font-semibold text-text-primary">{t.complaint}</p>
+                      {t.action_note && <p className="text-caption font-normal text-text-secondary">{t.action_note}</p>}
+                      {t.items_text && <p className="mt-1 text-caption text-info">Obat/alat: {t.items_text}</p>}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={LogOut}
+                        onClick={() => {
+                          setCheckoutTarget(t)
+                          setCoMode('now')
+                          setCoTime(isoTime(new Date()))
+                          setCoDuration(Math.max(1, Math.round(sec / 60)))
+                        }}
+                      >
+                        Check-out
+                      </Button>
+                      <Button size="sm" variant="secondary" icon={Edit3} onClick={() => openTreatment({ edit: t })}>
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={Trash2}
+                        label="Hapus kunjungan"
+                        onClick={() => void removeTreatment(t)}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <EmptyState
+              icon={HeartPulse}
+              title="Ruang UKS sedang kosong"
+              text="Scan QR kartu pelajar atau input manual untuk mencatat pasien yang masuk."
+              action={
+                <Button variant="primary" icon={QrCode} onClick={() => void scanPatient()}>
+                  Scan QR Sekarang
+                </Button>
+              }
+            />
+          )}
+        </>
+      )}
+
+      {(tab === 'history' || tab === 'patients') && (
+        <div className="flex flex-wrap items-center gap-3">
+          <SearchBar
+            value={search}
+            onChange={setSearch}
+            placeholder={tab === 'history' ? 'Cari nama atau keluhan...' : 'Cari nama, kelas, atau kode QR...'}
+            className="min-w-60 flex-1"
+          />
+          {tab === 'patients' && (
+            <CustomSelect
+              value={filterClass}
+              onChange={setFilterClass}
+              options={[{ value: 0, label: 'Semua Kelas' }, ...classes.map((c) => ({ value: c.id, label: c.name }))]}
+              className="w-48"
+            />
+          )}
+        </div>
+      )}
+
+      {tab === 'history' && (
+        <DataTable<Treatment>
+          rows={history.data ?? []}
+          rowKey={(t) => t.id}
+          empty={<EmptyState icon={Clock} title="Belum ada riwayat kunjungan" />}
+          columns={[
+            { key: 'time', header: 'Waktu Masuk', sortBy: (t) => t.check_in_at, render: (t) => <span className="tnum text-caption">{dateTime(t.check_in_at)}</span> },
+            {
+              key: 'name',
+              header: 'Pasien',
+              sortBy: (t) => t.full_name,
+              render: (t) => (
+                <div>
+                  <p className="font-semibold">{t.full_name}</p>
+                  <p className="text-caption font-normal text-text-secondary">{t.class_name}</p>
+                </div>
+              ),
+            },
+            { key: 'complaint', header: 'Keluhan', render: (t) => <span>{t.complaint}</span> },
+            { key: 'items', header: 'Obat/Alat', hideMobile: true, render: (t) => <span className="text-caption text-text-secondary">{t.items_text ?? '-'}</span> },
+            {
+              key: 'dur',
+              header: 'Durasi',
+              align: 'right',
+              render: (t) =>
+                t.status === 'RESTING' ? (
+                  <Badge tone="pmi">Istirahat</Badge>
+                ) : (
+                  <span className="tnum">{t.duration_minutes != null ? duration(t.duration_minutes) : '-'}</span>
+                ),
+            },
+            {
+              key: 'act',
+              header: '',
+              align: 'right',
+              render: (t) => (
+                <div className="flex justify-end gap-1">
+                  <Button size="sm" variant="ghost" icon={Edit3} label="Edit" onClick={() => openTreatment({ edit: t })} />
+                  <Button size="sm" variant="ghost" icon={Trash2} label="Hapus" onClick={() => void removeTreatment(t)} />
+                </div>
+              ),
+            },
+          ]}
+          mobileCard={(t) => (
+            <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-semibold">{t.full_name}</p>
+                  <p className="text-caption font-normal text-text-secondary">
+                    {t.class_name} · {dateTime(t.check_in_at)}
+                  </p>
+                </div>
+                <Badge tone={t.status === 'RESTING' ? 'pmi' : 'neutral'}>
+                  {t.status === 'RESTING' ? 'Istirahat' : duration(t.duration_minutes ?? 0)}
+                </Badge>
+              </div>
+              <p>{t.complaint}</p>
+              {t.items_text && <p className="text-caption text-info">{t.items_text}</p>}
+            </div>
+          )}
+        />
+      )}
+
+      {tab === 'patients' && (
+        <DataTable<Patient>
+          rows={patients.data ?? []}
+          rowKey={(p) => p.id}
+          onRowClick={(p) => setDetailId(p.id)}
+          empty={<EmptyState icon={UserPlus} title="Belum ada data pasien" />}
+          columns={[
+            {
+              key: 'name',
+              header: 'Nama Lengkap',
+              sortBy: (p) => p.full_name,
+              render: (p) => (
+                <div className="flex items-center gap-3">
+                  <Avatar name={p.full_name} className="size-8 text-caption" />
+                  <span className="font-semibold">{p.full_name}</span>
+                </div>
+              ),
+            },
+            { key: 'class', header: 'Kelas', sortBy: (p) => p.class_name, render: (p) => <Badge tone="neutral">{p.class_name}</Badge> },
+            {
+              key: 'allergy',
+              header: 'Alergi',
+              render: (p) => (p.allergies ? <Badge tone="danger">{p.allergies}</Badge> : <span className="text-text-muted">-</span>),
+            },
+            {
+              key: 'qr',
+              header: 'QR Kartu',
+              hideMobile: true,
+              render: (p) => (p.qr_code ? <code className="font-mono text-caption">{p.qr_code}</code> : <span className="text-text-muted">-</span>),
+            },
+            {
+              key: 'act',
+              header: '',
+              align: 'right',
+              render: (p) => (
+                <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                  <Button size="sm" variant="soft" onClick={() => openTreatment({ patient: p })}>
+                    Berobat
+                  </Button>
+                  <Button size="sm" variant="ghost" icon={QrCode} label="Tampilkan QR" onClick={() => setQrView(p)} />
+                  <Button size="sm" variant="ghost" icon={Edit3} label="Edit pasien" onClick={() => setPatientModal(p)} />
+                </div>
+              ),
+            },
+          ]}
+          mobileCard={(p) => (
+            <div
+              onClick={() => setDetailId(p.id)}
+              className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-3">
+                  <Avatar name={p.full_name} />
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{p.full_name}</p>
+                    <p className="text-caption font-normal text-text-secondary">{p.class_name}</p>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="soft"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    openTreatment({ patient: p })
+                  }}
+                >
+                  Berobat
+                </Button>
+              </div>
+              {p.allergies && <Badge tone="danger">Alergi: {p.allergies}</Badge>}
+            </div>
+          )}
+        />
+      )}
+
+      {/* Checkout modal */}
+      <CustomModal
+        open={!!checkoutTarget}
+        onClose={() => setCheckoutTarget(null)}
+        title="Check-out Pasien"
+        description={checkoutTarget ? `${checkoutTarget.full_name} · Masuk ${dateTime(checkoutTarget.check_in_at)}` : ''}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCheckoutTarget(null)}>
+              Batal
+            </Button>
+            <Button variant="primary" onClick={() => void doCheckout()}>
+              Konfirmasi Keluar
+            </Button>
+          </>
+        }
+      >
+        <div className="grid gap-4">
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'now', label: 'Sekarang' },
+              { id: 'time', label: 'Koreksi Jam' },
+              { id: 'duration', label: 'Koreksi Durasi' },
+            ].map((m) => (
+              <Button
+                key={m.id}
+                size="sm"
+                variant={coMode === m.id ? 'soft' : 'secondary'}
+                onClick={() => setCoMode(m.id as 'now' | 'time' | 'duration')}
+              >
+                {m.label}
+              </Button>
+            ))}
+          </div>
+          {coMode === 'time' && <CustomTimePicker label="Jam Keluar" value={coTime} onChange={setCoTime} step={1} />}
+          {coMode === 'duration' && (
+            <NumberInput label="Total Durasi Istirahat (menit)" value={coDuration} onChange={setCoDuration} />
+          )}
+        </div>
+      </CustomModal>
+
+      {/* Patient Add/Edit Modal */}
+      <CustomModal
+        open={!!patientModal}
+        onClose={() => setPatientModal(null)}
+        title={patientModal?.id ? 'Edit Profil Pasien' : 'Tambah Profil Pasien'}
+        size="md"
+        footer={
+          <>
+            {patientModal?.id && (
+              <Button variant="danger" icon={Trash2} onClick={() => void deletePatient(patientModal as Patient)}>
+                Hapus
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setPatientModal(null)}>
+              Batal
+            </Button>
+            <Button variant="primary" onClick={() => void savePatient()}>
+              Simpan
+            </Button>
+          </>
+        }
+      >
+        {patientModal && (
+          <div className="grid gap-4">
+            <CustomInput
+              label="Nama Lengkap"
+              required
+              value={patientModal.full_name ?? ''}
+              onChange={(v) => setPatientModal((p) => ({ ...p, full_name: v }))}
+            />
+            <CustomSelect
+              label="Kelas"
+              required
+              search
+              value={patientModal.class_id ?? null}
+              onChange={(v) => setPatientModal((p) => ({ ...p, class_id: v }))}
+              options={classes.map((c) => ({ value: c.id, label: c.name }))}
+            />
+            <div className="flex items-end gap-2">
+              <CustomInput
+                label="Kode QR Kartu Pelajar (opsional)"
+                value={patientModal.qr_code ?? ''}
+                onChange={(v) => setPatientModal((p) => ({ ...p, qr_code: v }))}
+                mono
+                className="flex-1"
+              />
+              <Button
+                variant="secondary"
+                icon={QrCode}
+                onClick={() =>
+                  void scanQr('Scan QR Kartu Pelajar').then((c) => c && setPatientModal((p) => ({ ...p, qr_code: c })))
+                }
+              >
+                Scan
+              </Button>
+            </div>
+            <CustomInput
+              label="Riwayat Alergi Obat"
+              value={patientModal.allergies ?? ''}
+              onChange={(v) => setPatientModal((p) => ({ ...p, allergies: v }))}
+            />
+            <CustomInput
+              label="Kontak Darurat / Wali Kelas"
+              value={patientModal.emergency_contact ?? ''}
+              onChange={(v) => setPatientModal((p) => ({ ...p, emergency_contact: v }))}
+            />
+          </div>
+        )}
+      </CustomModal>
+
+      {/* Patient Detail */}
+      <CustomModal
+        open={detailId !== null}
+        onClose={() => setDetailId(null)}
+        title={detail.data?.patient.full_name ?? 'Detail Pasien'}
+        description={detail.data ? `${detail.data.patient.class_name}` : ''}
+        size="md"
+        footer={
+          detail.data && (
+            <>
+              <Button variant="secondary" icon={QrCode} onClick={() => setQrView(detail.data!.patient)}>
+                QR Sementara
+              </Button>
+              <Button variant="primary" icon={Plus} onClick={() => openTreatment({ patient: detail.data!.patient })}>
+                Catat Berobat
+              </Button>
+            </>
+          )
+        }
+      >
+        {detail.data && (
+          <div className="grid gap-4">
+            {detail.data.patient.allergies && (
+              <AlertBanner tone="danger" icon={AlertTriangle} title="Alergi Obat">
+                {detail.data.patient.allergies}
+              </AlertBanner>
+            )}
+            <div className="grid gap-1 text-caption">
+              <p>
+                <span className="text-text-secondary">Kontak darurat:</span>{' '}
+                <strong>{detail.data.patient.emergency_contact || '-'}</strong>
+              </p>
+              <p>
+                <span className="text-text-secondary">Kode QR:</span>{' '}
+                <code className="font-mono select-all">{detail.data.patient.qr_code || '-'}</code>
+              </p>
+            </div>
+            <div className="grid gap-2">
+              <p className="text-h3">Riwayat Kunjungan ({detail.data.treatments.length})</p>
+              {detail.data.treatments.length ? (
+                <ul className="grid gap-2">
+                  {detail.data.treatments.map((t) => (
+                    <li key={t.id} className="rounded-md border border-border-subtle bg-bg-subtle p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-semibold">{t.complaint}</p>
+                        <span className="tnum text-caption text-text-secondary">{dateTime(t.check_in_at)}</span>
+                      </div>
+                      {t.action_note && <p className="text-caption text-text-secondary">{t.action_note}</p>}
+                      {t.items_text && <p className="mt-1 text-caption text-info">{t.items_text}</p>}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-caption text-text-muted">Belum pernah berobat di UKS.</p>
+              )}
+            </div>
+          </div>
+        )}
+      </CustomModal>
+
+      {/* Temp QR card viewer */}
+      <CustomModal
+        open={!!qrView}
+        onClose={() => setQrView(null)}
+        title="QR Kartu Pasien"
+        description={qrView ? `${qrView.full_name} · ${qrView.class_name}` : ''}
+        size="sm"
+      >
+        {qrView && (
+          <div className="grid justify-items-center gap-3 py-2">
+            <div className="rounded-xl border border-border-subtle bg-white p-4">
+              <QrImage value={qrView.qr_code || `MEDPRO-PATIENT-${qrView.id}`} className="size-48" />
+            </div>
+            <code className="font-mono text-caption select-all text-text-secondary">
+              {qrView.qr_code || `MEDPRO-PATIENT-${qrView.id}`}
+            </code>
+          </div>
+        )}
+      </CustomModal>
+    </div>
+  )
+}

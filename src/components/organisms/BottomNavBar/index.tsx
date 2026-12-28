@@ -1,0 +1,140 @@
+import { motion } from 'framer-motion'
+import {
+  Activity,
+  DatabaseBackup,
+  HeartPulse,
+  Menu,
+  Package,
+  QrCode,
+  Settings,
+  Users,
+  Wallet,
+  Wifi,
+} from 'lucide-react'
+import { useState } from 'react'
+import { Icon } from '@/components/atoms/Icon'
+import { spring } from '@/design-system/motion'
+import { useSfx } from '@/design-system/sound/useSfx'
+import { cx } from '@/lib/format'
+import { go, openNetwork, useUi, type Page } from '@/stores/ui'
+import { CustomModal } from '../CustomModal'
+
+const TAB_ITEMS: { id: Page; label: string; icon: typeof Activity }[] = [
+  { id: 'dashboard', label: 'Beranda', icon: Activity },
+  { id: 'patients', label: 'Pasien', icon: HeartPulse },
+]
+const TAB_RIGHT: { id: Page; label: string; icon: typeof Activity }[] = [
+  { id: 'inventory', label: 'Stok', icon: Package },
+]
+
+export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
+  const page = useUi((s) => s.page)
+  const [more, setMore] = useState(false)
+  const play = useSfx()
+
+  const pick = (p: Page, section?: string) => {
+    play('tab_switch')
+    go(p, section)
+    setMore(false)
+  }
+
+  const tabBtn = (item: { id: Page; label: string; icon: typeof Activity }) => {
+    const active = page === item.id
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => pick(item.id)}
+        aria-current={active ? 'page' : undefined}
+        className={cx(
+          'flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-caption transition-colors',
+          active ? 'font-bold text-pmi-600' : 'text-text-secondary',
+        )}
+      >
+        <Icon as={item.icon} size={20} />
+        <span>{item.label}</span>
+      </button>
+    )
+  }
+
+  const moreActive = page === 'duty' || page === 'cash' || page === 'settings'
+
+  return (
+    <>
+      <nav
+        aria-label="Navigasi bawah"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-bg-canvas/95 pb-safe backdrop-blur-md lg:hidden"
+      >
+        <div className="flex h-[68px] items-center justify-around px-2">
+          {TAB_ITEMS.map(tabBtn)}
+          <div className="flex flex-1 justify-center">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              transition={spring.snappy}
+              aria-label="Scan QR"
+              onClick={() => {
+                play('tap')
+                onQuickScan()
+              }}
+              className="-mt-6 grid size-14 place-items-center rounded-full bg-pmi-600 text-white shadow-pmi ring-4 ring-bg-canvas"
+            >
+              <Icon as={QrCode} size={24} />
+            </motion.button>
+          </div>
+          {TAB_RIGHT.map(tabBtn)}
+          <button
+            type="button"
+            onClick={() => {
+              play('tap')
+              setMore(true)
+            }}
+            aria-expanded={more}
+            className={cx(
+              'flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-caption transition-colors',
+              moreActive ? 'font-bold text-pmi-600' : 'text-text-secondary',
+            )}
+          >
+            <Icon as={Menu} size={20} />
+            <span>Lainnya</span>
+          </button>
+        </div>
+      </nav>
+
+      <CustomModal open={more} onClose={() => setMore(false)} title="Menu Lainnya" size="sm">
+        <div className="grid gap-2">
+          {[
+            { icon: Users, title: 'Jaga & Presensi', text: 'Jadwal relawan, scan hadir & sanksi', onClick: () => pick('duty') },
+            { icon: Wallet, title: 'Kas & RAB', text: 'Buku kas UKS, rencana belanja & realisasi', onClick: () => pick('cash') },
+            {
+              icon: Wifi,
+              title: 'Jaringan & QR Pairing',
+              text: 'Host LAN/Hotspot, status koneksi & antrean',
+              onClick: () => {
+                setMore(false)
+                openNetwork(true)
+              },
+            },
+            { icon: DatabaseBackup, title: 'Backup & Restore', text: 'Arsip .zip database & foto lokal', onClick: () => pick('settings', 'backup') },
+            { icon: Settings, title: 'Pengaturan', text: 'Profil sekolah, kelas, sanksi & SFX', onClick: () => pick('settings') },
+          ].map((m) => (
+            <button
+              key={m.title}
+              type="button"
+              onClick={m.onClick}
+              className="flex min-h-14 items-center gap-3 rounded-md border border-border-subtle bg-bg-elevated px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-bg-subtle"
+            >
+              <span className="grid size-10 shrink-0 place-items-center rounded-sm bg-pmi-50 text-pmi-700">
+                <Icon as={m.icon} size={20} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold text-text-primary">{m.title}</span>
+                <span className="block text-caption font-normal text-text-secondary">{m.text}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </CustomModal>
+    </>
+  )
+}

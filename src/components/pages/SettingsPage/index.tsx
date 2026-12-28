@@ -1,0 +1,614 @@
+import {
+  DatabaseBackup,
+  Download,
+  LogOut,
+  Plus,
+  School,
+  Trash2,
+  Upload,
+  UserX,
+  Volume2,
+} from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Badge } from '@/components/atoms/Badge'
+import { Button } from '@/components/atoms/Button'
+import { CustomInput, CustomTextarea, NumberInput } from '@/components/atoms/CustomInput'
+import { CustomSlider } from '@/components/atoms/CustomSlider'
+import { CustomToggle } from '@/components/atoms/CustomToggle'
+import { AlertBanner } from '@/components/molecules/AlertBanner'
+import { Chip } from '@/components/molecules/Chip'
+import { CustomSelect } from '@/components/molecules/CustomSelect'
+import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
+import { AuditLogTimeline } from '@/components/organisms/AuditLogTimeline'
+import { QrPairingCard } from '@/components/organisms/QrPairingCard'
+import { useSfx } from '@/design-system/sound/useSfx'
+import { dateTime, NETWORK_MODES } from '@/lib/format'
+import { call, restoreBackup, saveBackup } from '@/services/api'
+import { run, useQuery } from '@/services/query'
+import { useApp } from '@/stores/app'
+import { usePrefs } from '@/stores/prefs'
+import { ask, toast, useUi } from '@/stores/ui'
+import type { AppStatus, AuditLog, SchoolLevel, Session, SettingsMap } from '@/types'
+
+type Section = 'profile' | 'classes' | 'rules' | 'network' | 'audio' | 'backup'
+
+const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
+
+export function SettingsPage() {
+  const initialSection = useUi((s) => s.section)
+  const status = useApp((s) => s.status)
+  const boot = useApp((s) => s.boot)
+  const setStatus = useApp((s) => s.setStatus)
+  const prefs = usePrefs()
+  const play = useSfx()
+
+  const isHost = status?.mode === 'host'
+  const [sec, setSec] = useState<Section>(
+    (['profile', 'classes', 'rules', 'network', 'audio', 'backup'].includes(initialSection ?? '')
+      ? initialSection
+      : 'profile') as Section,
+  )
+
+  useEffect(() => {
+    if (initialSection && ['profile', 'classes', 'rules', 'network', 'audio', 'backup'].includes(initialSection)) {
+      setSec(initialSection as Section)
+    }
+  }, [initialSection])
+
+  // Profile state
+  const [schoolName, setSchoolName] = useState(boot?.account.school_name ?? '')
+  const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(boot?.account.school_level ?? 'SMK')
+  const [username, setUsername] = useState(boot?.account.username ?? '')
+  const [year, setYear] = useState(boot?.account.academic_year ?? '')
+  const [advisor, setAdvisor] = useState(boot?.account.advisor_name ?? '')
+  const [oldPw, setOldPw] = useState('')
+  const [newPw, setNewPw] = useState('')
+
+  // Classes state
+  const [newClass, setNewClass] = useState('')
+  const [importText, setImportText] = useState('')
+
+  // Operational rules state
+  const [rules, setRules] = useState<SettingsMap | null>(boot?.settings ?? null)
+  const [deviceName, setDeviceName] = useState(status?.device_name ?? '')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (boot) {
+      setSchoolName(boot.account.school_name)
+      setSchoolLevel(boot.account.school_level)
+      setUsername(boot.account.username)
+      setYear(boot.account.academic_year)
+      setAdvisor(boot.account.advisor_name ?? '')
+      setRules(boot.settings)
+    }
+  }, [boot])
+
+  const sessions = useQuery<Session[]>('session.list', {}, isHost && sec === 'network')
+  const audits = useQuery<AuditLog[]>('audit.list', {}, isHost && sec === 'network')
+
+  const saveProfile = async () => {
+    await run(
+      'account.update',
+      {
+        school_name: schoolName.trim(),
+        school_level: schoolLevel,
+        username: username.trim(),
+        academic_year: year.trim(),
+        advisor_name: advisor.trim() || null,
+      },
+      'Profil sekolah diperbarui',
+    )
+  }
+
+  const changePassword = async () => {
+    if (!oldPw || newPw.length < 4) {
+      toast('error', 'Password lama dan password baru (min 4 karakter) wajib diisi')
+      return
+    }
+    const res = await run('account.change_password', { old_password: oldPw, new_password: newPw }, 'Password berhasil diubah')
+    if (res) {
+      setOldPw('')
+      setNewPw('')
+    }
+  }
+
+  const addClass = async () => {
+    if (!newClass.trim()) return
+    const res = await run('class.save', { name: newClass.trim() }, 'Kelas ditambahkan')
+    if (res) setNewClass('')
+  }
+
+  const importClasses = async () => {
+    const names = importText
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (!names.length) return
+    const res = await run('class.import', { names }, `${names.length} kelas diimpor`)
+    if (res) setImportText('')
+  }
+
+  const deleteClass = async (id: number, name: string) => {
+    const ok = await ask({
+      title: `Hapus kelas ${name}?`,
+      text: 'Kelas hanya dapat dihapus jika tidak ada pasien yang terdaftar di kelas ini.',
+      action: 'Hapus',
+      danger: true,
+    })
+    if (ok) await run('class.delete', { id }, 'Kelas dihapus')
+  }
+
+  const saveRules = async () => {
+    if (!rules) return
+    await run(
+      'settings.set',
+      {
+        values: {
+          sanction_light_text: rules.sanction_light_text,
+          sanction_medium_text: rules.sanction_medium_text,
+          sanction_heavy_text: rules.sanction_heavy_text,
+          sanction_reset_period: rules.sanction_reset_period,
+          expiry_warning_days: rules.expiry_warning_days,
+          rest_limit_minutes: rules.rest_limit_minutes,
+          late_after_minutes: rules.late_after_minutes,
+          absent_after_minutes: rules.absent_after_minutes,
+          backup_interval_days: rules.backup_interval_days,
+          host_port: rules.host_port,
+        },
+      },
+      'Pengaturan operasional disimpan',
+    )
+  }
+
+  const toggleServer = async (on: boolean) => {
+    setBusy(true)
+    try {
+      const next = await call<AppStatus>(on ? 'app.host_start' : 'app.host_stop')
+      await setStatus(next)
+      toast(on ? 'success' : 'info', on ? 'Server lokal aktif' : 'Server lokal dimatikan')
+    } catch (e) {
+      toast('error', (e as { message: string }).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const kickSession = async (s: Session) => {
+    const ok = await ask({
+      title: `Putus sesi ${s.device_name}?`,
+      text: `Perangkat (${s.ip_address}) harus masuk ulang menggunakan password akun sekolah.`,
+      action: 'Putus Sesi',
+      danger: true,
+    })
+    if (ok) await run('session.kick', { id: s.id }, `Sesi ${s.device_name} diputus`)
+  }
+
+  const doBackup = async () => {
+    setBusy(true)
+    try {
+      const ok = await saveBackup()
+      if (ok) {
+        toast('success', 'File backup berhasil disimpan')
+        await useApp.getState().refresh()
+      }
+    } catch (e) {
+      toast('error', (e as { message: string }).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doRestore = async () => {
+    const ok = await ask({
+      title: 'Pulihkan dari file backup?',
+      text: 'Data saat ini di Akun Pusat akan digantikan oleh isi file backup (.zip).',
+      action: 'Pilih File & Pulihkan',
+      danger: true,
+    })
+    if (!ok) return
+    setBusy(true)
+    try {
+      const done = await restoreBackup()
+      if (done) {
+        toast('success', 'Backup berhasil dipulihkan')
+        await useApp.getState().refresh()
+      }
+    } catch (e) {
+      toast('error', (e as { message: string }).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const logout = async () => {
+    const ok = await ask({
+      title: 'Keluar dari perangkat ini?',
+      text: isHost
+        ? 'Server lokal akan dimatikan. Database lokal tetap aman di perangkat ini.'
+        : 'Perangkat ini akan terputus dari Akun Pusat.',
+      action: 'Keluar',
+      danger: true,
+    })
+    if (!ok) return
+    const next = await call<AppStatus>('app.logout')
+    await setStatus(next)
+  }
+
+  return (
+    <div className="grid gap-5">
+      <SegmentedTabs<Section>
+        label="Bagian Pengaturan"
+        value={sec}
+        onChange={setSec}
+        tabs={[
+          { value: 'profile', label: 'Profil Sekolah' },
+          { value: 'classes', label: 'Master Kelas' },
+          { value: 'rules', label: 'Operasional & Sanksi' },
+          { value: 'network', label: 'Jaringan & Audit' },
+          { value: 'audio', label: 'Suara (SFX)' },
+          { value: 'backup', label: 'Backup & Restore' },
+        ]}
+      />
+
+      {sec === 'profile' && (
+        <div className="grid gap-5">
+          {!isHost && (
+            <AlertBanner tone="info" icon={School} title="Mode Perangkat Terhubung">
+              Perubahan profil sekolah dan password hanya dapat dilakukan dari Akun Pusat (Host).
+            </AlertBanner>
+          )}
+          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <h2 className="text-h2">Profil Sekolah &amp; Akun</h2>
+            <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+              <CustomInput label="Nama Sekolah" value={schoolName} onChange={setSchoolName} disabled={!isHost} />
+              <CustomSelect
+                label="Tingkat"
+                value={schoolLevel}
+                onChange={setSchoolLevel}
+                options={LEVELS.map((l) => ({ value: l, label: l }))}
+                disabled={!isHost}
+              />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <CustomInput label="Username Akun" value={username} onChange={setUsername} mono disabled={!isHost} />
+              <CustomInput label="Tahun Ajaran" value={year} onChange={setYear} disabled={!isHost} />
+              <CustomInput label="Nama Pembina" value={advisor} onChange={setAdvisor} disabled={!isHost} />
+            </div>
+            {isHost && (
+              <div className="flex justify-end">
+                <Button variant="primary" onClick={() => void saveProfile()}>Simpan Profil</Button>
+              </div>
+            )}
+          </section>
+
+          {isHost && (
+            <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+              <div>
+                <h2 className="text-h2">Ganti Password Akun</h2>
+                <p className="text-caption text-text-secondary">
+                  Mengganti password akan memutus semua sesi perangkat Client yang sedang terhubung.
+                </p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <CustomInput label="Password Lama" type="password" value={oldPw} onChange={setOldPw} />
+                <CustomInput label="Password Baru" type="password" value={newPw} onChange={setNewPw} />
+              </div>
+              <div className="flex justify-end">
+                <Button variant="secondary" onClick={() => void changePassword()}>Ubah Password</Button>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {sec === 'classes' && (
+        <div className="grid gap-5">
+          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <h2 className="text-h2">Master Daftar Kelas</h2>
+            <p className="text-caption text-text-secondary">
+              Daftar ini menjadi satu-satunya sumber dropdown Kelas pada form pasien agar statistik tetap rapi.
+            </p>
+            <div className="flex gap-2">
+              <CustomInput
+                placeholder="Contoh: X RPL 3"
+                value={newClass}
+                onChange={setNewClass}
+                className="flex-1"
+              />
+              <Button variant="primary" icon={Plus} onClick={() => void addClass()}>
+                Tambah
+              </Button>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {boot?.classes.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-bg-subtle px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{c.name}</p>
+                    <p className="tnum text-caption text-text-secondary">{c.patient_count} pasien</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={Trash2}
+                    label={`Hapus ${c.name}`}
+                    onClick={() => void deleteClass(c.id, c.name)}
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <h3 className="text-h3">Impor Cepat Banyak Kelas</h3>
+            <CustomTextarea
+              placeholder="Pisahkan dengan baris baru atau koma, contoh:&#10;X TKJ 1&#10;X TKJ 2&#10;XI TKJ 1"
+              value={importText}
+              onChange={setImportText}
+              rows={3}
+            />
+            <div className="flex justify-end">
+              <Button variant="secondary" onClick={() => void importClasses()}>Impor Daftar Kelas</Button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {sec === 'rules' && rules && (
+        <section className="grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <div>
+            <h2 className="text-h2">Aturan Sanksi Jaga &amp; Operasional</h2>
+            <p className="text-caption text-text-secondary">
+              Seluruh batas peringatan dibaca langsung dari pengaturan ini (tanpa hardcode).
+            </p>
+          </div>
+
+          <div className="grid gap-4">
+            <CustomInput
+              label="Sanksi 1× Tidak Hadir (Ringan)"
+              value={rules.sanction_light_text}
+              onChange={(v) => setRules({ ...rules, sanction_light_text: v })}
+            />
+            <CustomInput
+              label="Sanksi 2× Tidak Hadir (Sedang)"
+              value={rules.sanction_medium_text}
+              onChange={(v) => setRules({ ...rules, sanction_medium_text: v })}
+            />
+            <CustomInput
+              label="Sanksi 3× Tidak Hadir (Berat)"
+              value={rules.sanction_heavy_text}
+              onChange={(v) => setRules({ ...rules, sanction_heavy_text: v })}
+            />
+            <CustomSelect<SettingsMap['sanction_reset_period']>
+              label="Periode Reset Pelanggaran"
+              value={rules.sanction_reset_period}
+              onChange={(v) => setRules({ ...rules, sanction_reset_period: v })}
+              options={[
+                { value: 'monthly', label: 'Per Bulan' },
+                { value: 'semester', label: 'Per Semester' },
+                { value: 'manual', label: 'Reset Manual' },
+              ]}
+            />
+          </div>
+
+          <div className="grid gap-4 border-t border-border-subtle pt-4 sm:grid-cols-2 lg:grid-cols-3">
+            <NumberInput
+              label="Peringatan Expired (H-hari)"
+              value={rules.expiry_warning_days}
+              onChange={(v) => setRules({ ...rules, expiry_warning_days: v ?? 30 })}
+            />
+            <NumberInput
+              label="Batas Istirahat UKS (menit)"
+              value={rules.rest_limit_minutes}
+              onChange={(v) => setRules({ ...rules, rest_limit_minutes: v ?? 120 })}
+            />
+            <NumberInput
+              label="Batas Telat Jaga (menit)"
+              value={rules.late_after_minutes}
+              onChange={(v) => setRules({ ...rules, late_after_minutes: v ?? 15 })}
+            />
+            <NumberInput
+              label="Batas Alfa Otomatis (menit)"
+              value={rules.absent_after_minutes}
+              onChange={(v) => setRules({ ...rules, absent_after_minutes: v ?? 60 })}
+            />
+            <NumberInput
+              label="Pengingat Backup (hari)"
+              value={rules.backup_interval_days}
+              onChange={(v) => setRules({ ...rules, backup_interval_days: v ?? 7 })}
+            />
+            <NumberInput
+              label="Port Server Lokal"
+              value={rules.host_port}
+              onChange={(v) => setRules({ ...rules, host_port: v ?? 4127 })}
+            />
+          </div>
+
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={() => void saveRules()}>Simpan Pengaturan</Button>
+          </div>
+        </section>
+      )}
+
+      {sec === 'network' && (
+        <div className="grid gap-5">
+          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <h2 className="text-h2">Identitas Perangkat Ini</h2>
+            <div className="flex gap-2">
+              <CustomInput value={deviceName} onChange={setDeviceName} className="flex-1" />
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void call('app.set_device_name', { device_name: deviceName.trim() }).then(
+                    () => toast('success', 'Nama perangkat diperbarui'),
+                    (e: { message: string }) => toast('error', e.message),
+                  )
+                }
+              >
+                Simpan
+              </Button>
+            </div>
+          </section>
+
+          {isHost && boot && (
+            <>
+              <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+                <CustomToggle
+                  checked={!!status?.server.running}
+                  onChange={(v) => void toggleServer(v)}
+                  disabled={busy}
+                  tone="success"
+                  label="Server Lokal Akun Pusat"
+                  hint="Nyalakan agar perangkat anggota dapat terhubung dalam 1 jaringan."
+                />
+                <div className="flex flex-wrap gap-2">
+                  {(['LAN', 'HOTSPOT', 'WIFI'] as const).map((m) => (
+                    <Chip
+                      key={m}
+                      on={boot.settings.network_mode === m}
+                      onClick={() => void run('settings.set', { values: { network_mode: m } })}
+                    >
+                      {NETWORK_MODES[m]}
+                    </Chip>
+                  ))}
+                </div>
+                {status?.server.running && status.server.port && (
+                  <QrPairingCard
+                    ips={status.server.ips}
+                    port={status.server.port}
+                    username={boot.account.username}
+                    schoolName={boot.account.school_name}
+                  />
+                )}
+              </section>
+
+              <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+                <h2 className="text-h2">Perangkat Terhubung ({sessions.data?.length ?? 0})</h2>
+                {sessions.data?.length ? (
+                  <ul className="grid gap-2">
+                    {sessions.data.map((s) => (
+                      <li
+                        key={s.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-bg-subtle p-3"
+                      >
+                        <div>
+                          <p className="font-semibold">{s.device_name}</p>
+                          <p className="tnum font-mono text-caption text-text-secondary">
+                            {s.ip_address} · Aktif {dateTime(s.last_seen_at)}
+                          </p>
+                        </div>
+                        <Button size="sm" variant="danger" icon={UserX} onClick={() => void kickSession(s)}>
+                          Kick
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-caption text-text-muted">Belum ada perangkat Client yang aktif.</p>
+                )}
+              </section>
+
+              <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+                <h2 className="text-h2">Audit Log Aktivitas</h2>
+                <AuditLogTimeline logs={audits.data ?? []} />
+              </section>
+            </>
+          )}
+        </div>
+      )}
+
+      {sec === 'audio' && (
+        <section className="grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <div className="flex items-center gap-3">
+            <Volume2 size={22} className="text-pmi-600" />
+            <div>
+              <h2 className="text-h2">Efek Suara (SFX) Offline</h2>
+              <p className="text-caption text-text-secondary">
+                Dibangkitkan secara sintetis lewat Web Audio API (0 KB file audio).
+              </p>
+            </div>
+          </div>
+
+          <CustomToggle
+            checked={prefs.sfx}
+            onChange={(sfx) => prefs.set({ sfx })}
+            label="Aktifkan Efek Suara (SFX)"
+            hint="Bunyi halus untuk klik, simpan data, peringatan, dan scan QR berhasil."
+          />
+
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between text-caption">
+              <span className="font-semibold text-text-secondary">Volume SFX</span>
+              <span className="tnum font-semibold text-text-primary">{prefs.volume}%</span>
+            </div>
+            <CustomSlider
+              label="Volume SFX"
+              value={prefs.volume}
+              onChange={(volume) => prefs.set({ volume })}
+              onCommit={() => play('scan_ok')}
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" onClick={() => play('tap')}>Tes Klik</Button>
+            <Button size="sm" variant="secondary" onClick={() => play('scan_ok')}>Tes Scan QR</Button>
+            <Button size="sm" variant="secondary" onClick={() => play('success')}>Tes Sukses</Button>
+            <Button size="sm" variant="secondary" onClick={() => play('warning')}>Tes Peringatan</Button>
+          </div>
+        </section>
+      )}
+
+      {sec === 'backup' && (
+        <div className="grid gap-5">
+          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-h2">Backup &amp; Restore Lokal</h2>
+                <p className="text-caption text-text-secondary">
+                  Mengemas database SQLite dan seluruh foto barang ke 1 file arsip `.zip`.
+                </p>
+              </div>
+              {boot?.settings.last_backup_at ? (
+                <Badge tone="success" icon={DatabaseBackup}>
+                  Terakhir: {dateTime(boot.settings.last_backup_at)}
+                </Badge>
+              ) : (
+                <Badge tone="warning">Belum pernah backup</Badge>
+              )}
+            </div>
+
+            {isHost ? (
+              <div className="flex flex-wrap gap-3">
+                <Button variant="primary" icon={Download} loading={busy} onClick={() => void doBackup()}>
+                  Export Backup 1-Klik
+                </Button>
+                <Button variant="secondary" icon={Upload} loading={busy} onClick={() => void doRestore()}>
+                  Restore dari File Backup
+                </Button>
+              </div>
+            ) : (
+              <AlertBanner tone="info" icon={DatabaseBackup} title="Hanya dari Akun Pusat">
+                Backup dan restore database dilakukan dari perangkat Akun Pusat (Host).
+              </AlertBanner>
+            )}
+          </section>
+
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <div>
+              <h3 className="text-h3">Sesi Perangkat</h3>
+              <p className="text-caption text-text-secondary">
+                {isHost ? 'Keluar untuk kembali ke layar masuk tanpa menghapus database lokal.' : 'Putuskan perangkat ini dari Akun Pusat.'}
+              </p>
+            </div>
+            <Button variant="danger" icon={LogOut} onClick={() => void logout()}>
+              Keluar
+            </Button>
+          </section>
+        </div>
+      )}
+    </div>
+  )
+}

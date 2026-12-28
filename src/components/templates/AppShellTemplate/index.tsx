@@ -1,0 +1,24 @@
+import type { ReactNode } from 'react'
+import { AdaptiveSidebar } from '@/components/organisms/AdaptiveSidebar'
+import { BottomNavBar } from '@/components/organisms/BottomNavBar'
+import { TopHeader } from '@/components/organisms/TopHeader'
+
+interface Props {
+  onQuickScan: () => void
+  children: ReactNode
+}
+
+export function AppShellTemplate({ onQuickScan, children }: Props) {
+  return (
+    <div className="flex min-h-dvh bg-bg-canvas">
+      <AdaptiveSidebar onQuickScan={onQuickScan} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopHeader onQuickScan={onQuickScan} />
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-4 pb-[calc(88px+env(safe-area-inset-bottom))] lg:px-6 lg:py-6">
+          {children}
+        </main>
+      </div>
+      <BottomNavBar onQuickScan={onQuickScan} />
+    </div>
+  )
+}
