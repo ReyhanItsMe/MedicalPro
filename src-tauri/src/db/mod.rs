@@ -17,7 +17,7 @@ use crate::error::{biz, AppResult};
 
 /// Urutan migrasi. JANGAN mengubah entri lama: tambahkan entri baru agar backup
 /// versi lama tetap bisa dipulihkan lalu dinaikkan versinya.
-const MIGRATIONS: &[&str] = &[include_str!("schema_v1.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema_v1.sql"), include_str!("schema_v2.sql")];
 
 pub fn open(path: &Path) -> AppResult<Connection> {
     let mut c = Connection::open(path)?;

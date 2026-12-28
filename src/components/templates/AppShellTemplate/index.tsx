@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { AdaptiveSidebar } from '@/components/organisms/AdaptiveSidebar'
 import { BottomNavBar } from '@/components/organisms/BottomNavBar'
 import { TopHeader } from '@/components/organisms/TopHeader'
+import { requestCamera } from '@/services/permissions'
+import { isAndroid } from '@/services/platform'
 
 interface Props {
   onQuickScan: () => void
@@ -9,6 +11,13 @@ interface Props {
 }
 
 export function AppShellTemplate({ onQuickScan, children }: Props) {
+  // Izin kamera diminta sekali di awal (Android) agar pemindai QR tidak gagal
+  // saat dibuka pertama kali. Bila ditolak, pengguna bisa mengaktifkannya di
+  // Pengaturan > Perangkat.
+  useEffect(() => {
+    if (isAndroid) void requestCamera()
+  }, [])
+
   return (
     <div className="flex min-h-dvh bg-bg-canvas">
       <AdaptiveSidebar onQuickScan={onQuickScan} />

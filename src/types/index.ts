@@ -67,6 +67,8 @@ export interface Patient {
   class_name: string
   allergies: string | null
   emergency_contact: string | null
+  blood_type: string | null
+  medical_notes: string | null
   volunteer_id: Id | null
 }
 export interface Treatment {

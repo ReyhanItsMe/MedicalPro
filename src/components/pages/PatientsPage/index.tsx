@@ -13,7 +13,7 @@ import { useState } from 'react'
 import { Avatar } from '@/components/atoms/Avatar'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
-import { CustomInput, NumberInput } from '@/components/atoms/CustomInput'
+import { CustomInput, CustomTextarea, NumberInput } from '@/components/atoms/CustomInput'
 import { QrImage } from '@/components/atoms/QrImage'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
@@ -116,10 +116,33 @@ export function PatientsPage() {
         qr_code: patientModal.qr_code?.trim() || null,
         allergies: patientModal.allergies?.trim() || null,
         emergency_contact: patientModal.emergency_contact?.trim() || null,
+        blood_type: patientModal.blood_type?.trim() || null,
+        medical_notes: patientModal.medical_notes?.trim() || null,
       },
-      'Profil pasien disimpan',
+      'Data siswa disimpan',
     )
     if (res) setPatientModal(null)
+  }
+
+  // Scan QR di dalam formulir: kalau kartu itu sudah terdaftar, langsung buka
+  // profilnya untuk diedit; kalau belum, string QR dipakai untuk siswa baru.
+  const scanIntoForm = async () => {
+    const code = await scanQr('Scan QR Kartu Pelajar', 'Arahkan kamera ke QR pada kartu pelajar')
+    if (!code) return
+    const found = await call<Patient | null>('patient.by_qr', { qr: code })
+    if (found) {
+      setPatientModal({
+        ...found,
+        blood_type: found.blood_type ?? '',
+        medical_notes: found.medical_notes ?? '',
+        allergies: found.allergies ?? '',
+        emergency_contact: found.emergency_contact ?? '',
+      })
+      toast('info', 'Siswa sudah terdaftar', `${found.full_name} · ${found.class_name} — data dibuka untuk diedit`)
+      return
+    }
+    setPatientModal((p) => ({ ...p, qr_code: code }))
+    toast('success', 'QR terpasang', 'Lengkapi nama dan kelas untuk menyimpan siswa baru')
   }
 
   const deletePatient = async (p: Patient) => {
@@ -147,15 +170,13 @@ export function PatientsPage() {
             Input Manual
           </Button>
         </div>
-        {tab === 'patients' && (
-          <Button
-            variant="soft"
-            icon={UserPlus}
-            onClick={() => setPatientModal({ full_name: '', class_id: classes[0]?.id ?? undefined })}
-          >
-            Tambah Profil
-          </Button>
-        )}
+        <Button
+          variant="soft"
+          icon={UserPlus}
+          onClick={() => setPatientModal({ full_name: '', class_id: classes[0]?.id ?? undefined })}
+        >
+          Tambah Siswa
+        </Button>
       </div>
 
       {/* Live resting alert banner at top */}
@@ -479,7 +500,7 @@ export function PatientsPage() {
       <CustomModal
         open={!!patientModal}
         onClose={() => setPatientModal(null)}
-        title={patientModal?.id ? 'Edit Profil Pasien' : 'Tambah Profil Pasien'}
+        title={patientModal?.id ? 'Edit Data Siswa' : 'Tambah Siswa'}
         size="md"
         footer={
           <>
@@ -521,13 +542,7 @@ export function PatientsPage() {
                 mono
                 className="flex-1"
               />
-              <Button
-                variant="secondary"
-                icon={QrCode}
-                onClick={() =>
-                  void scanQr('Scan QR Kartu Pelajar').then((c) => c && setPatientModal((p) => ({ ...p, qr_code: c })))
-                }
-              >
+              <Button variant="secondary" icon={QrCode} onClick={() => void scanIntoForm()}>
                 Scan
               </Button>
             </div>
@@ -536,10 +551,30 @@ export function PatientsPage() {
               value={patientModal.allergies ?? ''}
               onChange={(v) => setPatientModal((p) => ({ ...p, allergies: v }))}
             />
-            <CustomInput
-              label="Kontak Darurat / Wali Kelas"
-              value={patientModal.emergency_contact ?? ''}
-              onChange={(v) => setPatientModal((p) => ({ ...p, emergency_contact: v }))}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <CustomSelect
+                label="Golongan Darah (opsional)"
+                value={patientModal.blood_type ?? ''}
+                onChange={(v) => setPatientModal((p) => ({ ...p, blood_type: v }))}
+                options={[
+                  { value: '', label: 'Belum diketahui' },
+                  { value: 'A', label: 'A' },
+                  { value: 'B', label: 'B' },
+                  { value: 'AB', label: 'AB' },
+                  { value: 'O', label: 'O' },
+                ]}
+              />
+              <CustomInput
+                label="Kontak Darurat / Wali Kelas"
+                value={patientModal.emergency_contact ?? ''}
+                onChange={(v) => setPatientModal((p) => ({ ...p, emergency_contact: v }))}
+              />
+            </div>
+            <CustomTextarea
+              label="Catatan Medis"
+              hint="Riwayat penyakit, kondisi khusus, atau catatan lain yang perlu diketahui petugas UKS."
+              value={patientModal.medical_notes ?? ''}
+              onChange={(v) => setPatientModal((p) => ({ ...p, medical_notes: v }))}
             />
           </div>
         )}

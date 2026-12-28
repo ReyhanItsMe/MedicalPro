@@ -1,8 +1,8 @@
 import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser'
-import { cancel, checkPermissions, Format, requestPermissions, scan as nativeScan } from '@tauri-apps/plugin-barcode-scanner'
+import { cancel, Format, scan as nativeScan } from '@tauri-apps/plugin-barcode-scanner'
 import { AnimatePresence, motion } from 'framer-motion'
 import { CameraOff, Keyboard, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput } from '@/components/atoms/CustomInput'
@@ -11,8 +11,27 @@ import { ease } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
 import { cx } from '@/lib/format'
 import { useLayer } from '@/lib/hooks'
+import { cameraPermission, openCameraSettings, requestCamera } from '@/services/permissions'
 import { isAndroid } from '@/services/platform'
 import { useUi } from '@/stores/ui'
+
+// Tauri melempar error plugin dalam bentuk apa pun (string, Error, atau objek
+// JSON). Semua diubah menjadi teks yang bisa dibaca pengguna.
+const describeError = (err: unknown): string => {
+  if (err instanceof Error && err.message) return err.message
+  if (typeof err === 'string') return err
+  if (err && typeof err === 'object') {
+    const o = err as Record<string, unknown>
+    const msg = o.message ?? o.error ?? o.kind
+    if (typeof msg === 'string') return msg
+    try {
+      return JSON.stringify(err)
+    } catch {
+      return 'kesalahan tidak dikenal'
+    }
+  }
+  return String(err)
+}
 
 export function QrScannerOverlay() {
   const req = useUi((s) => s.scan)
@@ -24,6 +43,7 @@ export function QrScannerOverlay() {
   const [showManual, setShowManual] = useState(false)
   const [camError, setCamError] = useState<string | null>(null)
   const [flash, setFlash] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   const finish = useCallback(
     (value: string | null) => {
@@ -58,6 +78,7 @@ export function QrScannerOverlay() {
     setShowManual(false)
     setCamError(null)
     setFlash(false)
+    setAttempt(0)
 
     // Keyboard HID USB scanner listener
     let buf = ''
@@ -84,11 +105,15 @@ export function QrScannerOverlay() {
     if (isAndroid) {
       ;(async () => {
         try {
-          let perm = await checkPermissions()
-          if (perm !== 'granted') perm = await requestPermissions()
+          const current = await cameraPermission()
+          const perm = current === 'granted' ? current : await requestCamera()
           if (perm !== 'granted') {
             if (active) {
-              setCamError('Izin kamera ditolak. Aktifkan lewat Pengaturan Android, atau pakai input manual.')
+              setCamError(
+                perm === 'denied'
+                  ? 'Izin kamera ditolak permanen. Buka Pengaturan aplikasi lalu izinkan Kamera.'
+                  : 'Izin kamera belum diberikan. Setujui dialog izin kamera untuk memakai pemindai.',
+              )
               setShowManual(true)
             }
             return
@@ -116,9 +141,9 @@ export function QrScannerOverlay() {
           if (timer) clearTimeout(timer)
           document.documentElement.classList.remove('scanning')
           if (active && !doneRef.current) {
-            const detail = err instanceof Error ? err.message : String(err)
-            console.error('[QR] pemindai native gagal:', detail)
-            setCamError(`Kamera gagal dibuka (${detail}). Gunakan input manual.`)
+            const detail = describeError(err)
+            console.error('[QR] pemindai native gagal:', err)
+            setCamError(`Kamera gagal dibuka: ${detail}`)
             setShowManual(true)
           }
         }
@@ -167,7 +192,7 @@ export function QrScannerOverlay() {
       controlsRef.current = null
       if (isAndroid) void cancel().catch(() => {})
     }
-  }, [req, finish])
+  }, [req, finish, attempt])
 
   const submitManual = () => {
     const v = manual.trim()
@@ -210,25 +235,58 @@ export function QrScannerOverlay() {
           </div>
 
           {/* Camera / frame */}
-          <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-6">
+          <div
+            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-6"
+            style={{ '--hole': 'min(78vw, 20rem)' } as CSSProperties}
+          >
             {!isAndroid && !camError && (
-              <video ref={videoRef} muted playsInline className="absolute inset-0 size-full object-cover opacity-80" />
+              <video ref={videoRef} muted playsInline className="absolute inset-0 size-full object-cover opacity-90" />
             )}
-            {isAndroid && !camError && (
-              <span aria-hidden className="pointer-events-none absolute inset-0 bg-text-primary/25" />
+
+            {/* Scrim gelap dengan lubang bidik di tengah: kamera di belakang WebView
+                tetap terlihat jelas, sisa layar digelapkan agar fokus. */}
+            {!camError && (
+              <div aria-hidden className="pointer-events-none absolute inset-0 z-0">
+                <div className="absolute inset-x-0 top-0 bg-text-primary/80" style={{ bottom: 'calc(50% + var(--hole) / 2)' }} />
+                <div className="absolute inset-x-0 bottom-0 bg-text-primary/80" style={{ top: 'calc(50% + var(--hole) / 2)' }} />
+                <div
+                  className="absolute left-0 bg-text-primary/80"
+                  style={{ top: 'calc(50% - var(--hole) / 2)', bottom: 'calc(50% - var(--hole) / 2)', right: 'calc(50% + var(--hole) / 2)' }}
+                />
+                <div
+                  className="absolute right-0 bg-text-primary/80"
+                  style={{ top: 'calc(50% - var(--hole) / 2)', bottom: 'calc(50% - var(--hole) / 2)', left: 'calc(50% + var(--hole) / 2)' }}
+                />
+              </div>
             )}
 
             <div className="relative z-10 flex flex-col items-center gap-4">
               {camError ? (
-                <div className="grid max-w-sm justify-items-center gap-2 rounded-xl bg-white/10 p-6 text-center backdrop-blur-md">
+                <div className="grid max-w-sm justify-items-center gap-3 rounded-xl bg-text-primary/70 p-6 text-center backdrop-blur-md">
                   <Icon as={CameraOff} size={32} className="text-white/80" />
-                  <p className="text-body text-white/90">{camError}</p>
+                  <p className="text-body text-white/95">{camError}</p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button
+                      variant="primary"
+                      onClick={() => {
+                        setCamError(null)
+                        setShowManual(false)
+                        setAttempt((n) => n + 1)
+                      }}
+                    >
+                      Coba Lagi
+                    </Button>
+                    <Button variant="secondary" onClick={() => void openCameraSettings()}>
+                      Buka Pengaturan
+                    </Button>
+                  </div>
                 </div>
               ) : (
                 <motion.div
                   animate={flash ? { scale: [1, 1.06, 1] } : undefined}
                   transition={{ duration: 0.18 }}
-                  className="relative size-64 sm:size-72"
+                  className="relative"
+                  style={{ width: 'var(--hole)', height: 'var(--hole)' }}
                 >
                   {/* 4 corners */}
                   {[
@@ -250,7 +308,7 @@ export function QrScannerOverlay() {
                   <motion.span
                     aria-hidden
                     initial={{ y: 12 }}
-                    animate={{ y: 240 }}
+                    animate={{ y: 'calc(var(--hole) - 48px)' }}
                     transition={{ repeat: Infinity, repeatType: 'reverse', duration: 1.8, ease: 'easeInOut' }}
                     className={cx(
                       'absolute inset-x-4 top-0 h-0.5 rounded-full',

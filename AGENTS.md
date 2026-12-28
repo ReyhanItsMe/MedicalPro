@@ -96,9 +96,14 @@ medicalpro/
    - Hash semua password akun sekolah dengan **`argon2`**. Token sesi Client wajib diverifikasi di setiap request HTTP/WebSocket ke Host.
    - Setiap mutasi data dari Host maupun Client **wajib** dicatat ke tabel `audit_logs` (nama perangkat, aksi, tabel target, waktu).
    - Sediakan antrean offline sementara (*offline queue*) di Client apabila koneksi terputus di tengah input.
-4. **Kompatibilitas Backup & Foto**:
+4. **Izin Perangkat**: izin kamera diminta di awal lewat `src/services/permissions.ts`
+   (dipanggil `AppShellTemplate`), dan statusnya dapat diperiksa di Pengaturan → Perangkat.
+   Jangan memanggil plugin barcode-scanner langsung tanpa melewati helper tersebut.
+5. **Kompatibilitas Backup & Foto**:
    - Kompres foto barang yang diunggah (maks lebar `1024px`, format JPEG/WebP) sebelum disimpan ke folder aplikasi lokal.
    - Setiap perubahan skema database baru **wajib** menyertakan migrasi yang tidak merusak file restore backup lama (`.zip` / `.medpro-backup`).
+  Migrasi ditambahkan sebagai entri baru pada `MIGRATIONS` di `src-tauri/src/db/mod.rs` (contoh: `schema_v2.sql`
+  yang menambah `patients.blood_type` dan `patients.medical_notes`) — jangan pernah mengubah entri lama.
 
 ---
 

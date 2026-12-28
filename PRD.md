@@ -175,7 +175,7 @@ Struktur navigasi utama aplikasi terdiri dari 6 halaman inti:
 | `inventory_items` | `id`, `name`, `category`, `unit`, `unit_price`, `min_stock`, `photo_path`, `notes`, `updated_at` |
 | `inventory_batches` | `id`, `item_id`, `batch_code`, `qty_remaining`, `expired_date`, `received_at` |
 | `stock_mutations` | `id`, `item_id`, `batch_id`, `type` (`IN`/`OUT`/`ADJUST`/`RAB`), `qty`, `ref_id`, `note`, `created_at` |
-| `patients` | `id`, `qr_code` (unique nullable), `full_name`, `class_id`, `allergies`, `emergency_contact`, `created_at` |
+| `patients` | `id`, `qr_code` (unique nullable), `full_name`, `class_id`, `allergies`, `emergency_contact`, `blood_type`, `medical_notes`, `created_at` |
 | `treatments` | `id`, `patient_id`, `complaint`, `action_note`, `check_in_at`, `check_out_at`, `duration_minutes`, `status` (`RESTING`/`DONE`), `created_by_device` |
 | `treatment_items` | `id`, `treatment_id`, `item_id`, `qty_used` |
 | `volunteers` | `id`, `patient_id` (opsional taut ke profil siswa), `qr_code`, `full_name`, `is_active` |

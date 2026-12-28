@@ -73,6 +73,24 @@ Alur persiapan APK di CI:
    `zipalign` + `apksigner`.
 5. `apksigner verify --print-certs` menjadi **gate wajib**, lalu kedua ABI diverifikasi ada di dalam APK.
 
+### Izin kamera & pemindai QR (Android)
+
+- Izin kamera diminta **saat aplikasi dibuka** (`AppShellTemplate` → `services/permissions.ts`),
+  jadi pemindai tidak gagal pada pemakaian pertama.
+- Status izin bisa dilihat dan diminta ulang di **Pengaturan → Perangkat → Izin Kamera**
+  (termasuk tombol "Buka Pengaturan Android" bila izin ditolak permanen).
+- Pemindai Android memakai mode `windowed`: kamera native tampil **di belakang WebView**, layar
+  digelapkan dengan lubang bidik di tengah, dan bingkai + laser tetap terlihat. Bila kamera gagal,
+  muncul pesan penyebab asli + tombol **Coba Lagi** dan input manual sebagai jalan terakhir.
+
+### Data siswa (tanpa harus berobat)
+
+Tab **Data Pasien → Tambah Siswa** menyimpan profil siswa lengkap dengan detail medis
+(nama, kelas dari Master Kelas, kode QR kartu, alergi, golongan darah, kontak darurat, catatan medis).
+Tombol **Scan** di formulir membaca QR kartu: bila kartu sudah terdaftar, profilnya langsung dibuka
+untuk diedit; bila belum, string QR dipakai untuk siswa baru. Kolom `blood_type` dan `medical_notes`
+ditambahkan lewat migrasi `schema_v2.sql` sehingga database/backup lama tetap bisa dipulihkan.
+
 ### Catatan R8/ProGuard (penting)
 
 Build rilis memakai R8 full mode. Tanpa aturan keep di `src-tauri/android/proguard-rules.pro`,

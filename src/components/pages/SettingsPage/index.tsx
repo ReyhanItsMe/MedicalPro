@@ -1,6 +1,8 @@
 import {
+  Camera,
   DatabaseBackup,
   Download,
+  Info,
   LogOut,
   Plus,
   School,
@@ -21,6 +23,8 @@ import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { AuditLogTimeline } from '@/components/organisms/AuditLogTimeline'
 import { QrPairingCard } from '@/components/organisms/QrPairingCard'
+import { cameraPermission, openCameraSettings, permissionLabel, requestCamera } from '@/services/permissions'
+import { isAndroid } from '@/services/platform'
 import { useSfx } from '@/design-system/sound/useSfx'
 import { dateTime, NETWORK_MODES } from '@/lib/format'
 import { call, restoreBackup, saveBackup } from '@/services/api'
@@ -28,9 +32,13 @@ import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { usePrefs } from '@/stores/prefs'
 import { ask, toast, useUi } from '@/stores/ui'
+import type { PermissionState } from '@tauri-apps/api/core'
 import type { AppStatus, AuditLog, SchoolLevel, Session, SettingsMap } from '@/types'
 
-type Section = 'profile' | 'classes' | 'rules' | 'network' | 'audio' | 'backup'
+type Section = 'profile' | 'classes' | 'rules' | 'network' | 'audio' | 'backup' | 'device'
+
+const APP_ID = 'com.prixmastudio.medicalpro'
+const APP_VERSION = '1.0.2'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 
@@ -44,13 +52,21 @@ export function SettingsPage() {
 
   const isHost = status?.mode === 'host'
   const [sec, setSec] = useState<Section>(
-    (['profile', 'classes', 'rules', 'network', 'audio', 'backup'].includes(initialSection ?? '')
+    (['profile', 'classes', 'rules', 'network', 'audio', 'backup', 'device'].includes(initialSection ?? '')
       ? initialSection
       : 'profile') as Section,
   )
 
+  const [camState, setCamState] = useState<PermissionState | null>(null)
+
+  // Status izin kamera dibaca ulang setiap tab Perangkat dibuka.
   useEffect(() => {
-    if (initialSection && ['profile', 'classes', 'rules', 'network', 'audio', 'backup'].includes(initialSection)) {
+    if (!isAndroid) return
+    void cameraPermission().then(setCamState)
+  }, [sec])
+
+  useEffect(() => {
+    if (initialSection && ['profile', 'classes', 'rules', 'network', 'audio', 'backup', 'device'].includes(initialSection)) {
       setSec(initialSection as Section)
     }
   }, [initialSection])
@@ -248,6 +264,7 @@ export function SettingsPage() {
           { value: 'network', label: 'Jaringan & Audit' },
           { value: 'audio', label: 'Suara (SFX)' },
           { value: 'backup', label: 'Backup & Restore' },
+          { value: 'device', label: 'Perangkat' },
         ]}
       />
 
@@ -606,6 +623,60 @@ export function SettingsPage() {
             <Button variant="danger" icon={LogOut} onClick={() => void logout()}>
               Keluar
             </Button>
+          </section>
+        </div>
+      )}
+
+      {sec === 'device' && (
+        <div className="grid gap-5">
+          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-h2">Izin Kamera</h2>
+                <p className="text-caption text-text-secondary">
+                  Dibutuhkan untuk Scan QR kartu pelajar, presensi jaga, dan pemindaian saat menambah siswa.
+                </p>
+              </div>
+              <Badge tone={camState === 'granted' ? 'success' : camState === 'denied' ? 'danger' : 'warning'}>
+                {permissionLabel(camState)}
+              </Badge>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="primary"
+                icon={Camera}
+                onClick={() => void requestCamera().then(setCamState)}
+                disabled={!isAndroid}
+              >
+                Minta Izin Kamera
+              </Button>
+              <Button variant="secondary" onClick={() => void openCameraSettings()} disabled={!isAndroid}>
+                Buka Pengaturan Android
+              </Button>
+            </div>
+            {!isAndroid && (
+              <AlertBanner tone="info" icon={Info} title="Hanya di Android">
+                Di desktop, pemindaian memakai webcam lewat izin browser dan tidak perlu diatur di sini.
+              </AlertBanner>
+            )}
+          </section>
+
+          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <h2 className="text-h2">Tentang Aplikasi</h2>
+            <dl className="grid gap-2 text-body">
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">Versi</dt>
+                <dd className="tnum font-semibold">{APP_VERSION}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">Application ID</dt>
+                <dd className="font-mono text-caption select-text">{APP_ID}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">Mode perangkat</dt>
+                <dd className="font-semibold">{isHost ? 'Akun Pusat (Host)' : 'Perangkat Terhubung (Client)'}</dd>
+              </div>
+            </dl>
           </section>
         </div>
       )}

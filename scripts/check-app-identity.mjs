@@ -39,6 +39,14 @@ if (cfg.version !== pkg.version) {
   failed = true
 }
 
+// Pengaturan > Perangkat menampilkan versi aplikasi; jaga agar tidak melenceng.
+const settings = readFileSync('src/components/pages/SettingsPage/index.tsx', 'utf8')
+const uiVersion = /const APP_VERSION = '([^']+)'/.exec(settings)?.[1]
+if (uiVersion !== pkg.version) {
+  console.error(`APP_VERSION di SettingsPage (${uiVersion}) tidak sama dengan package.json (${pkg.version})`)
+  failed = true
+}
+
 const iconList = cfg.bundle?.icon ?? []
 const iconMissing = iconList.filter((f) => !existsSync(`src-tauri/${f}`))
 if (iconMissing.length) {
