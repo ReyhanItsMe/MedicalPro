@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion'
 import {
   Activity,
+  ChartColumn,
   DatabaseBackup,
   HeartPulse,
   Menu,
@@ -57,7 +58,7 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
     )
   }
 
-  const moreActive = page === 'duty' || page === 'cash' || page === 'settings'
+  const moreActive = page === 'duty' || page === 'cash' || page === 'stats' || page === 'settings'
 
   return (
     <>
@@ -104,6 +105,7 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
       <CustomModal open={more} onClose={() => setMore(false)} title="Menu Lainnya" size="sm">
         <div className="grid gap-2">
           {[
+            { icon: ChartColumn, title: 'Statistik Lengkap', text: 'Semua kunjungan, tanda vital, relawan & rujukan', onClick: () => pick('stats') },
             { icon: Users, title: 'Jaga & Presensi', text: 'Jadwal relawan, scan hadir & sanksi', onClick: () => pick('duty') },
             { icon: Wallet, title: 'Kas & RAB', text: 'Buku kas UKS, rencana belanja & realisasi', onClick: () => pick('cash') },
             {

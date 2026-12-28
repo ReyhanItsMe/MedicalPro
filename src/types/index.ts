@@ -27,6 +27,7 @@ export interface SettingsMap {
   sanction_reset_period: 'monthly' | 'semester' | 'manual'
   expiry_warning_days: number
   rest_limit_minutes: number
+  uks_capacity: number
   late_after_minutes: number
   absent_after_minutes: number
   backup_interval_days: number
@@ -192,6 +193,7 @@ export interface Count { name: string; count: number; unit?: string }
 export interface Stats {
   from: string
   to: string
+  capacity: Capacity
   visits: { today: number; week: number; month: number; resting: number }
   visit_series: { date: string; count: number }[]
   top_complaints: Count[]
@@ -200,6 +202,59 @@ export interface Stats {
   inventory: { total: number; asset_value: number; low: Item[]; expiring: Item[]; expired: Item[] }
   duty: { by_status: { status: AttendanceStatus; count: number }[]; active_sanctions: number }
   cash: CashSummary
+}
+export interface Capacity { limit: number; occupied: number; level: 'OK' | 'MEDIUM' | 'HIGH' }
+export interface StatsFull {
+  from: string
+  to: string
+  capacity: Capacity
+  totals: {
+    visits: number
+    patients_served: number
+    patients_total: number
+    resting: number
+    rest_done: number
+    avg_rest_minutes: number
+    longest_rest: number
+    flagged: number
+  }
+  by_class: { name: string; count: number; students: number }[]
+  by_hour: { hour: string; count: number }[]
+  by_weekday: { dow: string; count: number }[]
+  by_complaint: Count[]
+  by_triage: { triage: Triage | 'BELUM'; count: number }[]
+  vitals: {
+    measured: number
+    spo2_low: number
+    fever: number
+    hypertension: number
+    series: { date: string; spo2_avg: number | null; temp_avg: number | null; pulse_avg: number | null }[]
+  }
+  referrals: { id: Id; date: string; full_name: string; class_name: string; complaint: string; referral: string; triage: Triage | null }[]
+  handlers: { full_name: string; role_title: string; count: number }[]
+  medicines: Count[]
+  frequent: {
+    patient_id: Id
+    full_name: string
+    class_name: string
+    visits: number
+    complaints: string | null
+    last_visit: string
+    flag_id: Id | null
+  }[]
+  duty: { by_status: { status: AttendanceStatus; count: number }[]; active_sanctions: number }
+  treatments: Treatment[]
+  patients?: never
+}
+export interface PatientFlag {
+  id: Id
+  patient_id: Id
+  kind: 'DOCTOR' | 'OBSERVE' | 'ALLERGY' | 'OTHER'
+  note: string | null
+  created_at: string
+  cleared_at: string | null
+  full_name: string
+  class_name: string
 }
 export interface Report {
   from: string

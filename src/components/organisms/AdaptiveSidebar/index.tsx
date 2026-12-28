@@ -1,5 +1,6 @@
 import {
   Activity,
+  ChartColumn,
   ChevronsLeft,
   ChevronsRight,
   HeartPulse,
@@ -31,6 +32,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Beranda & Statistik', short: 'Beranda', icon: Activity },
   { id: 'patients', label: 'Pasien & Berobat', short: 'Pasien', icon: HeartPulse },
+  { id: 'stats', label: 'Statistik Lengkap', short: 'Statistik', icon: ChartColumn },
   { id: 'inventory', label: 'Inventaris', short: 'Stok', icon: Package },
   { id: 'duty', label: 'Jaga & Presensi', short: 'Jaga', icon: Users },
   { id: 'cash', label: 'Kas & RAB', short: 'Kas & RAB', icon: Wallet },

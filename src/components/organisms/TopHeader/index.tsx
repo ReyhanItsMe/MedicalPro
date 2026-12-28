@@ -10,6 +10,7 @@ import { go, openNetwork, useUi, type Page } from '@/stores/ui'
 const TITLES: Record<Page, [string, string]> = {
   dashboard: ['Beranda & Statistik', 'Ringkasan operasional UKS'],
   patients: ['Pasien & Berobat', 'Layanan kunjungan dan istirahat'],
+  stats: ['Statistik Lengkap', 'Semua data kunjungan, tanda vital, relawan & tindak lanjut'],
   inventory: ['Inventaris', 'Obat, alat P3K & bahan habis pakai'],
   duty: ['Jaga & Presensi', 'Jadwal relawan, absensi QR & sanksi'],
   cash: ['Kas & RAB', 'Buku kas dan rencana anggaran biaya'],

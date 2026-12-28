@@ -244,32 +244,6 @@ export function QrScannerOverlay() {
             </button>
           </div>
 
-          {/* Mode pemindai (opsional): catat pasien sakit atau absensi relawan */}
-          {req.allowMode && (
-            <div className="flex shrink-0 gap-2 px-4 pb-2">
-              {MODES.map((m) => {
-                const on = req.mode === m.value
-                return (
-                  <button
-                    key={m.value}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => {
-                      play('tap')
-                      setScanMode(m.value)
-                    }}
-                    className={cx(
-                      'h-9 rounded-full px-3.5 text-caption font-semibold transition-colors',
-                      on ? 'bg-pmi-600 text-white' : 'bg-white/15 text-white hover:bg-white/25',
-                    )}
-                  >
-                    {m.label}
-                  </button>
-                )
-              })}
-            </div>
-          )}
-
           {/* Camera / frame */}
           <div
             className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-6"
@@ -277,6 +251,40 @@ export function QrScannerOverlay() {
           >
             {!isAndroid && !camError && (
               <video ref={videoRef} muted playsInline className="absolute inset-0 size-full object-cover opacity-90" />
+            )}
+
+            {/* Pilihan mode: melayang DI ATAS lapisan gelap, sejajar tengah, tepat di atas kotak QR.
+                Lapisan gelap tetap utuh penuh (satu-satunya lubang adalah kotak bidik). */}
+            {req.allowMode && !camError && (
+              <div
+                role="group"
+                aria-label="Mode pemindai"
+                className="absolute left-1/2 z-30 flex -translate-x-1/2 gap-2"
+                style={{ bottom: 'calc(50% + var(--hole) / 2 + 18px)' }}
+              >
+                {MODES.map((m) => {
+                  const on = req.mode === m.value
+                  return (
+                    <button
+                      key={m.value}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => {
+                        play('tap')
+                        setScanMode(m.value)
+                      }}
+                      className={cx(
+                        'h-10 rounded-full px-4 text-caption font-semibold shadow-md transition-colors',
+                        on
+                          ? 'bg-pmi-600 text-white ring-2 ring-white/40'
+                          : 'bg-text-primary/85 text-white backdrop-blur-sm hover:bg-text-primary',
+                      )}
+                    >
+                      {m.label}
+                    </button>
+                  )
+                })}
+              </div>
             )}
 
             {camError ? (

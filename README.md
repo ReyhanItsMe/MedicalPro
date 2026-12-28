@@ -165,4 +165,10 @@ karena template-nya memakai ikon default Tauri.
 - Pengaturan → **Kontak Darurat**: CRUD kontak (guru, kepala sekolah, pembimbing, ambulans)
   dengan jalur bawaan WhatsApp atau telepon; tombolnya membuka aplikasi terkait lewat
   `tauri-plugin-opener`.
+- Halaman **Statistik Lengkap** memuat semua angka apa adanya: kunjungan per hari/jam/kelas,
+  seluruh keluhan, tingkat kegawatan, tanda vital (SpO₂ rendah, demam, tekanan darah tinggi),
+  relawan penanganan, pemakaian obat, presensi, rujukan, daftar siswa yang sering kembali ke UKS
+  (dengan tanda **Periksa Dokter**), dan tabel seluruh kunjungan untuk audit.
+- **Kapasitas UKS** diatur di Pengaturan → Operasional. Peringatan *sedang* muncul saat ruang
+  terisi ≥80% dan *tinggi* saat melebihi kapasitas; pasien baru tetap boleh dicatat.
 - Roadmap fitur berikutnya ada di `docs/ROADMAP-v1.1.md`.

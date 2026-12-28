@@ -15,6 +15,7 @@ import { InventoryPage } from '@/components/pages/InventoryPage'
 import { OnboardingPage } from '@/components/pages/OnboardingPage'
 import { PatientsPage } from '@/components/pages/PatientsPage'
 import { SettingsPage } from '@/components/pages/SettingsPage'
+import { StatsPage } from '@/components/pages/StatsPage'
 import { AppShellTemplate } from '@/components/templates/AppShellTemplate'
 import { ease, ReducedMotion } from '@/design-system/motion'
 import { ATTENDANCE, parsePairing } from '@/lib/format'
@@ -31,6 +32,8 @@ function ActivePage({ page }: { page: Page }) {
       return <DashboardPage />
     case 'patients':
       return <PatientsPage />
+    case 'stats':
+      return <StatsPage />
     case 'inventory':
       return <InventoryPage />
     case 'duty':

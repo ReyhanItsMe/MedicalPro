@@ -1,0 +1,448 @@
+import {
+  Activity,
+  AlertTriangle,
+  AreaChart as AreaChartIcon,
+  Clock,
+  HeartPulse,
+  Stethoscope,
+  Syringe,
+  Thermometer,
+  UserCheck,
+  Users,
+} from 'lucide-react'
+import { useMemo, useState } from 'react'
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import { Badge } from '@/components/atoms/Badge'
+import { Button } from '@/components/atoms/Button'
+import { SkeletonList } from '@/components/atoms/Skeleton'
+import { AlertBanner } from '@/components/molecules/AlertBanner'
+import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
+import { EmptyState } from '@/components/molecules/EmptyState'
+import { StatCard } from '@/components/molecules/StatCard'
+import { VitalsChips } from '@/components/molecules/VitalsChips'
+import { DataTable } from '@/components/organisms/DataTable'
+import { ATTENDANCE, addDays, date, dateTime, duration, number, today } from '@/lib/format'
+import { run, useQuery } from '@/services/query'
+import { toast } from '@/stores/ui'
+import type { StatsFull, Treatment, Triage } from '@/types'
+
+const TRIAGE_TONE: Record<Triage | 'BELUM', 'success' | 'warning' | 'danger' | 'neutral'> = {
+  RINGAN: 'success',
+  SEDANG: 'warning',
+  BERAT: 'danger',
+  BELUM: 'neutral',
+}
+const TRIAGE_LABEL: Record<Triage | 'BELUM', string> = {
+  RINGAN: 'Ringan',
+  SEDANG: 'Sedang',
+  BERAT: 'Berat',
+  BELUM: 'Belum dinilai',
+}
+const DOW = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
+
+/** Grafik batang sederhana dengan warna token, tanpa garis tepi/fokus bawaan. */
+function Bars({
+  data,
+  tone = 'pmi',
+  height = 190,
+}: {
+  data: { label: string; count: number }[]
+  tone?: 'pmi' | 'info' | 'warning'
+  height?: number
+}) {
+  const color = tone === 'info' ? 'var(--color-info-500)' : tone === 'warning' ? 'var(--color-warning-500)' : 'var(--color-pmi-600)'
+  return (
+    <div style={{ height }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-subtle)" vertical={false} />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} interval={0} angle={data.length > 8 ? -35 : 0} height={data.length > 8 ? 48 : 24} textAnchor={data.length > 8 ? 'end' : 'middle'} />
+          <YAxis tickLine={false} axisLine={false} fontSize={11} allowDecimals={false} />
+          <Tooltip cursor={{ fill: 'var(--color-bg-subtle)' }} contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }} />
+          <Bar dataKey="count" name="Kunjungan" radius={[4, 4, 0, 0]} fill={color} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
+
+export function StatsPage() {
+  const [from, setFrom] = useState<string | null>(() => addDays(today(), -29))
+  const [to, setTo] = useState<string | null>(() => today())
+  const [tab, setTab] = useState<'ringkasan' | 'tindak' | 'transparan'>('ringkasan')
+
+  const q = useQuery<StatsFull>('stats.full', { from: from ?? undefined, to: to ?? undefined })
+  const s = q.data
+
+  const perDay = useMemo(
+    () => (s?.treatments ?? []).reduce<Record<string, number>>((acc, t) => {
+      const d = t.check_in_at.slice(0, 10)
+      acc[d] = (acc[d] ?? 0) + 1
+      return acc
+    }, {}),
+    [s?.treatments],
+  )
+  const daySeries = useMemo(
+    () => Object.entries(perDay).sort(([a], [b]) => a.localeCompare(b)).map(([d, count]) => ({ label: date(d).slice(0, 6), count })),
+    [perDay],
+  )
+
+  const markDoctor = async (patientId: number, name: string, note?: string) => {
+    const res = await run('flag.save', { patient_id: patientId, kind: 'DOCTOR', note: note ?? 'Sering kembali ke UKS — sarankan periksa ke dokter' }, `Tanda periksa dokter dipasang: ${name}`)
+    if (res) toast('info', 'Tindak lanjut dicatat', 'Tanda bisa dihapus setelah siswa berobat ke dokter.')
+  }
+
+  const clearFlag = async (flagId: number) => {
+    await run('flag.clear', { id: flagId, by: 'uks' }, 'Tanda tindak lanjut dihapus')
+  }
+
+  if (q.loading) return <SkeletonList rows={6} />
+
+  const capacity = s?.capacity
+  const empty = !s || s.totals.visits === 0
+
+  return (
+    <div className="grid gap-5">
+      {/* Rentang tanggal + kapasitas UKS */}
+      <div className="flex flex-wrap items-end gap-3">
+        <CustomDatePicker label="Dari Tanggal" value={from} onChange={(v) => setFrom(v)} className="w-40" />
+        <CustomDatePicker label="Sampai Tanggal" value={to} onChange={(v) => setTo(v)} className="w-40" />
+        <div className="flex gap-2 pb-0.5">
+          <Button size="sm" variant="secondary" onClick={() => { setFrom(today()); setTo(today()) }}>
+            Hari ini
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => { setFrom(addDays(today(), -6)); setTo(today()) }}>
+            7 hari
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => { setFrom(addDays(today(), -29)); setTo(today()) }}>
+            30 hari
+          </Button>
+        </div>
+      </div>
+
+      {capacity && capacity.level !== 'OK' && (
+        <AlertBanner
+          tone={capacity.level === 'HIGH' ? 'danger' : 'warning'}
+          icon={AlertTriangle}
+          title={
+            capacity.level === 'HIGH'
+              ? `Kapasitas UKS terlampaui (${capacity.occupied}/${capacity.limit})`
+              : `Ruang UKS hampir penuh (${capacity.occupied}/${capacity.limit})`
+          }
+        >
+          {capacity.level === 'HIGH'
+            ? 'Pasien tetap boleh dicatat. Segera hubungi kontak darurat / siapkan rujukan bila kondisi memburuk.'
+            : 'Pertimbangkan memulangkan pasien yang sudah membaik agar ruang tetap tersedia.'}
+        </AlertBanner>
+      )}
+
+      {s && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+          <StatCard label="Total Kunjungan" value={number(s.totals.visits)} note={`${date(s.from)} – ${date(s.to)}`} icon={HeartPulse} tone="pmi" />
+          <StatCard label="Siswa Dilayani" value={number(s.totals.patients_served)} note={`dari ${number(s.totals.patients_total)} siswa terdaftar`} icon={Users} tone="info" />
+          <StatCard label="Sedang Istirahat" value={number(s.totals.resting)} note={`kapasitas ${capacity?.limit ?? '-'} orang`} icon={Clock} tone={capacity?.level === 'HIGH' ? 'danger' : 'warning'} />
+          <StatCard label="Rata-rata Durasi" value={duration(s.totals.avg_rest_minutes)} note={`terlama ${duration(s.totals.longest_rest)}`} icon={Activity} tone="neutral" />
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {([
+          ['ringkasan', 'Ringkasan & Grafik'],
+          ['tindak', 'Tanda Vital & Tindak Lanjut'],
+          ['transparan', 'Data Transparan'],
+        ] as const).map(([id, label]) => (
+          <Button key={id} size="sm" variant={tab === id ? 'soft' : 'secondary'} onClick={() => setTab(id)}>
+            {label}
+          </Button>
+        ))}
+      </div>
+
+      {empty && <EmptyState icon={AreaChartIcon} title="Belum ada kunjungan pada rentang ini" text="Ubah rentang tanggal atau catat kunjungan baru." />}
+
+      {s && !empty && tab === 'ringkasan' && (
+        <div className="grid gap-5">
+          <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+            <p className="mb-2 text-h3">Kunjungan per Hari</p>
+            <div style={{ height: 220 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={daySeries} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
+                  <defs>
+                    <linearGradient id="visitFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--color-pmi-600)" stopOpacity={0.35} />
+                      <stop offset="100%" stopColor="var(--color-pmi-600)" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-subtle)" vertical={false} />
+                  <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} />
+                  <YAxis tickLine={false} axisLine={false} fontSize={11} allowDecimals={false} />
+                  <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }} />
+                  <Area type="monotone" dataKey="count" name="Kunjungan" stroke="var(--color-pmi-600)" strokeWidth={2} fill="url(#visitFill)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+              <p className="mb-2 text-h3">Kunjungan per Kelas</p>
+              <Bars data={s.by_class.slice(0, 12).map((c) => ({ label: c.name, count: c.count }))} />
+            </section>
+            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+              <p className="mb-2 text-h3">Kunjungan per Jam</p>
+              <Bars data={s.by_hour.map((h) => ({ label: `${h.hour}:00`, count: h.count }))} tone="info" />
+            </section>
+            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+              <p className="mb-2 text-h3">Kunjungan per Hari dalam Pekan</p>
+              <Bars data={s.by_weekday.map((d) => ({ label: DOW[Number(d.dow)] ?? d.dow, count: d.count }))} tone="warning" />
+            </section>
+            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+              <p className="mb-2 text-h3">Tingkat Kegawatan</p>
+              <div className="grid gap-2">
+                {s.by_triage.map((t) => (
+                  <div key={t.triage} className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-bg-subtle px-3 py-2">
+                    <Badge tone={TRIAGE_TONE[t.triage]}>{TRIAGE_LABEL[t.triage]}</Badge>
+                    <span className="tnum font-semibold">{number(t.count)}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+              <p className="mb-2 text-h3">Semua Keluhan ({s.by_complaint.length})</p>
+              <ul className="grid max-h-72 gap-1.5 overflow-y-auto pr-1">
+                {s.by_complaint.map((c) => (
+                  <li key={c.name} className="flex items-center justify-between gap-3 border-b border-border-subtle/60 py-1.5 last:border-b-0">
+                    <span className="min-w-0 truncate text-body">{c.name}</span>
+                    <span className="tnum shrink-0 text-caption font-semibold text-text-secondary">{number(c.count)}×</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section className="grid gap-4">
+              <div className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+                <p className="mb-2 text-h3">Relawan Penanganan</p>
+                {s.handlers.length ? (
+                  <ul className="grid gap-1.5">
+                    {s.handlers.map((h) => (
+                      <li key={h.full_name} className="flex items-center justify-between gap-3 border-b border-border-subtle/60 py-1.5 last:border-b-0">
+                        <span className="min-w-0 truncate text-body">
+                          {h.full_name} <span className="text-caption text-text-muted">· {h.role_title}</span>
+                        </span>
+                        <span className="tnum shrink-0 text-caption font-semibold text-text-secondary">{number(h.count)}×</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-caption text-text-muted">Belum ada kunjungan yang mencantumkan relawan penangan.</p>
+                )}
+              </div>
+              <div className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+                <p className="mb-2 text-h3">Pemakaian Obat / Alat</p>
+                {s.medicines.length ? (
+                  <ul className="grid gap-1.5">
+                    {s.medicines.slice(0, 12).map((m) => (
+                      <li key={m.name} className="flex items-center justify-between gap-3 border-b border-border-subtle/60 py-1.5 last:border-b-0">
+                        <span className="min-w-0 truncate text-body">{m.name}</span>
+                        <span className="tnum shrink-0 text-caption font-semibold text-text-secondary">
+                          {number(m.count)} {m.unit ?? ''}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-caption text-text-muted">Belum ada pemakaian obat pada rentang ini.</p>
+                )}
+              </div>
+            </section>
+          </div>
+
+          <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+            <p className="mb-2 text-h3">Presensi Relawan</p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {s.duty.by_status.length ? (
+                s.duty.by_status.map((d) => (
+                  <div key={d.status} className="rounded-md border border-border-subtle bg-bg-subtle px-3 py-2">
+                    <p className="text-caption text-text-secondary">{ATTENDANCE[d.status][0]}</p>
+                    <p className="tnum text-h2">{number(d.count)}</p>
+                  </div>
+                ))
+              ) : (
+                <p className="col-span-full text-caption text-text-muted">Belum ada data presensi.</p>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {s && !empty && tab === 'tindak' && (
+        <div className="grid gap-5">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatCard label="SpO₂ Rendah (<94%)" value={number(s.vitals.spo2_low)} note="indikasi kekurangan oksigen" icon={Stethoscope} tone={s.vitals.spo2_low ? 'danger' : 'neutral'} />
+            <StatCard label="Demam (≥37,5°C)" value={number(s.vitals.fever)} note="perlu pemantauan" icon={Thermometer} tone={s.vitals.fever ? 'warning' : 'neutral'} />
+            <StatCard label="Tekanan Darah Tinggi" value={number(s.vitals.hypertension)} note="sistolik ≥140" icon={Activity} tone={s.vitals.hypertension ? 'warning' : 'neutral'} />
+            <StatCard label="Tanda Vital Terukur" value={number(s.vitals.measured)} note={`dari ${number(s.totals.visits)} kunjungan`} icon={Syringe} tone="info" />
+          </div>
+
+          <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+            <p className="mb-2 text-h3">Siswa yang Sering Kembali ke UKS</p>
+            <p className="mb-3 text-caption text-text-secondary">
+              Diurutkan dari kunjungan terbanyak. Tandai <strong>Periksa Dokter</strong> agar ditindaklanjuti, lalu hapus tanda setelah berobat.
+            </p>
+            {s.frequent.length ? (
+              <DataTable
+                rows={s.frequent}
+                rowKey={(r) => r.patient_id}
+                columns={[
+                  {
+                    key: 'name',
+                    header: 'Siswa',
+                    sortBy: (r) => r.full_name,
+                    render: (r) => (
+                      <div>
+                        <p className="font-semibold">{r.full_name}</p>
+                        <p className="text-caption font-normal text-text-secondary">{r.class_name}</p>
+                      </div>
+                    ),
+                  },
+                  { key: 'visits', header: 'Kunjungan', align: 'right', sortBy: (r) => r.visits, render: (r) => <span className="tnum font-semibold">{number(r.visits)}×</span> },
+                  { key: 'complaints', header: 'Keluhan', hideMobile: true, render: (r) => <span className="text-caption text-text-secondary">{r.complaints ?? '-'}</span> },
+                  { key: 'last', header: 'Terakhir', hideMobile: true, sortBy: (r) => r.last_visit, render: (r) => <span className="text-caption">{date(r.last_visit)}</span> },
+                  {
+                    key: 'act',
+                    header: 'Tindak Lanjut',
+                    align: 'right',
+                    render: (r) =>
+                      r.flag_id ? (
+                        <Button size="sm" variant="secondary" icon={UserCheck} onClick={() => void clearFlag(r.flag_id!)}>
+                          Hapus Tanda
+                        </Button>
+                      ) : (
+                        <Button size="sm" variant="primary" icon={UserCheck} onClick={() => void markDoctor(r.patient_id, r.full_name)}>
+                          Periksa Dokter
+                        </Button>
+                      ),
+                  },
+                ]}
+                mobileCard={(r) => (
+                  <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold">{r.full_name}</p>
+                        <p className="text-caption text-text-secondary">{r.class_name} · terakhir {date(r.last_visit)}</p>
+                      </div>
+                      <Badge tone="pmi">{number(r.visits)}×</Badge>
+                    </div>
+                    {r.complaints && <p className="text-caption text-text-secondary">Keluhan: {r.complaints}</p>}
+                    {r.flag_id ? (
+                      <Button size="sm" variant="secondary" icon={UserCheck} onClick={() => void clearFlag(r.flag_id!)}>
+                        Hapus Tanda
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="primary" icon={UserCheck} onClick={() => void markDoctor(r.patient_id, r.full_name)}>
+                        Tandai Periksa Dokter
+                      </Button>
+                    )}
+                  </div>
+                )}
+              />
+            ) : (
+              <p className="text-caption text-text-muted">Belum ada siswa dengan 2 kunjungan atau lebih pada rentang ini.</p>
+            )}
+          </section>
+
+          <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+            <p className="mb-2 text-h3">Rujukan / Tindak Lanjut Tercatat ({s.referrals.length})</p>
+            {s.referrals.length ? (
+              <ul className="grid gap-2">
+                {s.referrals.map((r) => (
+                  <li key={r.id} className="rounded-md border border-border-subtle bg-bg-subtle px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold">
+                        {r.full_name} <span className="text-caption font-normal text-text-secondary">· {r.class_name}</span>
+                      </p>
+                      <span className="tnum text-caption text-text-secondary">{date(r.date)}</span>
+                    </div>
+                    <p className="text-caption text-text-secondary">Keluhan: {r.complaint}</p>
+                    <p className="text-body text-text-primary">Rujukan: {r.referral}</p>
+                    {r.triage && <Badge tone={TRIAGE_TONE[r.triage]}>Kegawatan {TRIAGE_LABEL[r.triage]}</Badge>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-caption text-text-muted">Belum ada rujukan tercatat.</p>
+            )}
+          </section>
+        </div>
+      )}
+
+      {s && !empty && tab === 'transparan' && (
+        <section className="grid gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-h3">Semua Kunjungan ({s.treatments.length} baris)</p>
+              <p className="text-caption text-text-secondary">
+                Data mentah apa adanya: keluhan, tanda vital, penanganan, obat, relawan, dan rujukan.
+              </p>
+            </div>
+          </div>
+          <DataTable<Treatment>
+            rows={s.treatments}
+            rowKey={(t) => t.id}
+            columns={[
+              { key: 'time', header: 'Waktu', sortBy: (t) => t.check_in_at, render: (t) => <span className="text-caption">{dateTime(t.check_in_at)}</span> },
+              {
+                key: 'patient',
+                header: 'Pasien',
+                sortBy: (t) => t.full_name,
+                render: (t) => (
+                  <div>
+                    <p className="font-semibold">{t.full_name}</p>
+                    <p className="text-caption font-normal text-text-secondary">{t.class_name}</p>
+                  </div>
+                ),
+              },
+              {
+                key: 'complaint',
+                header: 'Keluhan & Tanda Vital',
+                render: (t) => (
+                  <div className="grid gap-1">
+                    <span>{t.complaint}</span>
+                    <VitalsChips t={t} />
+                  </div>
+                ),
+              },
+              { key: 'items', header: 'Obat/Alat', hideMobile: true, render: (t) => <span className="text-caption text-text-secondary">{t.items_text ?? '-'}</span> },
+              { key: 'dur', header: 'Durasi', align: 'right', hideMobile: true, render: (t) => (t.status === 'RESTING' ? <Badge tone="pmi">Istirahat</Badge> : <span className="tnum">{t.duration_minutes != null ? duration(t.duration_minutes) : '-'}</span>) },
+            ]}
+            mobileCard={(t) => (
+              <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold">{t.full_name}</p>
+                    <p className="text-caption text-text-secondary">{t.class_name} · {dateTime(t.check_in_at)}</p>
+                  </div>
+                  <Badge tone={t.status === 'RESTING' ? 'pmi' : 'neutral'}>{t.status === 'RESTING' ? 'Istirahat' : 'Selesai'}</Badge>
+                </div>
+                <p className="text-body">{t.complaint}</p>
+                <VitalsChips t={t} />
+                {t.items_text && <p className="text-caption text-info">Obat/alat: {t.items_text}</p>}
+              </div>
+            )}
+          />
+        </section>
+      )}
+    </div>
+  )
+}

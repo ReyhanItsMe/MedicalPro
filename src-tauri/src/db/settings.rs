@@ -16,6 +16,7 @@ const DEFAULTS: &[(&str, &str, Option<(i64, i64)>)] = &[
     ("sanction_reset_period", "monthly", None),
     ("expiry_warning_days", "30", Some((1, 365))),
     ("rest_limit_minutes", "120", Some((5, 1440))),
+    ("uks_capacity", "8", Some((1, 200))),
     ("late_after_minutes", "15", Some((0, 720))),
     ("absent_after_minutes", "60", Some((1, 1440))),
     ("backup_interval_days", "7", Some((1, 365))),

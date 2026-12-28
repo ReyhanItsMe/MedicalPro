@@ -39,7 +39,7 @@ import type { AppStatus, AuditLog, SchoolLevel, Session, SettingsMap } from '@/t
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.1.0'
+const APP_VERSION = '1.2.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 
@@ -414,6 +414,12 @@ export function SettingsPage() {
           </div>
 
           <div className="grid gap-4 border-t border-border-subtle pt-4 sm:grid-cols-2 lg:grid-cols-3">
+            <NumberInput
+              label="Kapasitas Maksimal UKS (orang)"
+              value={rules.uks_capacity}
+              onChange={(v) => setRules({ ...rules, uks_capacity: v ?? 8 })}
+              hint="Dipakai untuk peringatan sedang (≥80%) dan tinggi (melebihi kapasitas)."
+            />
             <NumberInput
               label="Peringatan Expired (H-hari)"
               value={rules.expiry_warning_days}

@@ -13,8 +13,8 @@ import { useSfx } from '@/design-system/sound/useSfx'
 import { isoNow, number } from '@/lib/format'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
-import { closeTreatment, scanQr, useUi } from '@/stores/ui'
-import type { Item, Patient, Triage, Volunteer } from '@/types'
+import { closeTreatment, scanQr, toast, useUi } from '@/stores/ui'
+import type { Item, Patient, Stats, Triage, Volunteer } from '@/types'
 import { CustomModal } from '../CustomModal'
 
 interface PickedItem {
@@ -31,6 +31,8 @@ export function TreatmentForm() {
   const patients = useQuery<Patient[]>('patient.list', { search: '' }, !!draft)
   const inventory = useQuery<Item[]>('item.list', {}, !!draft)
   const volunteers = useQuery<Volunteer[]>('volunteer.list', {}, !!draft)
+  // Kapasitas UKS: peringatan sedang/tinggi, tetapi kunjungan tetap boleh dicatat.
+  const live = useQuery<Stats>('stats.summary', {}, !!draft)
 
   const [mode, setMode] = useState<'existing' | 'new'>('existing')
   const [patientId, setPatientId] = useState<number | null>(null)
@@ -239,6 +241,13 @@ export function TreatmentForm() {
         emergency_contact: emergency.trim() || null,
       }
     }
+    if (rest && live.data?.capacity && live.data.capacity.occupied + 1 > live.data.capacity.limit) {
+      toast(
+        'warning',
+        `Kapasitas UKS terlewati (${live.data.capacity.occupied + 1}/${live.data.capacity.limit})`,
+        'Kunjungan tetap dicatat. Siapkan rujukan bila kondisi pasien memburuk.',
+      )
+    }
     const res = await run('treatment.create', payload, rest ? 'Pasien masuk ruang UKS' : 'Kunjungan dicatat')
     setBusy(false)
     if (res) closeTreatment()
@@ -358,6 +367,20 @@ export function TreatmentForm() {
               />
             </div>
           </div>
+        )}
+
+        {live.data?.capacity && live.data.capacity.level !== 'OK' && (
+          <AlertBanner
+            tone={live.data.capacity.level === 'HIGH' ? 'danger' : 'warning'}
+            icon={AlertTriangle}
+            title={
+              live.data.capacity.level === 'HIGH'
+                ? `Kapasitas UKS terlampaui (${live.data.capacity.occupied}/${live.data.capacity.limit})`
+                : `Ruang UKS hampir penuh (${live.data.capacity.occupied}/${live.data.capacity.limit})`
+            }
+          >
+            Pasien tetap bisa dicatat. Pertimbangkan memulangkan pasien yang sudah membaik atau merujuk kasus berat.
+          </AlertBanner>
         )}
 
         {activeAllergy && (

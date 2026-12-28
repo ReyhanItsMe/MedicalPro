@@ -128,6 +128,27 @@ export function DashboardPage() {
         </div>
       )}
 
+      {stats && stats.capacity && stats.capacity.level !== 'OK' && (
+        <AlertBanner
+          tone={stats.capacity.level === 'HIGH' ? 'danger' : 'warning'}
+          icon={AlertTriangle}
+          title={
+            stats.capacity.level === 'HIGH'
+              ? `Kapasitas UKS terlampaui (${stats.capacity.occupied}/${stats.capacity.limit})`
+              : `Ruang UKS hampir penuh (${stats.capacity.occupied}/${stats.capacity.limit})`
+          }
+          action={
+            <Button size="sm" variant="secondary" onClick={() => go('patients')}>
+              Buka Pasien
+            </Button>
+          }
+        >
+          {stats.capacity.level === 'HIGH'
+            ? 'Pasien baru tetap boleh dicatat. Siapkan rujukan dan hubungi kontak darurat bila perlu.'
+            : 'Pulangkan pasien yang sudah membaik agar ruang tetap tersedia untuk kasus baru.'}
+        </AlertBanner>
+      )}
+
       {/* KPI 2x2 mobile / 4 col desktop */}
       {stats && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">

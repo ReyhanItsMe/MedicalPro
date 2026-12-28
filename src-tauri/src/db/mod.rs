@@ -3,6 +3,7 @@ pub mod account;
 pub mod cash;
 pub mod contacts;
 pub mod duty;
+pub mod flags;
 pub mod inventory;
 pub mod patients;
 pub mod rab;
