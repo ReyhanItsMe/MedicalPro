@@ -1,9 +1,32 @@
+import type { CSSProperties } from 'react'
 import { cx } from '@/lib/format'
 
+// Logo asli MedicalPro (public/logo.png): palang medis + garis EKG + lingkar
+// orbit. Digambar sebagai mask sehingga warnanya selalu mengikuti token tema
+// (bukan berkas putih yang dipaku), dan tetap tajam di ukuran apa pun.
+const MASK: CSSProperties = {
+  maskImage: 'url(/logo.png)',
+  WebkitMaskImage: 'url(/logo.png)',
+  maskSize: 'contain',
+  WebkitMaskSize: 'contain',
+  maskRepeat: 'no-repeat',
+  WebkitMaskRepeat: 'no-repeat',
+  maskPosition: 'center',
+  WebkitMaskPosition: 'center',
+}
+
+/**
+ * Tanda merek MedicalPro: kotak merah membulat berisi logo asli.
+ * `inverse` membalik warna (latar putih + logo merah) untuk panel merah.
+ */
 export const Logo = ({ className, inverse }: { className?: string; inverse?: boolean }) => (
-  <svg viewBox="0 0 40 40" className={cx('size-10 shrink-0', className)} aria-hidden>
-    <rect width="40" height="40" rx="11" className={inverse ? 'fill-white' : 'fill-pmi-600'} />
-    <path d="M16.5 9.2a1.6 1.6 0 0 1 1.6-1.6h3.8a1.6 1.6 0 0 1 1.6 1.6v7.3h7.3a1.6 1.6 0 0 1 1.6 1.6v3.8a1.6 1.6 0 0 1-1.6 1.6h-7.3v7.3a1.6 1.6 0 0 1-1.6 1.6h-3.8a1.6 1.6 0 0 1-1.6-1.6v-7.3H9.2a1.6 1.6 0 0 1-1.6-1.6v-3.8a1.6 1.6 0 0 1 1.6-1.6h7.3z" className={inverse ? 'fill-pmi-600' : 'fill-white'} />
-    <path d="M11.7 20h4.6l1.8-3.3 3.2 6.6 2-3.3h5" fill="none" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className={inverse ? 'stroke-white' : 'stroke-pmi-600'} />
-  </svg>
+  <span
+    className={cx(
+      'grid aspect-square shrink-0 place-items-center overflow-hidden rounded-[26%]',
+      inverse ? 'bg-white' : 'bg-pmi-600',
+      className,
+    )}
+  >
+    <span aria-hidden className={cx('block size-full', inverse ? 'bg-pmi-600' : 'bg-white')} style={MASK} />
+  </span>
 )

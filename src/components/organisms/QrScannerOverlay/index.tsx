@@ -214,7 +214,7 @@ export function QrScannerOverlay() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: ease.exit }}
           className={cx(
-            'qr-scanner-root fixed inset-0 z-[90] flex flex-col text-white pt-safe pb-safe',
+            'qr-scanner-root fixed inset-0 z-[120] flex flex-col text-white pt-safe pb-safe',
             isAndroid ? 'bg-transparent' : 'bg-text-primary/95',
           )}
         >

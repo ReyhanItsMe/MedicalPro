@@ -141,6 +141,19 @@ html.scanning #root {
   visibility: hidden !important;
   pointer-events: none;
 }
+/* Mode pindai: SEMUA lapisan UI ditutup agar kamera tidak terhalang — termasuk
+   modal, bottom sheet, popover, tooltip, dan toast yang dirender lewat portal
+   langsung ke <body> (jadi tidak ikut tersembunyi oleh aturan `#root` di atas).
+   Tetap memakai `visibility` (bukan unmount), sehingga isian form, tab aktif,
+   dan pilihan pengguna utuh dan langsung tampil lagi begitu pemindai ditutup. */
+html.scanning body > *:not(.qr-scanner-root) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+html.scanning .qr-scanner-root,
+html.scanning .qr-scanner-root * {
+  visibility: visible !important;
+}
 
 /* Area gelap pemindai: satu elemen yang sama dengan lubang bidik, sehingga
    posisinya selalu presisi. Radius dalam mengikuti token `xl` (24px). */

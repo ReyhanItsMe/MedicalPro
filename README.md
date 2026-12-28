@@ -85,7 +85,11 @@ Alur persiapan APK di CI:
   halaman di belakangnya, bukan feed kamera. Overlay pemindai dirender lewat portal ke
   `document.body`, jadi tetap terlihat.
 - Area gelap pemindai = `box-shadow` raksasa pada elemen lubang bidik (`.qr-scanner-hole`), sehingga
-  posisi & radius dalamnya (token `xl` = 24px) selalu presisi terhadap bingkai merah. Bila kamera gagal,
+  posisi & radius dalamnya (token `xl` = 24px) selalu presisi terhadap bingkai merah.
+- Selama memindai, **semua lapisan UI ditutup** (`html.scanning body > *` disembunyikan, kecuali
+  `.qr-scanner-root`): modal, bottom sheet, popover, dan toast ikut hilang walau dirender lewat
+  portal ke `<body>`. Karena memakai `visibility` (bukan unmount), isian form kembali utuh setelah
+  pemindai ditutup. Bila kamera gagal,
   muncul pesan penyebab asli + tombol **Coba Lagi** dan input manual sebagai jalan terakhir.
 
 ### Data siswa (tanpa harus berobat)
