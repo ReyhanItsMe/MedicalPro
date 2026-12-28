@@ -15,7 +15,7 @@ const PROGUARD_SRC = 'src-tauri/android/proguard-rules.pro'
 const GEN = 'src-tauri/gen/android'
 const RES = join(GEN, 'app/src/main/res')
 const APP = join(GEN, 'app')
-const MARKER = '// MedicalPro: ML Kit registrar keep rules'
+const MARKER = '# MedicalPro: ML Kit registrar keep rules'
 
 if (!existsSync(RES)) {
   console.error(`[android] ${RES} tidak ditemukan. Jalankan "npx tauri android init --ci" lebih dulu.`)
