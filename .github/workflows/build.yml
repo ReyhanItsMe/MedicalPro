@@ -30,6 +30,7 @@ jobs:
       # (yang fetch berdasarkan hash SHA-1) gagal: "couldn't find remote ref".
       # Checkout manual dengan `--object-format=sha256` aman untuk branch & tag.
       - name: Checkout (SHA-256 safe)
+        shell: bash
         env:
           GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -83,6 +84,7 @@ jobs:
       # (yang fetch berdasarkan hash SHA-1) gagal: "couldn't find remote ref".
       # Checkout manual dengan `--object-format=sha256` aman untuk branch & tag.
       - name: Checkout (SHA-256 safe)
+        shell: bash
         env:
           GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -153,6 +155,7 @@ jobs:
       # (yang fetch berdasarkan hash SHA-1) gagal: "couldn't find remote ref".
       # Checkout manual dengan `--object-format=sha256` aman untuk branch & tag.
       - name: Checkout (SHA-256 safe)
+        shell: bash
         env:
           GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -173,7 +176,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
+      # v4 menangani penghapusan paket `tools` di SDK manager modern
+      # (v3 gagal: "Failed to find package 'tools'").
+      - uses: android-actions/setup-android@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
