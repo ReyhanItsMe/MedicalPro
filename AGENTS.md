@@ -1,0 +1,126 @@
+# AGENTS.md — Panduan Kerja Agent & Developer MedicalPro
+
+Dokumen ini adalah kontrak aturan teknis dan alur kerja untuk setiap AI coding agent maupun developer yang mengerjakan repositori **MedicalPro**. Baca dokumen ini bersama `PRD-MedicalPro.md` dan `design.md` sebelum membuat perubahan kode apa pun.
+
+---
+
+## 1. Konteks Proyek
+
+- **Produk**: **MedicalPro** — aplikasi manajemen UKS sekolah mandiri (terpisah dari sistem sekolah).
+- **Platform**: **Tauri v2** lintas platform: **Windows** (`.msi`/`.exe`), **Linux** (`.AppImage`/`.deb`), dan **Android** (**1 APK universal** berisi 32-bit `armeabi-v7a` + 64-bit `arm64-v8a`).
+- **Arsitektur Data**: **100% Local-First** (SQLite + foto lokal terkompresi di perangkat). Tidak ada cloud server dan tidak boleh menambahkan ketergantungan API eksternal berbayar.
+- **Model Akses**: Pengurus tepercaya (ketua, wakil, bendahara) memegang akses penuh. **Jangan tambahkan sistem RBAC/role bertingkat yang rumit.** Cukup gunakan dua mode koneksi: **Akun Pusat (Host)** dan **Perangkat Terhubung (Client)**.
+- **Build & Rilis**: Otomatis melalui **GitHub Actions** (tag rilis `v*.*.*` atau `workflow_dispatch`).
+
+---
+
+## 2. Tech Stack & Struktur Repositori
+
+- **Frontend**: React + Vite + TypeScript (strict) + Tailwind CSS + `framer-motion` + `lucide-react`.
+- **Audio / SFX**: Web Audio API sintetis (`SoundEngine`) — **tanpa file `.mp3`/`.wav` eksternal**.
+- **Backend (Tauri v2 / Rust)**: `rusqlite` atau `sqlx` (SQLite + migrasi otomatis), `axum` + `tokio` (HTTP/WebSocket server lokal khusus mode Host), `argon2` (hashing password), `zip` (backup/restore), `local-ip-address` (deteksi IP LAN/Hotspot).
+- **QR Scanner**:
+  - Android: `tauri-plugin-barcode-scanner` (kamera native).
+  - Desktop (Windows/Linux): webcam (`html5-qrcode` / `@zxing/browser`) + dukungan USB QR Scanner (mode keyboard HID).
+
+```text
+medicalpro/
+├── .github/workflows/          # CI/CD build Windows, Linux, Android Universal APK
+├── PRD-MedicalPro.md           # Sumber kebenaran fitur & bisnis
+├── design.md                   # Sumber kebenaran warna, UI kustom, animasi, SFX
+├── agents.md                   # Dokumen aturan ini
+├── src/
+│   ├── design-system/
+│   │   ├── tokens/             # CSS variables tema terang + merah PMI (#C8102E)
+│   │   ├── sound/              # SoundEngine (Web Audio API) & hook useSfx()
+│   │   └── motion/             # Preset spring/easing Framer Motion
+│   ├── components/
+│   │   ├── atoms/              # Komponen dasar full custom
+│   │   ├── molecules/          # CustomSelect, NumericStepper, DatePicker, dll.
+│   │   ├── organisms/          # Modal/BottomSheet, QrScannerOverlay, DataTable, dll.
+│   │   ├── templates/          # AppShellTemplate, AuthTemplate
+│   │   └── pages/              # Onboarding, Dashboard, Patients, Inventory, Duty, CashRab, Settings
+│   ├── services/               # IPC invoke Tauri, HTTP/WS Client sync, offline queue
+│   ├── stores/                 # State management lokal
+│   └── types/                  # Kontrak TypeScript (sinkron dengan Rust structs)
+└── src-tauri/
+    ├── src/
+    │   ├── db/                 # Koneksi SQLite, migrasi, query atomik
+    │   ├── network/            # Axum server, WebSocket broadcast, QR pairing, session auth
+    │   ├── backup/             # Export/import arsip .zip / .medpro-backup + foto
+    │   ├── commands/           # Tauri IPC commands
+    │   └── utils/              # Validasi, deteksi IP lokal, kompresi gambar
+    └── gen/android/            # Konfigurasi Gradle (universal APK 32 + 64 bit)
+```
+
+---
+
+## 3. Aturan Wajib UI, Atomic Design, Animasi & SFX
+
+1. **Dilarang memakai UI native browser/OS**: Jangan gunakan `<select>`, `<input type="checkbox">`, `<input type="radio">`, `<input type="date">`, `<input type="time">`, `window.alert()`, `window.confirm()`, atau tooltip bawaan browser. Selalu gunakan komponen full custom dari `src/components/`.
+2. **Patuhi Atomic Design**:
+   - Komponen kecil tanpa logika bisnis → `atoms/`.
+   - Gabungan beberapa atom → `molecules/`.
+   - Modul UI kompleks → `organisms/`.
+   - Tata letak tanpa data bisnis → `templates/`.
+   - Jangan menulis ulang tombol/modal/dropdown di dalam file halaman (`pages/`).
+3. **Tema & Token Warna**:
+   - Wajib tema terang (`#FFFFFF`) dengan warna utama **merah khas PMI (`#C8102E`)**.
+   - Gunakan CSS variables/token dari `src/design-system/tokens/`. Hindari hardcode hex acak di komponen.
+   - Pastikan kontras teks minimal **4.5:1** dan gunakan `tabular-nums` untuk angka stok, harga, kas, dan timer.
+   - **100% Offline Asset**: Bundle font (`Plus Jakarta Sans`/`Inter`, `JetBrains Mono`) secara lokal. Jangan pernah memuat font/CSS/skrip dari CDN internet.
+4. **Animasi & SFX**:
+   - Bungkus root aplikasi dengan `<MotionConfig reducedMotion="user">`.
+   - Animasikan hanya properti GPU-friendly (`transform`, `opacity`, `clip-path`).
+   - Panggil SFX melalui hook `useSfx()` (dengan cooldown minimal `50ms`, menghormati toggle mute dan slider volume pengguna di Pengaturan).
+5. **Responsif & Sentuhan Android**:
+   - Area sentuh minimum **44×44 px** untuk tombol dan opsi dropdown.
+   - Terapkan `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)` di Android.
+   - Gunakan `user-select: none` pada kontrol navigasi/tombol, namun biarkan input, IP, QR, dan angka laporan tetap bisa disalin.
+
+---
+
+## 4. Aturan Wajib Backend, Database & Jaringan Lokal
+
+1. **Transaksi Atomik untuk Stok & Kas**:
+   - Pemakaian obat/alat pada kunjungan berobat **wajib** memakai transaksi database SQLite atomik (potong stok FEFO berdasarkan `expired_date` terdekat + catat `stock_mutations`).
+   - Realisasi RAB ke kas dan stok **wajib** atomik agar tidak terjadi stok bertambah tanpa pengeluaran kas (atau sebaliknya).
+2. **Aturan Bisnis Inti**:
+   - Kelas pasien **wajib** dipilih dari master tabel `classes` (bukan free text).
+   - Simpan string QR kartu pelajar secara mentah apa adanya (dukung NIS, URL, angka, atau teks).
+   - Sistem presensi jaga menggunakan QR yang sama dengan pasien; status `EXCUSED` (*Izin*) dan `SWAPPED` (*Tukar Shift*) **tidak boleh** memicu sanksi otomatis.
+   - Sanksi 1x–3x tidak hadir dan periode reset pelanggaran harus selalu dibaca dari tabel `app_settings` (tidak di-hardcode).
+3. **Jaringan LAN / Hotspot / WiFi Router**:
+   - **Jangan pernah** mengasumsikan `127.0.0.1` bisa diakses perangkat lain. Selalu deteksi IP LAN/Hotspot aktif dan tampilkan bersama kode **QR Pairing**.
+   - Hash semua password akun sekolah dengan **`argon2`**. Token sesi Client wajib diverifikasi di setiap request HTTP/WebSocket ke Host.
+   - Setiap mutasi data dari Host maupun Client **wajib** dicatat ke tabel `audit_logs` (nama perangkat, aksi, tabel target, waktu).
+   - Sediakan antrean offline sementara (*offline queue*) di Client apabila koneksi terputus di tengah input.
+4. **Kompatibilitas Backup & Foto**:
+   - Kompres foto barang yang diunggah (maks lebar `1024px`, format JPEG/WebP) sebelum disimpan ke folder aplikasi lokal.
+   - Setiap perubahan skema database baru **wajib** menyertakan migrasi yang tidak merusak file restore backup lama (`.zip` / `.medpro-backup`).
+
+---
+
+## 5. Aturan Build Android 32-bit & 64-bit (GitHub Actions)
+
+- Pastikan job Android di GitHub Actions memasang **kedua target Rust**:
+  - `aarch64-linux-android` (`arm64-v8a`, 64-bit)
+  - `armv7-linux-androideabi` (`armeabi-v7a`, 32-bit)
+- Build **1 file APK universal** dengan:
+  `npm run tauri android build -- --apk --target aarch64 armv7`
+- **Jangan** aktifkan `--split-per-abi` atau `splits.abi.isEnable = true` di Gradle yang memecah APK menjadi banyak file.
+- Keystore rilis Android hanya boleh dibaca dari **GitHub Secrets**. **Dilarang keras** meng-commit file `.jks`/`.keystore` atau password ke repositori.
+
+---
+
+## 6. Protokol Kerja Agent (Quality Gates)
+
+Saat menerima tugas pengembangan fitur atau perbaikan bug:
+1. **Baca konteks terkait**: Periksa bagian relevan di `PRD-MedicalPro.md`, `design.md`, dan modul yang akan diubah.
+2. **Perubahan minimal & terfokus**: Jangan mengubah fitur yang sudah berjalan di luar ruang lingkup tugas tanpa alasan jelas.
+3. **Sinkronisasi tipe**: Setiap perubahan payload Tauri IPC (`src-tauri/src/commands/`) wajib langsung memperbarui interface TypeScript di `src/types/`.
+4. **Verifikasi sebelum selesai**:
+   - Cek tipe & lint frontend (`tsc --noEmit`, `npm run lint` / `npm run build`).
+   - Cek kompilasi Rust (`cargo check` / `cargo test` di dalam `src-tauri/` jika tersedia).
+   - Pastikan tidak ada elemen form native, tidak ada URL CDN eksternal, dan tidak ada secret yang ikut ter-commit.
+5. **Laporan ringkas**: Sebutkan file yang diubah, perubahan utama, hasil verifikasi, dan hal yang masih perlu diuji di perangkat nyata (misalnya kamera QR Android atau koneksi hotspot 2 perangkat).
