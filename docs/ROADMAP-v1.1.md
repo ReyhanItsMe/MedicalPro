@@ -1,0 +1,29 @@
+# Roadmap fitur MedicalPro v1.1
+
+Daftar permintaan pengguna (17 poin) dan status pengerjaannya.
+Status: ✅ selesai · 🚧 sebagian · ⏳ berikutnya
+
+| # | Permintaan | Status | Catatan |
+|---|------------|--------|---------|
+| 1 | Mode opsional di pemindai: Absen Relawan / Scan Sakit | ✅ | Tombol mode di atas kamera; bawaan **Scan Sakit**. Hasil QR otomatis diarahkan ke `duty.scan` atau alur pasien. Scanner dari dalam form tetap tanpa pilihan mode agar tidak salah catat. |
+| 2 | Hilangkan border fokus (kuning) pada grafik | ✅ | `.recharts-*` di `theme.css`: `outline/box-shadow: none`, tooltip detail tetap muncul saat diklik/hover. |
+| 3 | Statistik lengkap & transparan (semua kategori, bukan hanya keluhan/kelas) | ⏳ | Perlu halaman Statistik terpisah: kunjungan per kelas/jam/hari, triage, SpO₂ rendah, rujukan, pemakaian obat, relawan penanganan, kehadiran relawan, kas, dsb. Skema data sudah siap. |
+| 4 | Siswa paling sering sakit + keluhan + tanda "suruh periksa dokter" | ⏳ | Tabel `patient_flags` sudah ada di skema v3; tinggal halaman + ambang (mis. 3×/minggu, 5×/bulan). |
+| 5 | Ketersediaan alat medis (oksigen, oximeter, dll) | ⏳ | Bisa memakai inventaris dengan kategori "Alat Medis" + sisa isi tabung; perlu kartu ringkas di Beranda. |
+| 6 | Detail & edit riwayat | 🚧 | Edit sudah ada; riwayat kini menampilkan tanda vital, relawan penanganan, dan rujukan. Detail baca-saja menyusul. |
+| 7 | Detail penanganan: tanda vital berubah (pusing → sesak, SpO₂ turun, TD) | ✅ | Form penanganan punya SpO₂, TD, nadi, suhu, napas, triage, catatan, rujukan; tersimpan per kunjungan dan tampil di riwayat. |
+| 8 | Semua catatan masuk statistik | ⏳ | Bergantung pada halaman Statistik (#3). |
+| 9 | Kapasitas maksimal UKS + peringatan sedang/berat (tetap bisa masuk) | ⏳ | Setelan `uks_capacity` + banner; data `resting` sudah tersedia. |
+| 10 | Indikator koneksi bertulisan Online/Offline | ✅ | Header menampilkan teks **Online/Offline** (selain titik warna). |
+| 11 | Kalender pengingat + ikon di header + tandai hari libur | ⏳ | Tabel `calendar_events` siap; hari libur jaga sudah ada. |
+| 12 | Info relawan: WhatsApp, foto, role, tingkatan, catatan pembimbing | ✅ | Form relawan + kartu & halaman detail; tombol WhatsApp/telepon. |
+| 13 | Halaman khusus relawan (detail lengkap) | ✅ | Tombol **Detail** pada kartu relawan: profil, jadwal, rekap presensi, riwayat penanganan. |
+| 14 | Relawan penanganan (bisa >1, shift pagi/siang) | ✅ | Multi-select relawan di form penanganan, tampil di riwayat sebagai "Ditangani: …". |
+| 15 | Kontak darurat (WA/telepon, guru/kepsek/pembimbing/ambulans) | ✅ | Pengaturan → **Kontak Darurat**, CRUD + tombol WhatsApp/telepon langsung. |
+| 16 | Perbaikan UI offside + responsif lebar/desktop | ⏳ | Perlu audit tata letak bertahap. |
+| 17 | Halaman notifikasi + notifikasi native OS | ⏳ | Tabel `notifications` siap; perlu `tauri-plugin-notification` (Android 13+ izin notifikasi). |
+
+## Skema database
+Migrasi v3 (`src-tauri/src/db/schema_v3.sql`) menambahkan:
+tanda vital & rujukan pada `treatments`, `treatment_handlers`, kolom profil `volunteers`,
+`emergency_contacts`, `patient_flags`, `calendar_events`, `notifications`.

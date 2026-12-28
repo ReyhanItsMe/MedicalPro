@@ -86,6 +86,8 @@ Alur persiapan APK di CI:
   `document.body`, jadi tetap terlihat.
 - Area gelap pemindai = `box-shadow` raksasa pada elemen lubang bidik (`.qr-scanner-hole`), sehingga
   posisi & radius dalamnya (token `xl` = 24px) selalu presisi terhadap bingkai merah.
+- Pemindai punya mode opsional di atas kamera: **Scan Sakit** (bawaan) atau **Absen Relawan**;
+  hasil QR otomatis diarahkan ke alur pasien atau `duty.scan`.
 - Selama memindai, **semua lapisan UI ditutup** (`html.scanning body > *` disembunyikan, kecuali
   `.qr-scanner-root`): modal, bottom sheet, popover, dan toast ikut hilang walau dirender lewat
   portal ke `<body>`. Karena memakai `visibility` (bukan unmount), isian form kembali utuh setelah
@@ -152,3 +154,15 @@ Ikon Android yang dihasilkan: `ic_launcher` (legacy), `ic_launcher_round`, `ic_l
 `values/ic_launcher_background.xml`. Semuanya disalin ke proyek Gradle oleh
 `scripts/prepare-android-assets.mjs` saat build — **jangan** mengandalkan `tauri android init`
 karena template-nya memakai ikon default Tauri.
+
+## Rekam medis & relawan
+
+- Setiap kunjungan dapat menyimpan tanda vital: SpO₂, tekanan darah, nadi, suhu, laju napas,
+  tingkat kegawatan (ringan/sedang/berat), catatan, dan rujukan. Semua tampil di riwayat.
+- Kunjungan bisa mencantumkan **lebih dari satu relawan penanganan** (shift pagi/siang).
+- Profil relawan: WhatsApp, foto, jabatan, tingkatan bebas, dan penanda pembimbing beserta
+  catatan khususnya. Kartu relawan punya halaman **Detail** (jadwal, rekap presensi, riwayat).
+- Pengaturan → **Kontak Darurat**: CRUD kontak (guru, kepala sekolah, pembimbing, ambulans)
+  dengan jalur bawaan WhatsApp atau telepon; tombolnya membuka aplikasi terkait lewat
+  `tauri-plugin-opener`.
+- Roadmap fitur berikutnya ada di `docs/ROADMAP-v1.1.md`.

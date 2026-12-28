@@ -121,7 +121,8 @@ export function OnboardingPage() {
   }
 
   const scanPairing = async () => {
-    const raw = await scanQr('Scan QR Pairing Akun Pusat', 'Tersedia di panel Jaringan pada perangkat Host.')
+    const scanned = await scanQr('Scan QR Pairing Akun Pusat', 'Tersedia di panel Jaringan pada perangkat Host.')
+    const raw = scanned?.qr
     if (!raw) return
     const parsed = parsePairing(raw)
     if (parsed) {

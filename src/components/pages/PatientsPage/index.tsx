@@ -20,6 +20,7 @@ import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { CustomTimePicker } from '@/components/molecules/CustomTimePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
+import { VitalsChips } from '@/components/molecules/VitalsChips'
 import { SearchBar } from '@/components/molecules/SearchBar'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { CustomModal } from '@/components/organisms/CustomModal'
@@ -66,7 +67,8 @@ export function PatientsPage() {
   const detail = useQuery<PatientDetail>('patient.detail', { id: detailId }, detailId !== null)
 
   const scanPatient = async () => {
-    const code = await scanQr('Scan QR Kartu Pelajar', 'Jika belum terdaftar, profil pasien akan dibuka otomatis.')
+    const found = await scanQr('Scan QR Kartu Pelajar', 'Jika belum terdaftar, profil pasien akan dibuka otomatis.')
+    const code = found?.qr
     if (!code) return
     try {
       const found = await call<Patient | null>('patient.by_qr', { qr: code })
@@ -127,7 +129,8 @@ export function PatientsPage() {
   // Scan QR di dalam formulir: kalau kartu itu sudah terdaftar, langsung buka
   // profilnya untuk diedit; kalau belum, string QR dipakai untuk siswa baru.
   const scanIntoForm = async () => {
-    const code = await scanQr('Scan QR Kartu Pelajar', 'Arahkan kamera ke QR pada kartu pelajar')
+    const scanned = await scanQr('Scan QR Kartu Pelajar', 'Arahkan kamera ke QR pada kartu pelajar')
+    const code = scanned?.qr
     if (!code) return
     const found = await call<Patient | null>('patient.by_qr', { qr: code })
     if (found) {
@@ -251,6 +254,7 @@ export function PatientsPage() {
                       <p className="font-semibold text-text-primary">{t.complaint}</p>
                       {t.action_note && <p className="text-caption font-normal text-text-secondary">{t.action_note}</p>}
                       {t.items_text && <p className="mt-1 text-caption text-info">Obat/alat: {t.items_text}</p>}
+                      <VitalsChips t={t} className="mt-1.5" />
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
@@ -334,7 +338,16 @@ export function PatientsPage() {
                 </div>
               ),
             },
-            { key: 'complaint', header: 'Keluhan', render: (t) => <span>{t.complaint}</span> },
+            {
+              key: 'complaint',
+              header: 'Keluhan',
+              render: (t) => (
+                <div className="grid gap-1">
+                  <span>{t.complaint}</span>
+                  <VitalsChips t={t} />
+                </div>
+              ),
+            },
             { key: 'items', header: 'Obat/Alat', hideMobile: true, render: (t) => <span className="text-caption text-text-secondary">{t.items_text ?? '-'}</span> },
             {
               key: 'dur',
@@ -361,6 +374,7 @@ export function PatientsPage() {
           ]}
           mobileCard={(t) => (
             <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4">
+              <VitalsChips t={t} />
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="font-semibold">{t.full_name}</p>
@@ -629,6 +643,10 @@ export function PatientsPage() {
                       </div>
                       {t.action_note && <p className="text-caption text-text-secondary">{t.action_note}</p>}
                       {t.items_text && <p className="mt-1 text-caption text-info">{t.items_text}</p>}
+                      <VitalsChips t={t} className="mt-1.5" />
+                      <div className="mt-2 flex justify-end">
+                        <Button size="sm" variant="ghost" icon={Edit3} label="Edit riwayat" onClick={() => openTreatment({ edit: t })} />
+                      </div>
                     </li>
                   ))}
                 </ul>

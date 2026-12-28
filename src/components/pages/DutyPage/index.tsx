@@ -2,6 +2,9 @@ import {
   CalendarOff,
   CheckCircle2,
   Edit3,
+  IdCard,
+  MessageCircle,
+  Phone,
   Plus,
   QrCode,
   RotateCcw,
@@ -15,19 +18,32 @@ import { Avatar } from '@/components/atoms/Avatar'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomCheckbox } from '@/components/atoms/CustomCheckbox'
-import { CustomInput } from '@/components/atoms/CustomInput'
+import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
 import { CustomToggle } from '@/components/atoms/CustomToggle'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
+import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { CustomTimePicker } from '@/components/molecules/CustomTimePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
+import { ItemPhoto } from '@/components/molecules/ItemPhoto'
+import { PhotoUpload } from '@/components/molecules/PhotoUpload'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { CustomModal } from '@/components/organisms/CustomModal'
 import { addDays, ATTENDANCE, date, DAYS, parseDate, SANCTION, today } from '@/lib/format'
+import { callNumber, openWhatsApp, prettyPhone } from '@/services/links'
 import { run, useQuery } from '@/services/query'
 import { ask, scanQr, toast } from '@/stores/ui'
-import type { AttendanceStatus, DutyDay, Patient, RosterEntry, Sanction, Schedule, Volunteer } from '@/types'
+import type {
+  AttendanceStatus,
+  DutyDay,
+  Patient,
+  RosterEntry,
+  Sanction,
+  Schedule,
+  Volunteer,
+  VolunteerDetail,
+} from '@/types'
 
 type Tab = 'schedule' | 'volunteers' | 'sanctions'
 
@@ -62,12 +78,23 @@ export function DutyPage() {
     full_name: string
     qr_code: string
     schedules: Schedule[]
+    whatsapp: string
+    role_title: string
+    grade_level: string
+    is_advisor: boolean
+    advisor_note: string
+    joined_at: string
+    notes: string
+    photo_path: string | null
   } | null>(null)
+  const [photoData, setPhotoData] = useState<string | null>(null)
+  const [volDetail, setVolDetail] = useState<number | null>(null)
+  const detail = useQuery<VolunteerDetail>('volunteer.detail', { id: volDetail }, !!volDetail)
 
   const doScanAttendance = async () => {
-    const qr = await scanQr('Scan Presensi Jaga', 'Gunakan QR Kartu Pelajar yang sama dengan data pasien.')
-    if (!qr) return
-    const res = await run<{ full_name: string; status: AttendanceStatus }>('duty.scan', { qr })
+    const found = await scanQr('Scan Presensi Jaga', 'Gunakan QR Kartu Pelajar yang sama dengan data pasien.', { mode: 'duty' })
+    if (!found) return
+    const res = await run<{ full_name: string; status: AttendanceStatus }>('duty.scan', { qr: found.qr })
     if (res) {
       toast('success', `${res.value.full_name} — ${ATTENDANCE[res.value.status][0]}`)
     }
@@ -98,6 +125,7 @@ export function DutyPage() {
   }
 
   const openVolForm = (v?: Volunteer) => {
+    setPhotoData(null)
     if (v) {
       setVolModal({
         id: v.id,
@@ -106,6 +134,14 @@ export function DutyPage() {
         full_name: v.full_name,
         qr_code: v.qr_code ?? '',
         schedules: v.schedules,
+        whatsapp: v.whatsapp ?? '',
+        role_title: v.role_title ?? '',
+        grade_level: v.grade_level ?? '',
+        is_advisor: v.is_advisor === 1,
+        advisor_note: v.advisor_note ?? '',
+        joined_at: v.joined_at ?? '',
+        notes: v.notes ?? '',
+        photo_path: v.photo_path,
       })
     } else {
       setVolModal({
@@ -114,6 +150,14 @@ export function DutyPage() {
         full_name: '',
         qr_code: '',
         schedules: [{ day_of_week: dayIdx + 1, start_time: '07:00', end_time: '15:00' }],
+        whatsapp: '',
+        role_title: '',
+        grade_level: '',
+        is_advisor: false,
+        advisor_note: '',
+        joined_at: '',
+        notes: '',
+        photo_path: null,
       })
     }
   }
@@ -152,10 +196,22 @@ export function DutyPage() {
         full_name: volModal.full_name.trim(),
         qr_code: volModal.qr_code.trim() || null,
         schedules: volModal.schedules,
+        whatsapp: volModal.whatsapp.trim() || null,
+        role_title: volModal.role_title.trim() || null,
+        grade_level: volModal.grade_level.trim() || null,
+        is_advisor: volModal.is_advisor,
+        advisor_note: volModal.advisor_note.trim() || null,
+        joined_at: volModal.joined_at.trim() || null,
+        notes: volModal.notes.trim() || null,
+        photo_data: photoData,
+        remove_photo: !photoData && !volModal.photo_path,
       },
       'Data relawan disimpan',
     )
-    if (res) setVolModal(null)
+    if (res) {
+      setVolModal(null)
+      setPhotoData(null)
+    }
   }
 
   const removeVolunteer = async (v: Volunteer) => {
@@ -322,19 +378,47 @@ export function DutyPage() {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
-                    <Avatar name={v.full_name} />
+                    {v.photo_path ? (
+                      <ItemPhoto name={v.photo_path} className="size-11 rounded-full" />
+                    ) : (
+                      <Avatar name={v.full_name} />
+                    )}
                     <div className="min-w-0">
                       <p className="truncate text-h3">{v.full_name}</p>
-                      <p className="text-caption text-text-secondary">
-                        {v.class_name ?? 'Relawan'} {v.qr_code ? `· QR: ${v.qr_code}` : '· Belum ada QR'}
+                      <p className="truncate text-caption text-text-secondary">
+                        {[v.role_title || (v.is_advisor === 1 ? 'Pembimbing' : 'Relawan'), v.grade_level, v.class_name]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </p>
                     </div>
                   </div>
                   <div className="flex gap-1">
+                    <Button size="sm" variant="ghost" icon={IdCard} label="Detail relawan" onClick={() => setVolDetail(v.id)} />
                     <Button size="sm" variant="ghost" icon={Edit3} label="Edit relawan" onClick={() => openVolForm(v)} />
                     <Button size="sm" variant="ghost" icon={Trash2} label="Hapus relawan" onClick={() => void removeVolunteer(v)} />
                   </div>
                 </div>
+
+                {(v.is_advisor === 1 || v.whatsapp) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {v.is_advisor === 1 && <Badge tone="info">Pembimbing</Badge>}
+                    {v.whatsapp && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="soft"
+                          icon={MessageCircle}
+                          onClick={() => void openWhatsApp(v.whatsapp!, `Assalamualaikum ${v.full_name}, dari UKS sekolah.`)}
+                        >
+                          WhatsApp
+                        </Button>
+                        <Button size="sm" variant="secondary" icon={Phone} onClick={() => void callNumber(v.whatsapp!)}>
+                          {prettyPhone(v.whatsapp)}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-1.5">
                   {v.schedules.length ? (
                     v.schedules.map((s) => (
@@ -506,7 +590,7 @@ export function DutyPage() {
                     variant="secondary"
                     icon={QrCode}
                     onClick={() =>
-                      void scanQr('Scan QR Kartu Relawan').then((c) => c && setVolModal({ ...volModal, qr_code: c }))
+                      void scanQr('Scan QR Kartu Relawan').then((c) => c && setVolModal({ ...volModal, qr_code: c.qr }))
                     }
                   >
                     Scan
@@ -514,6 +598,70 @@ export function DutyPage() {
                 </div>
               </>
             )}
+
+            <div className="grid gap-4 rounded-lg border border-border-subtle bg-bg-subtle p-4">
+              <div>
+                <p className="text-h3">Profil Relawan</p>
+                <p className="text-caption font-normal text-text-secondary">
+                  Kontak aktif, jabatan, dan tingkatan dipakai pada halaman detail relawan & laporan.
+                </p>
+              </div>
+              <PhotoUpload
+                value={photoData ?? null}
+                onChange={(v) => setPhotoData(v)}
+              />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <CustomInput
+                  label="Nomor WhatsApp Aktif"
+                  placeholder="Contoh: 081234567890"
+                  value={volModal.whatsapp}
+                  onChange={(v) => setVolModal({ ...volModal, whatsapp: v })}
+                  hint="Dipakai tombol WhatsApp & telepon di kartu relawan."
+                />
+                <CustomInput
+                  label="Jabatan / Role"
+                  placeholder="Ketua, Wakil, Bendahara, Sekretaris..."
+                  value={volModal.role_title}
+                  onChange={(v) => setVolModal({ ...volModal, role_title: v })}
+                />
+                <CustomInput
+                  label="Tingkatan"
+                  placeholder="Contoh: Wira, Madya, XI IPA 2"
+                  value={volModal.grade_level}
+                  onChange={(v) => setVolModal({ ...volModal, grade_level: v })}
+                  hint="Isi bebas sesuai tingkatan di sekolahmu."
+                />
+                <CustomDatePicker
+                  label="Tanggal Bergabung (opsional)"
+                  value={volModal.joined_at || null}
+                  onChange={(v) => setVolModal({ ...volModal, joined_at: v ?? '' })}
+                />
+              </div>
+              <div className="rounded-md border border-border-subtle bg-bg-elevated px-4 py-2">
+                <CustomToggle
+                  checked={volModal.is_advisor}
+                  onChange={(v) => setVolModal({ ...volModal, is_advisor: v })}
+                  label="Pembimbing UKS"
+                  hint="Pembimbing mendapat catatan khusus dan ditandai di daftar relawan."
+                />
+              </div>
+              {volModal.is_advisor && (
+                <CustomTextarea
+                  label="Catatan Khusus Pembimbing"
+                  placeholder="Contoh: Pembina PMR, boleh dihubungi 24 jam untuk kasus darurat."
+                  value={volModal.advisor_note}
+                  onChange={(v) => setVolModal({ ...volModal, advisor_note: v })}
+                  rows={2}
+                />
+              )}
+              <CustomTextarea
+                label="Catatan Relawan (opsional)"
+                placeholder="Pelatihan terakhir, keterampilan khusus, dsb."
+                value={volModal.notes}
+                onChange={(v) => setVolModal({ ...volModal, notes: v })}
+                rows={2}
+              />
+            </div>
 
             <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-subtle p-4">
               <p className="text-h3">Jadwal Mingguan</p>
@@ -538,6 +686,127 @@ export function DutyPage() {
               })}
             </div>
           </div>
+        )}
+      </CustomModal>
+
+      {/* Detail Relawan */}
+      <CustomModal
+        open={!!volDetail}
+        onClose={() => setVolDetail(null)}
+        title={detail.data?.volunteer.full_name ?? 'Detail Relawan'}
+        description="Profil lengkap, jadwal jaga, rekap presensi, dan riwayat penanganan."
+        size="md"
+        footer={
+          <Button variant="secondary" onClick={() => setVolDetail(null)}>
+            Tutup
+          </Button>
+        }
+      >
+        {detail.data ? (
+          <div className="grid gap-4">
+            <div className="flex items-center gap-4">
+              {detail.data.volunteer.photo_path ? (
+                <ItemPhoto name={detail.data.volunteer.photo_path} className="size-16 rounded-full" />
+              ) : (
+                <Avatar name={detail.data.volunteer.full_name} className="size-16 text-h2" />
+              )}
+              <div className="min-w-0">
+                <p className="truncate text-h2">{detail.data.volunteer.full_name}</p>
+                <p className="text-body text-text-secondary">
+                  {[detail.data.volunteer.role_title, detail.data.volunteer.grade_level, detail.data.volunteer.class_name]
+                    .filter(Boolean)
+                    .join(' · ') || 'Relawan UKS'}
+                </p>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {detail.data.volunteer.is_advisor === 1 && <Badge tone="info">Pembimbing</Badge>}
+                  {detail.data.volunteer.joined_at && (
+                    <Badge tone="neutral">Bergabung {date(detail.data.volunteer.joined_at)}</Badge>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {detail.data.volunteer.whatsapp && (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="soft"
+                  icon={MessageCircle}
+                  onClick={() => void openWhatsApp(detail.data!.volunteer.whatsapp!)}
+                >
+                  WhatsApp {prettyPhone(detail.data.volunteer.whatsapp)}
+                </Button>
+                <Button size="sm" variant="secondary" icon={Phone} onClick={() => void callNumber(detail.data!.volunteer.whatsapp!)}>
+                  Telepon
+                </Button>
+              </div>
+            )}
+
+            <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-subtle p-4">
+              <p className="text-h3">Jadwal Jaga</p>
+              <div className="flex flex-wrap gap-1.5">
+                {detail.data.schedules.length ? (
+                  detail.data.schedules.map((sc) => (
+                    <Badge key={sc.day_of_week} tone="neutral">
+                      {DAYS[sc.day_of_week - 1]} ({sc.start_time}–{sc.end_time})
+                    </Badge>
+                  ))
+                ) : (
+                  <span className="text-caption text-text-muted">Belum ada jadwal.</span>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {detail.data.attendance.length ? (
+                detail.data.attendance.map((a) => (
+                  <div key={a.status} className="rounded-lg border border-border-subtle bg-bg-elevated p-3">
+                    <p className="text-caption text-text-secondary">{ATTENDANCE[a.status][0]}</p>
+                    <p className="tnum text-h2">{a.count}</p>
+                  </div>
+                ))
+              ) : (
+                <p className="col-span-full text-caption text-text-muted">Belum ada riwayat presensi.</p>
+              )}
+            </div>
+
+            {(detail.data.volunteer.advisor_note || detail.data.volunteer.notes) && (
+              <div className="grid gap-1 rounded-lg border border-border-subtle bg-bg-elevated p-4">
+                {detail.data.volunteer.advisor_note && (
+                  <p className="text-body">
+                    <strong>Catatan pembimbing:</strong> {detail.data.volunteer.advisor_note}
+                  </p>
+                )}
+                {detail.data.volunteer.notes && (
+                  <p className="text-body">
+                    <strong>Catatan:</strong> {detail.data.volunteer.notes}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-subtle p-4">
+              <p className="text-h3">Riwayat Penanganan ({detail.data.handled.length})</p>
+              {detail.data.handled.length ? (
+                <ul className="grid gap-2">
+                  {detail.data.handled.map((h) => (
+                    <li key={h.id} className="rounded-md border border-border-subtle bg-bg-elevated px-3 py-2">
+                      <p className="truncate font-semibold">{h.full_name}</p>
+                      <p className="text-caption font-normal text-text-secondary">
+                        {date(h.check_in_at)} · {h.complaint}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-caption text-text-muted">
+                  Belum ada kunjungan yang mencantumkan relawan ini sebagai penangan.
+                </p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <SkeletonList rows={3} />
         )}
       </CustomModal>
     </div>

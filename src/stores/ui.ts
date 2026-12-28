@@ -7,13 +7,17 @@ export type ToastKind = 'success' | 'warning' | 'error' | 'info'
 export interface Toast { id: number; kind: ToastKind; title: string; text?: string }
 export interface ConfirmOptions { title: string; text: string; action: string; danger?: boolean }
 export interface TreatmentDraft { patient?: Patient; qr?: string; edit?: Treatment }
+/** Mode pemindai: catat pasien sakit (bawaan) atau absensi relawan jaga. */
+export type ScanMode = 'patient' | 'duty'
+export interface ScanResult { qr: string; mode: ScanMode }
+export interface ScanOptions { mode?: ScanMode; allowMode?: boolean }
 
 interface Ui {
   page: Page
   section?: string
   toasts: Toast[]
   confirm: (ConfirmOptions & { done: (ok: boolean) => void }) | null
-  scan: { title: string; hint?: string; done: (qr: string | null) => void } | null
+  scan: { title: string; hint?: string; mode: ScanMode; allowMode: boolean; done: (r: ScanResult | null) => void } | null
   treatment: TreatmentDraft | null
   network: boolean
 }
@@ -41,11 +45,27 @@ export const ask = (o: ConfirmOptions) =>
     set({ confirm: { ...o, done: (v) => { set({ confirm: null }); ok(v) } } }),
   )
 
-/** Membuka QrScannerOverlay dan menunggu hasil mentah, atau null bila dibatalkan. */
-export const scanQr = (title: string, hint?: string) =>
-  new Promise<string | null>((ok) =>
-    set({ scan: { title, hint, done: (v) => { set({ scan: null }); ok(v) } } }),
+/**
+ * Membuka QrScannerOverlay dan menunggu hasil mentah, atau null bila dibatalkan.
+ * `allowMode` menampilkan pilihan "Absen Relawan" di atas kamera; hasilnya ikut
+ * membawa mode yang dipilih agar pemanggil tahu harus mencatat apa.
+ */
+export const scanQr = (title: string, hint?: string, opts: ScanOptions = {}) =>
+  new Promise<ScanResult | null>((ok) =>
+    set({
+      scan: {
+        title,
+        hint,
+        mode: opts.mode ?? 'patient',
+        allowMode: opts.allowMode ?? false,
+        done: (r) => { set({ scan: null }); ok(r) },
+      },
+    }),
   )
+
+/** Mengubah mode pemindai selagi kamera terbuka. */
+export const setScanMode = (mode: ScanMode) =>
+  set((s) => (s.scan ? { scan: { ...s.scan, mode } } : {}))
 
 export const openTreatment = (treatment: TreatmentDraft) => set({ treatment })
 export const closeTreatment = () => set({ treatment: null })

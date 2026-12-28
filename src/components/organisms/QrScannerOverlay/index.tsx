@@ -13,7 +13,7 @@ import { cx } from '@/lib/format'
 import { useLayer } from '@/lib/hooks'
 import { cameraPermission, openCameraSettings, requestCamera } from '@/services/permissions'
 import { isAndroid } from '@/services/platform'
-import { useUi } from '@/stores/ui'
+import { setScanMode, useUi, type ScanMode } from '@/stores/ui'
 
 // Tauri melempar error plugin dalam bentuk apa pun (string, Error, atau objek
 // JSON). Semua diubah menjadi teks yang bisa dibaca pengguna.
@@ -32,6 +32,11 @@ const describeError = (err: unknown): string => {
   }
   return String(err)
 }
+
+const MODES: { value: ScanMode; label: string }[] = [
+  { value: 'patient', label: 'Scan Sakit' },
+  { value: 'duty', label: 'Absen Relawan' },
+]
 
 export function QrScannerOverlay() {
   const req = useUi((s) => s.scan)
@@ -60,7 +65,7 @@ export function QrScannerOverlay() {
       if (value) {
         play('scan_ok')
         setFlash(true)
-        setTimeout(() => req.done(value), 160)
+        setTimeout(() => req.done({ qr: value, mode: req.mode }), 160)
       } else {
         req.done(null)
       }
@@ -238,6 +243,32 @@ export function QrScannerOverlay() {
               <Icon as={X} size={20} />
             </button>
           </div>
+
+          {/* Mode pemindai (opsional): catat pasien sakit atau absensi relawan */}
+          {req.allowMode && (
+            <div className="flex shrink-0 gap-2 px-4 pb-2">
+              {MODES.map((m) => {
+                const on = req.mode === m.value
+                return (
+                  <button
+                    key={m.value}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      play('tap')
+                      setScanMode(m.value)
+                    }}
+                    className={cx(
+                      'h-9 rounded-full px-3.5 text-caption font-semibold transition-colors',
+                      on ? 'bg-pmi-600 text-white' : 'bg-white/15 text-white hover:bg-white/25',
+                    )}
+                  >
+                    {m.label}
+                  </button>
+                )
+              })}
+            </div>
+          )}
 
           {/* Camera / frame */}
           <div

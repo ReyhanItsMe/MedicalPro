@@ -151,3 +151,14 @@ Saat menerima tugas pengembangan fitur atau perbaikan bug:
    - Cek kompilasi Rust (`cargo check` / `cargo test` di dalam `src-tauri/` jika tersedia).
    - Pastikan tidak ada elemen form native, tidak ada URL CDN eksternal, dan tidak ada secret yang ikut ter-commit.
 5. **Laporan ringkas**: Sebutkan file yang diubah, perubahan utama, hasil verifikasi, dan hal yang masih perlu diuji di perangkat nyata (misalnya kamera QR Android atau koneksi hotspot 2 perangkat).
+
+## Catatan skema & fitur (v1.1)
+
+- Migrasi baru **selalu** ditambahkan sebagai berkas `schema_vN.sql` + entri di `MIGRATIONS`
+  (`src-tauri/src/db/mod.rs`). Jangan mengubah berkas migrasi lama: backup versi lama harus
+  tetap bisa dipulihkan.
+- `schema_v3.sql` menambah tanda vital pada `treatments`, `treatment_handlers`,
+  profil relawan (WhatsApp/foto/jabatan/tingkatan/pembimbing), `emergency_contacts`,
+  `patient_flags`, `calendar_events`, dan `notifications`.
+- Membuka tautan luar (WhatsApp/telepon) memakai `@tauri-apps/plugin-opener` lewat
+  `src/services/links.ts`; jangan memakai `window.open` langsung sebagai jalur utama.

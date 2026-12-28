@@ -62,16 +62,18 @@ export function App() {
   }, [])
 
   const onQuickScan = async () => {
-    const code = await scanQr(
-      page === 'duty' ? 'Scan Presensi Relawan' : 'Scan QR Kartu Pelajar',
-      page === 'duty' ? 'Mencatat kehadiran jaga hari ini.' : 'Otomatis membuka profil pasien atau pendaftaran baru.',
+    const picked = await scanQr(
+      'Pindai QR',
+      'Pilih mode di atas kamera: catat pasien sakit (bawaan) atau absensi relawan jaga.',
+      { mode: page === 'duty' ? 'duty' : 'patient', allowMode: true },
     )
-    if (!code) return
+    if (!picked) return
+    const code = picked.qr
     if (parsePairing(code)) {
       toast('info', 'Ini adalah QR Pairing', 'Gunakan di layar Hubungkan ke Akun Pusat.')
       return
     }
-    if (page === 'duty') {
+    if (picked.mode === 'duty') {
       const res = await run<{ full_name: string; status: AttendanceStatus }>('duty.scan', { qr: code })
       if (res) toast('success', `${res.value.full_name} — ${ATTENDANCE[res.value.status][0]}`)
       return

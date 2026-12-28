@@ -22,6 +22,7 @@ import { Chip } from '@/components/molecules/Chip'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { AuditLogTimeline } from '@/components/organisms/AuditLogTimeline'
+import { EmergencyContactList } from '@/components/organisms/EmergencyContactList'
 import { QrPairingCard } from '@/components/organisms/QrPairingCard'
 import { cameraPermission, openCameraSettings, permissionLabel, requestCamera } from '@/services/permissions'
 import { isAndroid } from '@/services/platform'
@@ -35,10 +36,10 @@ import { ask, toast, useUi } from '@/stores/ui'
 import type { PermissionState } from '@tauri-apps/api/core'
 import type { AppStatus, AuditLog, SchoolLevel, Session, SettingsMap } from '@/types'
 
-type Section = 'profile' | 'classes' | 'rules' | 'network' | 'audio' | 'backup' | 'device'
+type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.0.4'
+const APP_VERSION = '1.1.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 
@@ -52,7 +53,7 @@ export function SettingsPage() {
 
   const isHost = status?.mode === 'host'
   const [sec, setSec] = useState<Section>(
-    (['profile', 'classes', 'rules', 'network', 'audio', 'backup', 'device'].includes(initialSection ?? '')
+    (['profile', 'classes', 'rules', 'contacts', 'network', 'audio', 'backup', 'device'].includes(initialSection ?? '')
       ? initialSection
       : 'profile') as Section,
   )
@@ -66,7 +67,7 @@ export function SettingsPage() {
   }, [sec])
 
   useEffect(() => {
-    if (initialSection && ['profile', 'classes', 'rules', 'network', 'audio', 'backup', 'device'].includes(initialSection)) {
+    if (initialSection && ['profile', 'classes', 'rules', 'contacts', 'network', 'audio', 'backup', 'device'].includes(initialSection)) {
       setSec(initialSection as Section)
     }
   }, [initialSection])
@@ -261,6 +262,7 @@ export function SettingsPage() {
           { value: 'profile', label: 'Profil Sekolah' },
           { value: 'classes', label: 'Master Kelas' },
           { value: 'rules', label: 'Operasional & Sanksi' },
+          { value: 'contacts', label: 'Kontak Darurat' },
           { value: 'network', label: 'Jaringan & Audit' },
           { value: 'audio', label: 'Suara (SFX)' },
           { value: 'backup', label: 'Backup & Restore' },
@@ -449,6 +451,8 @@ export function SettingsPage() {
           </div>
         </section>
       )}
+
+      {sec === 'contacts' && <EmergencyContactList />}
 
       {sec === 'network' && (
         <div className="grid gap-5">

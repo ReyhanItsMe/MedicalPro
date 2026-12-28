@@ -62,6 +62,9 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
                 conn.tone === 'success' ? 'bg-success' : conn.tone === 'danger' ? 'bg-danger' : 'bg-text-muted',
               )}
             />
+            <span className={cx('text-caption font-semibold', conn.on ? 'text-success' : 'text-text-muted')}>
+              {conn.on ? 'Online' : 'Offline'}
+            </span>
             {status?.queue_count ? <span className="tnum text-warning">{status.queue_count}</span> : null}
           </button>
 

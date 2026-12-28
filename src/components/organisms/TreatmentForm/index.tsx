@@ -5,6 +5,7 @@ import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
 import { CustomToggle } from '@/components/atoms/CustomToggle'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
+import { CustomMultiSelect } from '@/components/molecules/CustomMultiSelect'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { NumericStepper } from '@/components/molecules/NumericStepper'
 import { Shake } from '@/design-system/motion'
@@ -13,7 +14,7 @@ import { isoNow, number } from '@/lib/format'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { closeTreatment, scanQr, useUi } from '@/stores/ui'
-import type { Item, Patient } from '@/types'
+import type { Item, Patient, Triage, Volunteer } from '@/types'
 import { CustomModal } from '../CustomModal'
 
 interface PickedItem {
@@ -29,6 +30,7 @@ export function TreatmentForm() {
 
   const patients = useQuery<Patient[]>('patient.list', { search: '' }, !!draft)
   const inventory = useQuery<Item[]>('item.list', {}, !!draft)
+  const volunteers = useQuery<Volunteer[]>('volunteer.list', {}, !!draft)
 
   const [mode, setMode] = useState<'existing' | 'new'>('existing')
   const [patientId, setPatientId] = useState<number | null>(null)
@@ -43,6 +45,17 @@ export function TreatmentForm() {
   const [rest, setRest] = useState(true)
   const [picked, setPicked] = useState<PickedItem[]>([])
   const [addItemId, setAddItemId] = useState<number | null>(null)
+
+  // Tanda vital & relawan penanganan (fitur rekam medis lanjutan)
+  const [spo2, setSpo2] = useState('')
+  const [bp, setBp] = useState('')
+  const [pulse, setPulse] = useState('')
+  const [temperature, setTemperature] = useState('')
+  const [respiration, setRespiration] = useState('')
+  const [triage, setTriage] = useState<Triage | null>(null)
+  const [referral, setReferral] = useState('')
+  const [vitalsNote, setVitalsNote] = useState('')
+  const [handlers, setHandlers] = useState<number[]>([])
 
   const [busy, setBusy] = useState(false)
   const [shake, setShake] = useState(0)
@@ -59,6 +72,24 @@ export function TreatmentForm() {
       setComplaint(draft.edit.complaint)
       setActionNote(draft.edit.action_note ?? '')
       setRest(draft.edit.status === 'RESTING')
+      setSpo2(draft.edit.spo2?.toString() ?? '')
+      setBp(
+        draft.edit.systolic || draft.edit.diastolic
+          ? `${draft.edit.systolic ?? ''}/${draft.edit.diastolic ?? ''}`
+          : '',
+      )
+      setPulse(draft.edit.pulse?.toString() ?? '')
+      setTemperature(draft.edit.temperature?.toString() ?? '')
+      setRespiration(draft.edit.respiration?.toString() ?? '')
+      setTriage(draft.edit.triage)
+      setReferral(draft.edit.referral ?? '')
+      setVitalsNote(draft.edit.vitals_note ?? '')
+      setHandlers(
+        (draft.edit.handler_ids ?? '')
+          .split(',')
+          .map((v) => Number(v))
+          .filter((v) => Number.isFinite(v) && v > 0),
+      )
     } else if (draft.patient) {
       setMode('existing')
       setPatientId(draft.patient.id)
@@ -87,6 +118,17 @@ export function TreatmentForm() {
       setComplaint('')
       setActionNote('')
       setRest(true)
+    }
+    if (!draft.edit) {
+      setSpo2('')
+      setBp('')
+      setPulse('')
+      setTemperature('')
+      setRespiration('')
+      setTriage(null)
+      setReferral('')
+      setVitalsNote('')
+      setHandlers([])
     }
   }, [draft, classes])
 
@@ -120,8 +162,27 @@ export function TreatmentForm() {
   }
 
   const scanForNew = async () => {
-    const code = await scanQr('Scan QR Kartu Pelajar', 'String QR akan disimpan mentah apa adanya.')
-    if (code) setQrCode(code)
+    const found = await scanQr('Scan QR Kartu Pelajar', 'String QR akan disimpan mentah apa adanya.')
+    if (found) setQrCode(found.qr)
+  }
+
+  /** Teks dari input diubah menjadi angka (null bila kosong) agar kontrak Rust tetap bersih. */
+  const num = (raw: string): number | null => {
+    const v = Number(raw.replace(',', '.'))
+    return raw.trim() !== '' && Number.isFinite(v) ? v : null
+  }
+
+  const vitalsPayload = {
+    spo2: num(spo2),
+    systolic: num((bp.split('/')[0] ?? '').trim()),
+    diastolic: num((bp.split('/')[1] ?? '').trim()),
+    pulse: num(pulse),
+    temperature: num(temperature),
+    respiration: num(respiration),
+    triage,
+    referral: referral.trim() || null,
+    vitals_note: vitalsNote.trim() || null,
+    handlers,
   }
 
   const submit = async () => {
@@ -150,6 +211,7 @@ export function TreatmentForm() {
           complaint: complaint.trim(),
           action_note: actionNote.trim() || null,
           items: picked,
+          ...vitalsPayload,
         },
         'Catatan kunjungan diperbarui',
       )
@@ -164,6 +226,7 @@ export function TreatmentForm() {
       check_in_at: isoNow(),
       rest,
       items: picked,
+      ...vitalsPayload,
     }
     if (mode === 'existing') {
       payload.patient_id = patientId
@@ -319,6 +382,100 @@ export function TreatmentForm() {
           onChange={setActionNote}
           rows={2}
         />
+
+        {/* Tanda vital: oximeter, tensimeter, termometer */}
+        <div className="grid gap-3 rounded-lg border border-border-subtle p-4">
+          <div>
+            <p className="text-h3">Tanda Vital (opsional)</p>
+            <p className="text-caption font-normal text-text-secondary">
+              Isi bila diukur. Angka masuk ke riwayat & statistik sehingga kondisi memburuk bisa ditindak.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <CustomInput
+              label="SpO₂ (%)"
+              inputMode="numeric"
+              placeholder="98"
+              value={spo2}
+              onChange={setSpo2}
+              hint="Normal 95–100"
+            />
+            <CustomInput
+              label="Tekanan Darah"
+              inputMode="numeric"
+              placeholder="120/80"
+              value={bp}
+              onChange={setBp}
+              hint="Sistolik/diastolik"
+            />
+            <CustomInput label="Denyut Nadi" inputMode="numeric" placeholder="88" value={pulse} onChange={setPulse} hint="bpm" />
+            <CustomInput
+              label="Suhu (°C)"
+              inputMode="decimal"
+              placeholder="36.8"
+              value={temperature}
+              onChange={setTemperature}
+            />
+            <CustomInput label="Laju Napas" inputMode="numeric" placeholder="18" value={respiration} onChange={setRespiration} hint="x/menit" />
+            <CustomSelect<Triage>
+              label="Tingkat Kegawatan"
+              placeholder="Tidak dinilai"
+              value={triage}
+              onChange={setTriage}
+              options={[
+                { value: 'RINGAN', label: 'Ringan — cukup ditangani di UKS' },
+                { value: 'SEDANG', label: 'Sedang — perlu pemantauan ketat' },
+                { value: 'BERAT', label: 'Berat — pertimbangkan rujukan' },
+              ]}
+            />
+          </div>
+
+          {num(spo2) !== null && (num(spo2) as number) < 94 && (
+            <AlertBanner tone="danger" icon={AlertTriangle} title="Saturasi oksigen rendah">
+              SpO₂ {spo2}% di bawah 94% — beri oksigen, pantau pernapasan, dan siapkan rujukan.
+            </AlertBanner>
+          )}
+          {triage === 'BERAT' && (
+            <AlertBanner tone="danger" icon={AlertTriangle} title="Kegawatan berat">
+              Hubungi pembimbing / kontak darurat dan siapkan rujukan ke fasilitas kesehatan terdekat.
+            </AlertBanner>
+          )}
+
+          <CustomTextarea
+            label="Catatan Tanda Vital"
+            placeholder="Contoh: awalnya hanya pusing, lalu sesak napas; SpO₂ turun ke 91%."
+            value={vitalsNote}
+            onChange={setVitalsNote}
+            rows={2}
+          />
+          <CustomInput
+            label="Rujukan / Tindak Lanjut"
+            placeholder="Contoh: dirujuk ke Puskesmas, disarankan periksa dokter"
+            value={referral}
+            onChange={setReferral}
+          />
+        </div>
+
+        {/* Relawan penanganan: bisa bergantian shift pagi/siang */}
+        <div className="grid gap-3 rounded-lg border border-border-subtle p-4">
+          <div>
+            <p className="text-h3">Relawan Penanganan</p>
+            <p className="text-caption font-normal text-text-secondary">
+              Boleh lebih dari satu bila shift bergantian. Kosongkan bila belum ditentukan.
+            </p>
+          </div>
+          <CustomMultiSelect<number>
+            label="Pilih Relawan"
+            placeholder="Belum ditentukan"
+            value={handlers}
+            onChange={setHandlers}
+            options={(volunteers.data ?? []).map((v) => ({
+              value: v.id,
+              label: v.full_name,
+              hint: [v.role_title, v.grade_level].filter(Boolean).join(' · ') || 'Relawan',
+            }))}
+          />
+        </div>
 
         {!draft?.edit && (
           <div className="rounded-lg border border-border-subtle bg-bg-subtle px-4 py-2">

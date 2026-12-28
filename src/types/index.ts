@@ -86,7 +86,21 @@ export interface Treatment {
   status: 'RESTING' | 'DONE'
   created_by_device: string
   items_text: string | null
+  blood_type?: string | null
+  // Tanda vital (opsional) — dipakai untuk analisis dan rujukan.
+  spo2: number | null
+  systolic: number | null
+  diastolic: number | null
+  pulse: number | null
+  temperature: number | null
+  respiration: number | null
+  triage: Triage | null
+  referral: string | null
+  vitals_note: string | null
+  handlers_text: string | null
+  handler_ids: string | null
 }
+export type Triage = 'RINGAN' | 'SEDANG' | 'BERAT'
 export interface PatientDetail { patient: Patient; treatments: Treatment[] }
 
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'EXCUSED' | 'SWAPPED' | 'ABSENT'
@@ -110,7 +124,32 @@ export interface Volunteer {
   qr_code: string | null
   full_name: string
   class_name: string | null
+  whatsapp: string | null
+  photo_path: string | null
+  role_title: string | null
+  grade_level: string | null
+  is_advisor: 0 | 1
+  advisor_note: string | null
+  joined_at: string | null
+  notes: string | null
   schedules: Schedule[]
+}
+export interface VolunteerDetail {
+  volunteer: Volunteer
+  schedules: Schedule[]
+  attendance: { status: AttendanceStatus; count: number }[]
+  handled: { id: Id; check_in_at: string; complaint: string; full_name: string; patient_id: Id }[]
+}
+export type ContactChannel = 'WA' | 'CALL'
+export interface EmergencyContact {
+  id: Id
+  name: string
+  role: string | null
+  channel: ContactChannel
+  phone: string
+  note: string | null
+  is_active: 0 | 1
+  sort_order: number
 }
 export type SanctionLevel = 'LIGHT' | 'MEDIUM' | 'HEAVY'
 export interface Sanction {

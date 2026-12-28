@@ -155,6 +155,28 @@ html.scanning .qr-scanner-root * {
   visibility: visible !important;
 }
 
+/* Grafik (Recharts): klik/hover pada titik tidak boleh memunculkan kotak fokus
+   kuning bawaan peramban. Detail tetap muncul lewat tooltip. */
+.recharts-wrapper,
+.recharts-wrapper *:focus,
+.recharts-surface,
+.recharts-surface:focus,
+.recharts-layer:focus,
+.recharts-sector:focus,
+.recharts-rectangle:focus,
+.recharts-tooltip-wrapper,
+.recharts-tooltip-wrapper * {
+  outline: none !important;
+  box-shadow: none !important;
+}
+.recharts-surface {
+  -webkit-tap-highlight-color: transparent;
+}
+.recharts-active-dot circle,
+.recharts-dot {
+  outline: none !important;
+}
+
 /* Area gelap pemindai: satu elemen yang sama dengan lubang bidik, sehingga
    posisinya selalu presisi. Radius dalam mengikuti token `xl` (24px). */
 .qr-scanner-hole {
