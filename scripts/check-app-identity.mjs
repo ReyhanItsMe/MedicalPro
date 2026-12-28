@@ -13,6 +13,10 @@ const REQUIRED_ASSETS = [
   'src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png',
   'src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_foreground.png',
   'public/logo.png',
+  'src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml',
+  'src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher_round.xml',
+  'src-tauri/icons/android/values/ic_launcher_background.xml',
+  'src-tauri/android/proguard-rules.pro',
 ]
 
 const cfg = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))

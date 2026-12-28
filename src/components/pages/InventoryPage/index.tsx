@@ -4,19 +4,23 @@ import {
   Edit3,
   Package,
   PackagePlus,
+  PackageX,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
+import { Icon } from '@/components/atoms/Icon'
 import { CustomInput, NumberInput } from '@/components/atoms/CustomInput'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { Chip } from '@/components/molecules/Chip'
 import { CustomDatePicker, EXPIRY_PRESETS } from '@/components/molecules/CustomDatePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
 import { ItemPhoto } from '@/components/molecules/ItemPhoto'
+import { CustomSelect, type Option } from '@/components/molecules/CustomSelect'
 import { SearchBar } from '@/components/molecules/SearchBar'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { CustomModal } from '@/components/organisms/CustomModal'
@@ -27,7 +31,22 @@ import { useApp } from '@/stores/app'
 import { ask, useUi } from '@/stores/ui'
 import type { Batch, Item, ItemDetail } from '@/types'
 
-type FlagFilter = 'all' | 'low' | 'expiring' | 'expired'
+type FlagFilter = 'low' | 'expiring' | 'expired' | 'out'
+type SortKey = 'name' | 'stock_asc' | 'expiry' | 'price_desc'
+
+const FLAGS: { value: FlagFilter; label: string }[] = [
+  { value: 'low', label: 'Hampir Habis' },
+  { value: 'expiring', label: 'Mendekati Expired' },
+  { value: 'expired', label: 'Kedaluwarsa' },
+  { value: 'out', label: 'Stok Kosong' },
+]
+
+const SORTS: Option<SortKey>[] = [
+  { value: 'name', label: 'Nama (A-Z)' },
+  { value: 'stock_asc', label: 'Stok tersedikit' },
+  { value: 'expiry', label: 'Paling dekat expired' },
+  { value: 'price_desc', label: 'Harga tertinggi' },
+]
 
 export function InventoryPage() {
   const section = useUi((s) => s.section)
@@ -35,13 +54,16 @@ export function InventoryPage() {
   const categories = useMemo(() => bootCats ?? [], [bootCats])
   const [search, setSearch] = useState('')
   const [cat, setCat] = useState<string>('ALL')
-  const [flag, setFlag] = useState<FlagFilter>('all')
+  const [flags, setFlags] = useState<FlagFilter[]>([])
+  const [sort, setSort] = useState<SortKey>('name')
 
+  // Pintasan dari halaman statistik: menerapkan filter status terkait.
   useEffect(() => {
-    if (section === 'low' || section === 'expiring' || section === 'expired') {
-      setFlag(section)
-    }
+    if (section === 'low' || section === 'expiring' || section === 'expired') setFlags([section])
   }, [section])
+
+  const toggleFlag = (value: FlagFilter) =>
+    setFlags((prev) => (prev.includes(value) ? prev.filter((f) => f !== value) : [...prev, value]))
 
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Item | null>(null)
@@ -61,17 +83,56 @@ export function InventoryPage() {
   const q = useQuery<Item[]>('item.list')
   const detail = useQuery<ItemDetail>('item.detail', { id: detailItem?.id }, !!detailItem)
 
+  const items = useMemo(() => q.data ?? [], [q.data])
+
+  // Kategori fleksibel: gabungan master kategori + kategori yang benar-benar dipakai
+  // barang, lengkap dengan jumlah barang per kategori.
+  const catOptions = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of items) counts.set(item.category, (counts.get(item.category) ?? 0) + 1)
+    for (const c of categories) if (!counts.has(c)) counts.set(c, 0)
+    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], 'id'))
+  }, [items, categories])
+
+  const matchFlag = (item: Item, flag: FlagFilter) => {
+    if (flag === 'low') return item.is_low
+    if (flag === 'expiring') return item.expiring_qty > 0
+    if (flag === 'expired') return item.expired_qty > 0
+    return item.usable <= 0
+  }
+
   const filtered = useMemo(() => {
     const s = search.trim().toLowerCase()
-    return (q.data ?? []).filter((i) => {
+    const rows = items.filter((i) => {
       if (cat !== 'ALL' && i.category !== cat) return false
-      if (flag === 'low' && !i.is_low) return false
-      if (flag === 'expiring' && i.expiring_qty <= 0) return false
-      if (flag === 'expired' && i.expired_qty <= 0) return false
+      // Status bersifat OR antar pilihan supaya kombinasi tetap fleksibel.
+      if (flags.length > 0 && !flags.some((f) => matchFlag(i, f))) return false
       if (s && !i.name.toLowerCase().includes(s) && !i.category.toLowerCase().includes(s)) return false
       return true
     })
-  }, [q.data, search, cat, flag])
+    const sorted = [...rows]
+    sorted.sort((a, b) => {
+      if (sort === 'stock_asc') return a.usable - b.usable || a.name.localeCompare(b.name, 'id')
+      if (sort === 'price_desc') return b.unit_price - a.unit_price || a.name.localeCompare(b.name, 'id')
+      if (sort === 'expiry') {
+        // Barang tanpa tanggal expired diletakkan paling akhir.
+        if (!a.nearest_expiry && !b.nearest_expiry) return a.name.localeCompare(b.name, 'id')
+        if (!a.nearest_expiry) return 1
+        if (!b.nearest_expiry) return -1
+        return a.nearest_expiry.localeCompare(b.nearest_expiry) || a.name.localeCompare(b.name, 'id')
+      }
+      return a.name.localeCompare(b.name, 'id')
+    })
+    return sorted
+  }, [items, search, cat, flags, sort])
+
+  const filterActive = search.trim() !== '' || cat !== 'ALL' || flags.length > 0 || sort !== 'name'
+  const resetFilters = () => {
+    setSearch('')
+    setCat('ALL')
+    setFlags([])
+    setSort('name')
+  }
 
   const activeDetail = useMemo(
     () => (detailItem ? q.data?.find((i) => i.id === detailItem.id) ?? detailItem : null),
@@ -149,19 +210,51 @@ export function InventoryPage() {
         </Button>
       </div>
 
-      {/* Category & Flag chips */}
-      <div className="grid gap-2">
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-          <Chip on={cat === 'ALL'} onClick={() => setCat('ALL')}>Semua Kategori</Chip>
-          {categories.map((c) => (
-            <Chip key={c} on={cat === c} onClick={() => setCat(c)}>{c}</Chip>
-          ))}
+      {/* Panel filter fleksibel: kategori dinamis, status (bisa dikombinasi), urutan */}
+      <div className="grid gap-3 rounded-lg border border-border-subtle bg-bg-subtle/60 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-caption font-semibold text-text-secondary">
+            <Icon as={SlidersHorizontal} size={16} />
+            Filter
+            <span className="tnum rounded-full bg-bg-elevated px-2 py-0.5 text-text-primary">
+              {number(filtered.length)}/{number(items.length)} barang
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="w-44">
+              <CustomSelect<SortKey>
+                value={sort}
+                onChange={setSort}
+                options={SORTS}
+                placeholder="Urutkan"
+                aria-label="Urutkan barang"
+              />
+            </div>
+            {filterActive && (
+              <Button variant="ghost" icon={RotateCcw} onClick={resetFilters}>
+                Reset
+              </Button>
+            )}
+          </div>
         </div>
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-          <Chip on={flag === 'all'} onClick={() => setFlag('all')}>Semua Status</Chip>
-          <Chip on={flag === 'low'} onClick={() => setFlag('low')}>Hampir Habis</Chip>
-          <Chip on={flag === 'expiring'} onClick={() => setFlag('expiring')}>Mendekati Expired</Chip>
-          <Chip on={flag === 'expired'} onClick={() => setFlag('expired')}>Sudah Kedaluwarsa</Chip>
+
+        <div className="grid gap-2">
+          <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+            <Chip on={cat === 'ALL'} onClick={() => setCat('ALL')}>Semua Kategori</Chip>
+            {catOptions.map(([c, total]) => (
+              <Chip key={c} on={cat === c} onClick={() => setCat(c)}>
+                {c} <span className="tnum ml-1 font-normal opacity-70">{total}</span>
+              </Chip>
+            ))}
+          </div>
+          <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+            <Chip on={flags.length === 0} onClick={() => setFlags([])}>Semua Status</Chip>
+            {FLAGS.map((f) => (
+              <Chip key={f.value} on={flags.includes(f.value)} onClick={() => toggleFlag(f.value)}>
+                {f.label}
+              </Chip>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -193,8 +286,9 @@ export function InventoryPage() {
                   {item.expiring_qty > 0 && (
                     <Badge tone="warning">H-{item.nearest_expiry ? Math.max(0, daysUntil(item.nearest_expiry)) : ''}</Badge>
                   )}
-                  {item.is_low && <Badge tone="warning">Menipis</Badge>}
-                  {!item.is_low && item.expired_qty === 0 && item.expiring_qty === 0 && (
+                  {item.usable <= 0 && <Badge tone="danger" icon={PackageX}>Kosong</Badge>}
+                  {item.usable > 0 && item.is_low && <Badge tone="warning">Menipis</Badge>}
+                  {!item.is_low && item.usable > 0 && item.expired_qty === 0 && item.expiring_qty === 0 && (
                     <Badge tone="success">Aman</Badge>
                   )}
                 </div>

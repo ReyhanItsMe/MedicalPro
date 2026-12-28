@@ -60,8 +60,11 @@ Tambahkan secret berikut di repositori GitHub (jangan pernah commit `.jks`/`.key
 | `ANDROID_KEY_ALIAS` | Alias kunci (mis. `medicalpro`) |
 | `ANDROID_KEY_PASSWORD` | Password kunci |
 
-Alur signing di CI:
-1. `tauri android init` menyiapkan proyek Gradle.
+Alur persiapan APK di CI:
+0. `tauri android init` menyiapkan proyek Gradle.
+0b. `node scripts/prepare-android-assets.mjs` menyalin **ikon** kita ke proyek Gradle
+   (template Tauri memakai ikon default-nya sendiri) dan menyuntikkan **aturan ProGuard ML Kit**
+   (tanpa ini kamera QR force close di build rilis karena R8 memangkas registrar ML Kit).
 2. `node scripts/patch-android-signing.mjs` menyuntikkan blok `signingConfigs` + `signingConfig`
    ke `app/build.gradle.kts` (template Tauri v2 tidak memuatnya — tanpa ini APK keluar **unsigned**
    dan Android menolak dengan *"Paket tampaknya tidak valid"*).
@@ -69,6 +72,13 @@ Alur signing di CI:
 4. Bila Gradle tetap menghasilkan `*-unsigned.apk`, CI menandatangani manual dengan
    `zipalign` + `apksigner`.
 5. `apksigner verify --print-certs` menjadi **gate wajib**, lalu kedua ABI diverifikasi ada di dalam APK.
+
+### Catatan R8/ProGuard (penting)
+
+Build rilis memakai R8 full mode. Tanpa aturan keep di `src-tauri/android/proguard-rules.pro`,
+R8 membuang konstruktor registrar ML Kit sehingga `BarcodeScanning.getClient()` gagal dan
+aplikasi **force close** tepat saat kamera QR dibuka (hanya di build rilis; debug tidak terpengaruh).
+Aturan tersebut otomatis disalin ke proyek Gradle oleh `scripts/prepare-android-assets.mjs`.
 
 ### Aturan agar APK bisa langsung di-update (tanpa uninstall)
 
@@ -97,12 +107,21 @@ Pemicu manual tanpa tag: tab **Actions** → **Build MedicalPro (Android Univers
 
 ### Aset ikon
 
-- `src-tauri/icons/source.png` — logo aplikasi (dengan latar merah PMI) sebagai sumber semua ukuran ikon.
-- `public/logo.png` — logo transparan (tanpa background) untuk favicon/branding.
-
-Regenerasi seluruh ukuran ikon (Windows `.ico`, macOS `.icns`, Linux PNG, Android mipmap adaptif):
+- `src-tauri/icons/source.png` — logo aplikasi (latar merah PMI) → ikon legacy Windows/Linux/Android.
+- `public/logo.png` — logo transparan (tanpa background) → favicon + layer foreground ikon adaptif Android.
 
 ```bash
+# 1. Ikon desktop (ico/icns/png) dari logo berlatar
 npx tauri icon src-tauri/icons/source.png -o src-tauri/icons
-rm -rf src-tauri/icons/ios   # iOS tidak dipakai
+rm -rf src-tauri/icons/ios            # iOS tidak dipakai
+
+# 2. Ikon Android (legacy + adaptive: foreground transparan, latar #C8102E)
+pip install pillow
+python3 scripts/android-adaptive-icons.py
 ```
+
+Ikon Android yang dihasilkan: `ic_launcher` (legacy), `ic_launcher_round`, `ic_launcher_foreground`
+(layer adaptive, logo di dalam safe zone 62%), `mipmap-anydpi-v26/*.xml`, dan
+`values/ic_launcher_background.xml`. Semuanya disalin ke proyek Gradle oleh
+`scripts/prepare-android-assets.mjs` saat build — **jangan** mengandalkan `tauri android init`
+karena template-nya memakai ikon default Tauri.

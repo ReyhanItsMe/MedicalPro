@@ -109,10 +109,18 @@ medicalpro/
   - `armv7-linux-androideabi` (`armeabi-v7a`, 32-bit)
 - Build **1 file APK universal** dengan:
   `npm run tauri android build -- --apk --target aarch64 armv7`
-- Sebelum build, workflow **wajib** menjalankan `node scripts/patch-android-signing.mjs`.
+- Sebelum build, workflow **wajib** menjalankan `node scripts/prepare-android-assets.mjs`
+  (menyalin `src-tauri/icons/android/**` ke proyek Gradle + menyuntikkan aturan ProGuard ML Kit)
+  dan `node scripts/patch-android-signing.mjs`.
   Template Gradle Tauri v2 tidak menyertakan `signingConfigs`, sehingga tanpa patch ini APK
   keluar sebagai `app-universal-release-unsigned.apk` dan Android menolak instalasinya
   ("Paket tampaknya tidak valid").
+- `src-tauri/android/proguard-rules.pro` **tidak boleh dihapus/dipertipis**: R8 full mode di build
+  rilis memangkas konstruktor registrar ML Kit, dan tanpa keep rules tersebut kamera QR menyebabkan
+  aplikasi force close (NullPointerException di `InputImage.fromMediaImage`).
+- Ikon aplikasi **tidak** diambil dari template Tauri. Sumbernya `src-tauri/icons/source.png`
+  (logo berlatar) dan `public/logo.png` (logo transparan untuk layer adaptive Android); regenerasi
+  Android lewat `python3 scripts/android-adaptive-icons.py`.
 - **Jangan** aktifkan `--split-per-abi` atau `splits.abi.isEnable = true` di Gradle yang memecah APK menjadi banyak file.
 - Keystore rilis Android hanya boleh dibaca dari **GitHub Secrets**. **Dilarang keras** meng-commit file `.jks`/`.keystore` atau password ke repositori.
 - Workflow utama (`.github/workflows/build.yml`) fokus pada **Android**; build Windows/Linux dipindah ke `desktop-optional.yml` (manual) tanpa menghapus dukungan Tauri desktop di `tauri.conf.json`.

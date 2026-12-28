@@ -126,11 +126,10 @@
   }
 }
 
-/* Scanner native Android menggambar kamera di belakang WebView. */
+/* Scanner native Android (windowed) menggambar kamera DI BELAKANG WebView:
+   latar harus tembus pandang, tapi UI overlay tetap terlihat di atas kamera. */
 html.scanning,
-html.scanning body {
-  background: transparent;
-}
+html.scanning body,
 html.scanning #root {
-  visibility: hidden;
+  background: transparent;
 }

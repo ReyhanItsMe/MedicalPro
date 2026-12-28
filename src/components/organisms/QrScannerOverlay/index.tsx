@@ -79,6 +79,8 @@ export function QrScannerOverlay() {
     window.addEventListener('keydown', onKey)
 
     let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+
     if (isAndroid) {
       ;(async () => {
         try {
@@ -86,19 +88,37 @@ export function QrScannerOverlay() {
           if (perm !== 'granted') perm = await requestPermissions()
           if (perm !== 'granted') {
             if (active) {
-              setCamError('Izin kamera ditolak. Gunakan input manual.')
+              setCamError('Izin kamera ditolak. Aktifkan lewat Pengaturan Android, atau pakai input manual.')
               setShowManual(true)
             }
             return
           }
           document.documentElement.classList.add('scanning')
-          const res = await nativeScan({ windowed: false, formats: [Format.QRCode, Format.Code128, Format.EAN13] })
+          // `windowed: true` membuat kamera native tampil DI BELAKANG WebView sehingga
+          // bingkai bidik, laser, dan tombol aplikasi tetap terlihat di atas preview.
+          // Pengaman: kalau plugin tidak pernah menjawab (mis. perangkat tanpa kamera
+          // atau promise yang gagal diselesaikan), UI tidak menggantung selamanya.
+          timer = setTimeout(() => {
+            if (!active || doneRef.current) return
+            document.documentElement.classList.remove('scanning')
+            setCamError('Kamera tidak merespons. Coba lagi atau masukkan kode secara manual.')
+            setShowManual(true)
+            void cancel().catch(() => {})
+          }, 20000)
+          const res = await nativeScan({
+            windowed: true,
+            formats: [Format.QRCode, Format.Code128, Format.EAN13],
+          })
+          if (timer) clearTimeout(timer)
           document.documentElement.classList.remove('scanning')
           if (active && res.content) finish(res.content)
-        } catch {
+        } catch (err) {
+          if (timer) clearTimeout(timer)
           document.documentElement.classList.remove('scanning')
           if (active && !doneRef.current) {
-            setCamError('Kamera gagal dibuka. Anda dapat memasukkan kode secara manual.')
+            const detail = err instanceof Error ? err.message : String(err)
+            console.error('[QR] pemindai native gagal:', detail)
+            setCamError(`Kamera gagal dibuka (${detail}). Gunakan input manual.`)
             setShowManual(true)
           }
         }
@@ -136,6 +156,7 @@ export function QrScannerOverlay() {
 
     return () => {
       active = false
+      if (timer) clearTimeout(timer)
       window.removeEventListener('keydown', onKey)
       document.documentElement.classList.remove('scanning')
       try {
@@ -167,7 +188,10 @@ export function QrScannerOverlay() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: ease.exit }}
-          className="fixed inset-0 z-[90] flex flex-col bg-text-primary/95 text-white pt-safe pb-safe"
+          className={cx(
+            'fixed inset-0 z-[90] flex flex-col text-white pt-safe pb-safe',
+            isAndroid ? 'bg-transparent' : 'bg-text-primary/95',
+          )}
         >
           {/* Top bar */}
           <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3">
@@ -189,6 +213,9 @@ export function QrScannerOverlay() {
           <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-6">
             {!isAndroid && !camError && (
               <video ref={videoRef} muted playsInline className="absolute inset-0 size-full object-cover opacity-80" />
+            )}
+            {isAndroid && !camError && (
+              <span aria-hidden className="pointer-events-none absolute inset-0 bg-text-primary/25" />
             )}
 
             <div className="relative z-10 flex flex-col items-center gap-4">

@@ -1,7 +1,7 @@
 {
   "name": "medicalpro",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "check:identity": "node scripts/check-app-identity.mjs",
-    "android:patch-signing": "node scripts/patch-android-signing.mjs"
+    "android:patch-signing": "node scripts/patch-android-signing.mjs",
+    "android:prepare": "node scripts/prepare-android-assets.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

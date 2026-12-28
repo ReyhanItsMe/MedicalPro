@@ -134,6 +134,12 @@ jobs:
             npx tauri android init --ci
           fi
 
+      # `tauri android init` memakai ikon default template (bukan logo kita) dan
+      # build rilis memakai R8 yang memangkas registrar ML Kit (penyebab kamera QR
+      # force close). Satu skrip menangani keduanya.
+      - name: Prepare Android icons & ProGuard rules
+        run: node scripts/prepare-android-assets.mjs
+
       # Template Gradle Tauri v2 tidak punya signingConfigs -> APK keluar unsigned
       # dan Android menolak dengan "Paket tampaknya tidak valid".
       - name: Patch Gradle release signing
