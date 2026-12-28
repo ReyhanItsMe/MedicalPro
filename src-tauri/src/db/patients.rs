@@ -12,9 +12,12 @@ const PATIENT: &str = "SELECT p.id, p.qr_code, p.full_name, p.class_id, c.name A
   (SELECT id FROM volunteers v WHERE v.patient_id = p.id AND v.is_active = 1) AS volunteer_id
   FROM patients p JOIN classes c ON c.id = p.class_id WHERE p.is_deleted = 0";
 
-const TREATMENT: &str = "SELECT t.*, p.full_name, p.allergies, p.emergency_contact, c.name AS class_name,
+const TREATMENT: &str = "SELECT t.*, p.full_name, p.allergies, p.emergency_contact, p.blood_type, c.name AS class_name,
   (SELECT GROUP_CONCAT(i.name || ' ×' || ti.qty_used, ', ') FROM treatment_items ti
-   JOIN inventory_items i ON i.id = ti.item_id WHERE ti.treatment_id = t.id) AS items_text
+   JOIN inventory_items i ON i.id = ti.item_id WHERE ti.treatment_id = t.id) AS items_text,
+  (SELECT GROUP_CONCAT(v.full_name, ', ') FROM treatment_handlers th
+   JOIN volunteers v ON v.id = th.volunteer_id WHERE th.treatment_id = t.id) AS handlers_text,
+  (SELECT GROUP_CONCAT(th.volunteer_id) FROM treatment_handlers th WHERE th.treatment_id = t.id) AS handler_ids
   FROM treatments t JOIN patients p ON p.id = t.patient_id JOIN classes c ON c.id = p.class_id";
 
 /// `%` dan `_` dari pengguna dicari apa adanya.
@@ -122,6 +125,68 @@ fn use_items(c: &Connection, treatment: i64, items: &[Value]) -> AppResult<()> {
     Ok(())
 }
 
+/// Tanda vital opsional: SpO₂, tekanan darah, nadi, suhu, dan napas.
+struct Vitals {
+    spo2: Option<i64>,
+    systolic: Option<i64>,
+    diastolic: Option<i64>,
+    pulse: Option<i64>,
+    temperature: Option<f64>,
+    respiration: Option<i64>,
+    triage: Option<String>,
+    referral: Option<String>,
+    note: Option<String>,
+}
+
+fn range_of(a: &Value, key: &str, label: &str, lo: i64, hi: i64) -> AppResult<Option<i64>> {
+    let Some(v) = a.int(key) else { return Ok(None) };
+    if !(lo..=hi).contains(&v) {
+        return biz(format!("{label} harus antara {lo}–{hi}"));
+    }
+    Ok(Some(v))
+}
+
+fn vitals(a: &Value) -> AppResult<Vitals> {
+    let temperature = match a.get("temperature").and_then(Value::as_f64) {
+        Some(t) if (30.0..=45.0).contains(&t) => Some((t * 10.0).round() / 10.0),
+        Some(_) => return biz("Suhu tubuh harus antara 30–45 °C"),
+        None => None,
+    };
+    let triage = a.text("triage");
+    if let Some(t) = &triage {
+        if !["RINGAN", "SEDANG", "BERAT"].contains(&t.as_str()) {
+            return biz("Tingkat kegawatan tidak dikenal");
+        }
+    }
+    Ok(Vitals {
+        spo2: range_of(a, "spo2", "SpO₂", 50, 100)?,
+        systolic: range_of(a, "systolic", "Tekanan sistolik", 50, 260)?,
+        diastolic: range_of(a, "diastolic", "Tekanan diastolik", 30, 180)?,
+        pulse: range_of(a, "pulse", "Denyut nadi", 20, 250)?,
+        respiration: range_of(a, "respiration", "Laju napas", 4, 80)?,
+        temperature,
+        triage,
+        referral: a.text("referral"),
+        note: a.text("vitals_note"),
+    })
+}
+
+/// Relawan yang menangani (boleh lebih dari satu karena pergantian shift).
+fn use_handlers(c: &Connection, treatment: i64, ids: &[Value]) -> AppResult<()> {
+    c.execute("DELETE FROM treatment_handlers WHERE treatment_id = ?1", [treatment])?;
+    for id in ids {
+        let Some(v) = id.as_i64() else { continue };
+        if int(c, "SELECT COUNT(*) FROM volunteers WHERE id = ?1 AND is_active = 1", [v])? == 0 {
+            return biz("Relawan penanganan tidak ditemukan atau sudah nonaktif");
+        }
+        c.execute(
+            "INSERT OR IGNORE INTO treatment_handlers(treatment_id, volunteer_id) VALUES (?1,?2)",
+            params![treatment, v],
+        )?;
+    }
+    Ok(())
+}
+
 /// Mengembalikan (check_out, durasi). Durasi manual lebih diutamakan daripada jam keluar.
 fn checkout_times(check_in: &str, a: &Value) -> AppResult<(String, i64)> {
     let start = parse_dt(check_in)?;
@@ -153,13 +218,17 @@ pub fn create_treatment(c: &Connection, device: &str, a: &Value) -> AppResult<Do
         return biz(format!("{name} masih tercatat beristirahat di UKS"));
     }
     let (out, dur) = if rest { (None, None) } else { (Some(check_in.clone()), Some(0)) };
+    let v = vitals(a)?;
     c.execute(
-        "INSERT INTO treatments(patient_id, complaint, action_note, check_in_at, check_out_at, duration_minutes, status, created_by_device)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![pid, complaint, a.text("action_note"), check_in, out, dur, if rest { "RESTING" } else { "DONE" }, device],
+        "INSERT INTO treatments(patient_id, complaint, action_note, check_in_at, check_out_at, duration_minutes, status, created_by_device,
+           spo2, systolic, diastolic, pulse, temperature, respiration, triage, referral, vitals_note)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+        params![pid, complaint, a.text("action_note"), check_in, out, dur, if rest { "RESTING" } else { "DONE" }, device,
+            v.spo2, v.systolic, v.diastolic, v.pulse, v.temperature, v.respiration, v.triage, v.referral, v.note],
     )?;
     let id = c.last_insert_rowid();
     use_items(c, id, &a.list("items"))?;
+    use_handlers(c, id, &a.list("handlers"))?;
     Done::ok(json!({ "id": id, "patient_id": pid }), "treatments", Some(id), format!("Mencatat kunjungan {name}: {complaint}"))
 }
 
@@ -171,9 +240,14 @@ pub fn update_treatment(c: &Connection, a: &Value) -> AppResult<Done> {
         Some(s) => fmt(parse_dt(&s)?),
         None => t["check_in_at"].as_str().unwrap_or("").to_string(),
     };
+    let v = vitals(a)?;
     c.execute(
-        "UPDATE treatments SET complaint=?1, action_note=?2, check_in_at=?3 WHERE id=?4",
-        params![complaint, a.text("action_note"), check_in, id],
+        "UPDATE treatments SET complaint=?1, action_note=?2, check_in_at=?3,
+           spo2=?5, systolic=?6, diastolic=?7, pulse=?8, temperature=?9, respiration=?10,
+           triage=?11, referral=?12, vitals_note=?13
+         WHERE id=?4",
+        params![complaint, a.text("action_note"), check_in, id,
+            v.spo2, v.systolic, v.diastolic, v.pulse, v.temperature, v.respiration, v.triage, v.referral, v.note],
     )?;
     if t["status"] == "DONE" {
         let mut times = a.clone();
@@ -184,6 +258,7 @@ pub fn update_treatment(c: &Connection, a: &Value) -> AppResult<Done> {
         c.execute("UPDATE treatments SET check_out_at=?1, duration_minutes=?2 WHERE id=?3", params![out, dur, id])?;
     }
     use_items(c, id, &a.list("items"))?;
+    use_handlers(c, id, &a.list("handlers"))?;
     Done::ok(json!(null), "treatments", Some(id), "Mengubah catatan kunjungan")
 }
 

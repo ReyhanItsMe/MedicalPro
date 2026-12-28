@@ -1,6 +1,7 @@
 //! Koneksi SQLite, migrasi otomatis, dan pembantu query.
 pub mod account;
 pub mod cash;
+pub mod contacts;
 pub mod duty;
 pub mod inventory;
 pub mod patients;
@@ -17,7 +18,11 @@ use crate::error::{biz, AppResult};
 
 /// Urutan migrasi. JANGAN mengubah entri lama: tambahkan entri baru agar backup
 /// versi lama tetap bisa dipulihkan lalu dinaikkan versinya.
-const MIGRATIONS: &[&str] = &[include_str!("schema_v1.sql"), include_str!("schema_v2.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema_v1.sql"),
+    include_str!("schema_v2.sql"),
+    include_str!("schema_v3.sql"),
+];
 
 pub fn open(path: &Path) -> AppResult<Connection> {
     let mut c = Connection::open(path)?;

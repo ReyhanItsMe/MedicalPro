@@ -1,4 +1,6 @@
 //! Jadwal jaga, presensi QR, dan sanksi bertingkat.
+use std::path::Path;
+
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -7,7 +9,7 @@ use super::{int, need_row, row, rows, settings};
 use crate::{
     commands::Done,
     error::{biz, AppResult},
-    utils::{args::Args, fmt, now, now_str, parse_date, parse_dt, today_str},
+    utils::{args::Args, fmt, image, now, now_str, parse_date, parse_dt, today_str},
 };
 
 /// Relawan yang wajib hadir pada ?1 (tanggal) / ?2 (hari 1-7): jadwal rutin + pengganti tukar shift.
@@ -176,7 +178,35 @@ pub fn volunteers(c: &Connection) -> AppResult<Vec<Value>> {
     Ok(list)
 }
 
-pub fn save_volunteer(c: &Connection, a: &Value) -> AppResult<Done> {
+/// Profil relawan lengkap + statistik kehadiran dan penanganan yang pernah diisi.
+pub fn volunteer_detail(c: &Connection, a: &Value) -> AppResult<Value> {
+    let id = a.need_int("id", "Relawan")?;
+    let v = need_row(
+        c,
+        "SELECT v.*, c.name AS class_name FROM volunteers v LEFT JOIN patients p ON p.id = v.patient_id
+         LEFT JOIN classes c ON c.id = p.class_id WHERE v.id = ?1",
+        [id],
+        "Relawan",
+    )?;
+    Ok(json!({
+        "volunteer": v,
+        "schedules": rows(c, "SELECT day_of_week, start_time, end_time FROM duty_schedules WHERE volunteer_id=?1 ORDER BY day_of_week", [id])?,
+        "attendance": rows(
+            c,
+            "SELECT status, COUNT(*) AS count FROM duty_attendances WHERE volunteer_id=?1 GROUP BY status",
+            [id],
+        )?,
+        "handled": rows(
+            c,
+            "SELECT t.id, t.check_in_at, t.complaint, p.full_name, p.id AS patient_id FROM treatment_handlers th
+             JOIN treatments t ON t.id = th.treatment_id JOIN patients p ON p.id = t.patient_id
+             WHERE th.volunteer_id = ?1 ORDER BY t.check_in_at DESC LIMIT 20",
+            [id],
+        )?,
+    }))
+}
+
+pub fn save_volunteer(c: &Connection, photos: &Path, a: &Value) -> AppResult<Done> {
     let pid = a.int("patient_id");
     let (name, qr) = match pid {
         Some(p) => {
@@ -198,18 +228,39 @@ pub fn save_volunteer(c: &Connection, a: &Value) -> AppResult<Done> {
         (None, Some(e)) => e["id"].as_i64(),
         (id, _) => id,
     };
+    // Profil tambahan (opsional): kontak WhatsApp, jabatan, tingkatan, pembimbing.
+    let wa = match a.text("whatsapp") {
+        Some(w) => {
+            let digits: String = w.chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
+            if !digits.is_empty() && !(8..=18).contains(&digits.chars().filter(char::is_ascii_digit).count()) {
+                return biz("Nomor WhatsApp harus berisi 8–18 angka");
+            }
+            Some(digits).filter(|d| !d.is_empty())
+        }
+        None => None,
+    };
+    let (role_title, grade_level) = (a.text("role_title"), a.text("grade_level"));
+    let advisor = a.flag("is_advisor");
+    let (advisor_note, joined_at, notes) = (a.text("advisor_note"), a.text("joined_at"), a.text("notes"));
+    let photo = a.text("photo_data").map(|d| image::save_photo(photos, &d)).transpose()?;
+    let remove_photo = a.flag("remove_photo");
     let id = match id {
         Some(id) => {
             c.execute(
-                "UPDATE volunteers SET full_name=?1, qr_code=?2, patient_id=?3, is_active=1 WHERE id=?4",
-                params![name, qr, pid, id],
+                "UPDATE volunteers SET full_name=?1, qr_code=?2, patient_id=?3, is_active=1, whatsapp=?4,
+                   role_title=?5, grade_level=?6, is_advisor=?7, advisor_note=?8, joined_at=?9, notes=?10,
+                   photo_path = CASE WHEN ?11 IS NOT NULL THEN ?11 WHEN ?12 THEN NULL ELSE photo_path END
+                 WHERE id=?13",
+                params![name, qr, pid, wa, role_title, grade_level, advisor, advisor_note, joined_at, notes, photo, remove_photo, id],
             )?;
             id
         }
         None => {
             c.execute(
-                "INSERT INTO volunteers(patient_id, qr_code, full_name, created_at) VALUES (?1,?2,?3,?4)",
-                params![pid, qr, name, now_str()],
+                "INSERT INTO volunteers(patient_id, qr_code, full_name, whatsapp, role_title, grade_level,
+                   is_advisor, advisor_note, joined_at, notes, photo_path, created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                params![pid, qr, name, wa, role_title, grade_level, advisor, advisor_note, joined_at, notes, photo, now_str()],
             )?;
             c.last_insert_rowid()
         }
