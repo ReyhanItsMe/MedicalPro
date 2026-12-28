@@ -109,16 +109,21 @@ medicalpro/
   - `armv7-linux-androideabi` (`armeabi-v7a`, 32-bit)
 - Build **1 file APK universal** dengan:
   `npm run tauri android build -- --apk --target aarch64 armv7`
+- Sebelum build, workflow **wajib** menjalankan `node scripts/patch-android-signing.mjs`.
+  Template Gradle Tauri v2 tidak menyertakan `signingConfigs`, sehingga tanpa patch ini APK
+  keluar sebagai `app-universal-release-unsigned.apk` dan Android menolak instalasinya
+  ("Paket tampaknya tidak valid").
 - **Jangan** aktifkan `--split-per-abi` atau `splits.abi.isEnable = true` di Gradle yang memecah APK menjadi banyak file.
 - Keystore rilis Android hanya boleh dibaca dari **GitHub Secrets**. **Dilarang keras** meng-commit file `.jks`/`.keystore` atau password ke repositori.
+- Workflow utama (`.github/workflows/build.yml`) fokus pada **Android**; build Windows/Linux dipindah ke `desktop-optional.yml` (manual) tanpa menghapus dukungan Tauri desktop di `tauri.conf.json`.
 
 ### 5.1 Kontrak Signing Android (wajib dipatuhi)
 
 - Secret yang dipakai workflow: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
-- Step CI men-decode keystore ke `src-tauri/gen/android/release.keystore` lalu membuat `src-tauri/gen/android/keystore.properties` dengan **`storeFile` berupa path absolut** (agar tidak bergantung direktori kerja Gradle) serta key `password`, `storePassword`, `keyAlias`, `keyPassword`.
+- Step CI men-decode keystore ke `src-tauri/gen/android/release.keystore` lalu membuat `src-tauri/gen/android/keystore.properties` dengan **`storeFile` berupa path absolut** (agar tidak bergantung direktori kerja Gradle) serta key `password`, `keyAlias` sesuai dokumentasi Tauri. Bila Gradle tetap menghasilkan APK unsigned, CI menandatanganinya dengan `zipalign` + `apksigner` lalu memverifikasinya (`apksigner verify`) sebagai gate wajib.
 - **Keystore rilis bersifat permanen**: sekali dipakai merilis, jangan pernah diganti/dibuat ulang. Keystore berbeda = Android menolak `INSTALL_FAILED_UPDATE_INCOMPATIBLE` dan pengguna harus uninstall (data lokal hilang).
 - Setiap rilis APK baru **wajib menaikkan `version`** di `src-tauri/tauri.conf.json` (dan `package.json`) karena `versionCode` Android diturunkan dari nilai tersebut; tanpa kenaikan versi, update di atas APK lama akan ditolak.
-- `identifier` `tauri.conf.json` (`id.medicalpro.uks`) juga tidak boleh diubah setelah rilis pertama.
+- `identifier` `tauri.conf.json` (`com.prixmastudio.medicalpro`) juga tidak boleh diubah setelah rilis pertama.
 
 ---
 

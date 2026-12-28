@@ -1,14 +1,15 @@
-name: Build & Release MedicalPro
+name: Build MedicalPro (Android Universal APK)
 
-# Tag `v*.*.*`  -> build + lampirkan artefak ke GitHub Release (draft).
-# Manual run    -> hanya build & simpan artefak (tanpa menyentuh release).
+# Fokus rilis: Android universal APK (32-bit + 64-bit) yang sudah
+# ditandatangani dengan keystore permanen dari GitHub Secrets.
+# Build Windows/Linux tetap tersedia di `.github/workflows/desktop-optional.yml`.
 on:
   push:
     tags:
       - 'v*.*.*'
   workflow_dispatch:
 
-# Default aman: hanya baca. Job yang butuh tulis (release) menaikkannya sendiri.
+# Default aman: hanya baca. Job Android menaikkan izinnya sendiri untuk release.
 permissions:
   contents: read
 
@@ -19,6 +20,7 @@ concurrency:
 env:
   NODE_VERSION: 22
   NDK_VERSION: 27.2.12479018
+  APP_ID: com.prixmastudio.medicalpro
 
 jobs:
   verify:
@@ -26,9 +28,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
-      # Repositori ini memakai object format SHA-256, sehingga actions/checkout
-      # (yang fetch berdasarkan hash SHA-1) gagal: "couldn't find remote ref".
-      # Checkout manual dengan `--object-format=sha256` aman untuk branch & tag.
+      # Repositori memakai object format SHA-256, sehingga actions/checkout
+      # (fetch berbasis hash SHA-1) gagal: "couldn't find remote ref".
       - name: Checkout (SHA-256 safe)
         shell: bash
         env:
@@ -66,76 +67,10 @@ jobs:
           fi
           echo "Tidak ada keystore atau keystore.properties yang ter-commit."
 
-  desktop:
-    name: Build Desktop (${{ matrix.platform }})
-    needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ubuntu-22.04
-          - platform: windows-latest
-    runs-on: ${{ matrix.platform }}
-    timeout-minutes: 90
-    permissions:
-      contents: write
-    steps:
-      # Repositori ini memakai object format SHA-256, sehingga actions/checkout
-      # (yang fetch berdasarkan hash SHA-1) gagal: "couldn't find remote ref".
-      # Checkout manual dengan `--object-format=sha256` aman untuk branch & tag.
-      - name: Checkout (SHA-256 safe)
-        shell: bash
+      - name: Verify app identity & icons
+        run: node scripts/check-app-identity.mjs
         env:
-          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
-          git checkout -q --detach FETCH_HEAD
-          git log --oneline -1
-
-      - name: Install Linux system dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - run: npm ci
-
-      # tagName hanya diisi saat build dari tag rilis; jika kosong, tauri-action
-      # hanya melakukan build tanpa menyentuh GitHub Release.
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('MedicalPro {0}', github.ref_name) || '' }}
-          releaseBody: 'Rilis otomatis MedicalPro lintas platform (Windows, Linux, Android Universal APK).'
-          releaseDraft: true
-          prerelease: false
-
-      - name: Collect desktop artifacts
-        shell: bash
-        run: |
-          mkdir -p artifacts
-          find src-tauri/target/release/bundle -type f \
-            \( -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) \
-            -exec cp {} artifacts/ \; || true
-          ls -lh artifacts
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MedicalPro-desktop-${{ matrix.platform }}
-          path: artifacts/*
-          if-no-files-found: warn
+          APP_ID: ${{ env.APP_ID }}
 
   android-universal:
     name: Build Android Universal APK (32-bit + 64-bit)
@@ -144,16 +79,13 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: write
-    # Env di level job: dipakai oleh `if:` maupun step signing di bawah.
+    # Env di level job supaya bisa dipakai oleh `if:` maupun step signing.
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
-      # Repositori ini memakai object format SHA-256, sehingga actions/checkout
-      # (yang fetch berdasarkan hash SHA-1) gagal: "couldn't find remote ref".
-      # Checkout manual dengan `--object-format=sha256` aman untuk branch & tag.
       - name: Checkout (SHA-256 safe)
         shell: bash
         env:
@@ -176,8 +108,7 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # v4 menangani penghapusan paket `tools` di SDK manager modern
-      # (v3 gagal: "Failed to find package 'tools'").
+      # v4 menangani penghapusan paket `tools` di SDK manager modern.
       - uses: android-actions/setup-android@v4
 
       - uses: dtolnay/rust-toolchain@stable
@@ -203,50 +134,72 @@ jobs:
             npx tauri android init --ci
           fi
 
+      # Template Gradle Tauri v2 tidak punya signingConfigs -> APK keluar unsigned
+      # dan Android menolak dengan "Paket tampaknya tidak valid".
+      - name: Patch Gradle release signing
+        run: node scripts/patch-android-signing.mjs
+
       - name: Configure release signing from GitHub Secrets
         if: env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != ''
         run: |
           set -euo pipefail
           GEN="src-tauri/gen/android"
-          # Keystore sengaja ditulis ke dua lokasi agar path relatif/absolut sama-sama aman.
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GEN/release.keystore"
-          cp "$GEN/release.keystore" "$GEN/app/release.keystore"
           {
             echo "storeFile=$GITHUB_WORKSPACE/$GEN/release.keystore"
             echo "password=$ANDROID_KEYSTORE_PASSWORD"
-            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
             echo "keyAlias=$ANDROID_KEY_ALIAS"
-            echo "keyPassword=$ANDROID_KEY_PASSWORD"
           } > "$GEN/keystore.properties"
           echo "Keystore rilis siap (alias: $ANDROID_KEY_ALIAS)."
 
-      - name: Warn when signing secrets are missing
+      - name: Fail when signing secrets are missing
         if: env.ANDROID_KEYSTORE_BASE64 == '' || env.ANDROID_KEYSTORE_PASSWORD == ''
-        run: echo "::warning::Secret keystore Android belum diisi — APK akan unsigned dan tidak bisa dipakai untuk update."
+        run: |
+          echo "::error::Secret keystore Android belum diisi. APK unsigned tidak bisa dipasang/di-update di HP."
+          exit 1
 
       # WAJIB 1 APK universal: kedua ABI dibangun sekaligus, tanpa --split-per-abi.
       - name: Build single universal APK (armeabi-v7a + arm64-v8a)
         run: npm run tauri android build -- --apk --target aarch64 armv7
 
-      - name: Stage & verify universal APK
+      - name: Stage, sign if needed & verify APK
         run: |
           set -euo pipefail
-          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -path "*release*" | head -n 1)
-          if [ -z "$APK" ]; then
-            APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          OUT="src-tauri/gen/android/app/build/outputs/apk"
+          GEN="src-tauri/gen/android"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+
+          SIGNED="$(find "$OUT" -name '*-release.apk' ! -name '*unsigned*' | head -n 1 || true)"
+          UNSIGNED="$(find "$OUT" -name '*-unsigned.apk' | head -n 1 || true)"
+
+          if [ -n "$SIGNED" ]; then
+            cp "$SIGNED" MedicalPro-universal.apk
+            echo "APK sudah ditandatangani Gradle: $SIGNED"
+          elif [ -n "$UNSIGNED" ]; then
+            echo "::warning::Gradle menghasilkan APK unsigned; menandatangani manual dengan apksigner."
+            test -f "$GEN/release.keystore"
+            "$BT/zipalign" -p -f 4 "$UNSIGNED" /tmp/aligned.apk
+            "$BT/apksigner" sign \
+              --ks "$GEN/release.keystore" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+              --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+              --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+              --out MedicalPro-universal.apk /tmp/aligned.apk
+          else
+            echo "::error::Tidak ada APK hasil build."
+            exit 1
           fi
-          test -n "$APK"
-          cp "$APK" MedicalPro-universal.apk
-          echo "Sumber APK: $APK"
-          unzip -l MedicalPro-universal.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)/"
+
+          # Gate keras: APK wajib tersegel sah, kalau tidak step ini gagal.
+          "$BT/apksigner" verify --verbose --print-certs MedicalPro-universal.apk
+          "$BT/aapt2" dump badging MedicalPro-universal.apk | head -5 || true
+
+          unzip -l MedicalPro-universal.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)/" | head -5
           unzip -l MedicalPro-universal.apk | grep -q "lib/armeabi-v7a/" || { echo "::error::APK kehilangan ABI 32-bit"; exit 1; }
           unzip -l MedicalPro-universal.apk | grep -q "lib/arm64-v8a/" || { echo "::error::APK kehilangan ABI 64-bit"; exit 1; }
 
-      - name: Verify APK signature (apksigner)
-        continue-on-error: true
-        run: |
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          "$BT/apksigner" verify --print-certs MedicalPro-universal.apk || echo "::warning::APK belum tertandatangani."
+          ls -lh MedicalPro-universal.apk
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,0 +1,82 @@
+name: Build Desktop (Opsional)
+
+# Build Windows & Linux TIDAK dihapus, hanya dipindah ke sini dan tidak lagi
+# berjalan otomatis. Fokus pipeline utama sekarang Android (build.yml).
+# Jalankan manual dari tab Actions bila installer desktop dibutuhkan.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Lampirkan hasil build ke GitHub Release (draft) bernama sama dengan tag?'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  NODE_VERSION: 22
+
+jobs:
+  desktop:
+    name: Build Desktop (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+          - platform: windows-latest
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: npm ci
+
+      # tagName hanya diisi bila build dari tag / release diminta eksplisit.
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.release) && (startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', '1.0.0')) || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('MedicalPro {0}', github.ref_name) || '' }}
+          releaseDraft: true
+          prerelease: false
+
+      - name: Collect desktop artifacts
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          find src-tauri/target/release/bundle -type f \
+            \( -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) \
+            -exec cp {} artifacts/ \; || true
+          ls -lh artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MedicalPro-desktop-${{ matrix.platform }}
+          path: artifacts/*
+          if-no-files-found: warn

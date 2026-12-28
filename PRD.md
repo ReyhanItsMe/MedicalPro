@@ -216,9 +216,9 @@ Seluruh binary dan installer dibangun otomatis oleh **GitHub Actions** saat ada 
 
 | Platform | Target Arsitektur | Output Artefak | Catatan Penting |
 | --- | --- | --- | --- |
-| **Windows** | `x86_64-pc-windows-msvc` | `.msi` dan `.exe` (NSIS) | Runner: `windows-latest` |
-| **Linux** | `x86_64-unknown-linux-gnu` | `.AppImage` dan `.deb` | Runner: `ubuntu-22.04` (dependensi `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, dll.) |
-| **Android (Universal APK)** | **`armeabi-v7a` (32-bit) + `arm64-v8a` (64-bit) dalam 1 APK** | **1 file `MedicalPro-universal.apk`** | Runner: `ubuntu-latest` + Java 17 + Android SDK/NDK |
+| **Windows** (opsional, `desktop-optional.yml`) | `x86_64-pc-windows-msvc` | `.msi` dan `.exe` (NSIS) | Runner: `windows-latest` |
+| **Linux** (opsional, `desktop-optional.yml`) | `x86_64-unknown-linux-gnu` | `.AppImage` dan `.deb` | Runner: `ubuntu-22.04` (dependensi `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, dll.) |
+| **Android (Universal APK)** — *fokus utama* | **`armeabi-v7a` (32-bit) + `arm64-v8a` (64-bit) dalam 1 APK** | **1 file `MedicalPro-universal.apk`** (tersigned, siap update) | Runner: `ubuntu-latest` + Java 17 + Android SDK/NDK, applicationId `com.prixmastudio.medicalpro` |
 
 ### 8.2 Catatan Teknis Khusus Android 32-bit & 64-bit dalam 1 APK
 Agar satu file `.apk` dapat diinstal baik di HP Android lama (32-bit `armeabi-v7a`) maupun baru (64-bit `arm64-v8a`):
