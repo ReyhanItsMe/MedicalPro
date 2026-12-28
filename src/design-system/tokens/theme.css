@@ -1,0 +1,136 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/plus-jakarta-sans';
+@import '@fontsource-variable/jetbrains-mono';
+
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-transparent: transparent;
+
+  --color-bg-canvas: #ffffff;
+  --color-bg-subtle: #f8f9fb;
+  --color-bg-elevated: #ffffff;
+  --color-border-subtle: #e6e8ee;
+  --color-border-strong: #cbd2df;
+  --color-text-primary: #181c24;
+  --color-text-secondary: #4e5666;
+  --color-text-muted: #7a8294;
+
+  --color-pmi-50: #fff1f3;
+  --color-pmi-100: #ffe0e5;
+  --color-pmi-500: #e11d48;
+  --color-pmi-600: #c8102e;
+  --color-pmi-700: #a50c25;
+  --color-pmi-800: #83091d;
+
+  --color-success: #0f7a4d;
+  --color-success-soft: #ecfdf3;
+  --color-warning: #b45309;
+  --color-warning-soft: #fffbeb;
+  --color-danger: #b42318;
+  --color-danger-soft: #fef3f2;
+  --color-info: #1d4ed8;
+  --color-info-soft: #eff6ff;
+  --color-backdrop: rgba(15, 23, 42, 0.38);
+
+  --font-sans: 'Plus Jakarta Sans Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+
+  --text-*: initial;
+  --text-display: 28px;
+  --text-display--line-height: 34px;
+  --text-display--font-weight: 700;
+  --text-h1: 22px;
+  --text-h1--line-height: 28px;
+  --text-h1--font-weight: 700;
+  --text-h2: 18px;
+  --text-h2--line-height: 24px;
+  --text-h2--font-weight: 600;
+  --text-h3: 15px;
+  --text-h3--line-height: 22px;
+  --text-h3--font-weight: 600;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-caption--font-weight: 500;
+  --text-mono: 13px;
+  --text-mono--line-height: 18px;
+  --text-mono--font-weight: 500;
+
+  --radius-*: initial;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --shadow-xs: 0 1px 2px rgba(24, 28, 36, 0.05);
+  --shadow-md: 0 8px 24px -6px rgba(24, 28, 36, 0.1), 0 2px 6px rgba(24, 28, 36, 0.04);
+  --shadow-lg: 0 20px 44px -12px rgba(24, 28, 36, 0.16);
+  --shadow-pmi: 0 8px 20px -6px rgba(200, 16, 46, 0.35);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg-canvas font-sans text-body text-text-primary;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  button,
+  nav,
+  label {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-pmi-600);
+    outline-offset: 2px;
+  }
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+  }
+  ::placeholder {
+    color: var(--color-text-muted);
+    opacity: 1;
+  }
+}
+
+@utility tnum {
+  font-variant-numeric: tabular-nums;
+}
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Scanner native Android menggambar kamera di belakang WebView. */
+html.scanning,
+html.scanning body {
+  background: transparent;
+}
+html.scanning #root {
+  visibility: hidden;
+}

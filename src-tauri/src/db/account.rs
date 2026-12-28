@@ -1,0 +1,116 @@
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+
+use super::{row, rows, settings};
+use crate::{
+    commands::Done,
+    error::{biz, AppResult},
+    utils::{args::Args, hash_password, now_str, verify_password},
+};
+
+pub const LEVELS: [&str; 5] = ["SD", "SMP", "SMA", "SMK", "KULIAH"];
+
+pub fn get(c: &Connection) -> AppResult<Option<Value>> {
+    row(
+        c,
+        "SELECT school_name, school_level, username, academic_year, advisor_name, created_at FROM school_account",
+        [],
+    )
+}
+
+pub fn check_login(c: &Connection, username: &str, password: &str) -> AppResult<bool> {
+    let hash: Option<String> = c
+        .query_row(
+            "SELECT password_hash FROM school_account WHERE username = ?1 COLLATE NOCASE",
+            [username.trim()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(hash.is_some_and(|h| verify_password(password, &h)))
+}
+
+fn valid_username(u: &str) -> AppResult<()> {
+    let ok = (3..=32).contains(&u.len()) && u.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if ok {
+        Ok(())
+    } else {
+        biz("Username 3-32 karakter: huruf, angka, titik, strip, atau garis bawah")
+    }
+}
+
+fn valid_level(l: &str) -> AppResult<()> {
+    if LEVELS.contains(&l) {
+        Ok(())
+    } else {
+        biz("Tingkat sekolah tidak valid")
+    }
+}
+
+pub fn register(c: &Connection, a: &Value) -> AppResult<Done> {
+    if get(c)?.is_some() {
+        return biz("Akun Pusat sudah ada di perangkat ini");
+    }
+    let (name, level) = (a.need_text("school_name", "Nama sekolah")?, a.need_text("school_level", "Tingkat")?);
+    let (user, year) = (a.need_text("username", "Username")?, a.need_text("academic_year", "Tahun ajaran")?);
+    valid_level(&level)?;
+    valid_username(&user)?;
+    let hash = hash_password(a.get("password").and_then(Value::as_str).unwrap_or(""))?;
+    c.execute(
+        "INSERT INTO school_account(id, school_name, school_level, username, password_hash, academic_year, advisor_name, created_at)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![name, level, user, hash, year, a.text("advisor_name"), now_str()],
+    )?;
+    for k in a.list("classes") {
+        if let Some(k) = k.as_str().filter(|k| !k.trim().is_empty()) {
+            settings::upsert_class(c, k)?;
+        }
+    }
+    Done::ok(json!(null), "school_account", Some(1), format!("Membuat Akun Pusat {name}"))
+}
+
+pub fn update(c: &Connection, a: &Value) -> AppResult<Done> {
+    let (name, level) = (a.need_text("school_name", "Nama sekolah")?, a.need_text("school_level", "Tingkat")?);
+    let (user, year) = (a.need_text("username", "Username")?, a.need_text("academic_year", "Tahun ajaran")?);
+    valid_level(&level)?;
+    valid_username(&user)?;
+    c.execute(
+        "UPDATE school_account SET school_name = ?1, school_level = ?2, username = ?3, academic_year = ?4, advisor_name = ?5",
+        params![name, level, user, year, a.text("advisor_name")],
+    )?;
+    Done::ok(json!(null), "school_account", Some(1), "Memperbarui profil sekolah")
+}
+
+pub fn change_password(c: &Connection, a: &Value) -> AppResult<Done> {
+    let old = a.get("old_password").and_then(Value::as_str).unwrap_or("");
+    let hash: String = c.query_row("SELECT password_hash FROM school_account", [], |r| r.get(0))?;
+    if !verify_password(old, &hash) {
+        return biz("Password lama salah");
+    }
+    let new = hash_password(a.get("new_password").and_then(Value::as_str).unwrap_or(""))?;
+    c.execute("UPDATE school_account SET password_hash = ?1", [new])?;
+    // Password baru berarti semua perangkat harus login ulang.
+    c.execute("UPDATE connected_sessions SET is_revoked = 1", [])?;
+    Done::ok(json!(null), "school_account", Some(1), "Mengganti password dan memutus semua sesi")
+}
+
+pub fn audit_list(c: &Connection, a: &Value) -> AppResult<Vec<Value>> {
+    let before = a.int("before_id").unwrap_or(i64::MAX);
+    rows(c, "SELECT * FROM audit_logs WHERE id < ?1 ORDER BY id DESC LIMIT 100", [before])
+}
+
+pub fn sessions(c: &Connection) -> AppResult<Vec<Value>> {
+    rows(
+        c,
+        "SELECT id, device_name, ip_address, connected_at, last_seen_at, is_revoked FROM connected_sessions
+         WHERE is_revoked = 0 ORDER BY last_seen_at DESC",
+        [],
+    )
+}
+
+pub fn kick(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("id", "Sesi")?;
+    let s = super::need_row(c, "SELECT device_name FROM connected_sessions WHERE id = ?1", [id], "Sesi")?;
+    c.execute("UPDATE connected_sessions SET is_revoked = 1 WHERE id = ?1", [id])?;
+    let name = s["device_name"].as_str().unwrap_or("?").to_string();
+    Done::ok(json!(null), "connected_sessions", Some(id), format!("Memutus sesi {name}"))
+}

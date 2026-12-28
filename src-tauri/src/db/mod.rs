@@ -1,0 +1,78 @@
+//! Koneksi SQLite, migrasi otomatis, dan pembantu query.
+pub mod account;
+pub mod cash;
+pub mod duty;
+pub mod inventory;
+pub mod patients;
+pub mod rab;
+pub mod settings;
+pub mod stats;
+
+use std::path::Path;
+
+use rusqlite::{types::ValueRef, Connection, OptionalExtension, Params};
+use serde_json::{Map, Value};
+
+use crate::error::{biz, AppResult};
+
+/// Urutan migrasi. JANGAN mengubah entri lama: tambahkan entri baru agar backup
+/// versi lama tetap bisa dipulihkan lalu dinaikkan versinya.
+const MIGRATIONS: &[&str] = &[include_str!("schema_v1.sql")];
+
+pub fn open(path: &Path) -> AppResult<Connection> {
+    let mut c = Connection::open(path)?;
+    c.busy_timeout(std::time::Duration::from_secs(5))?;
+    c.pragma_update(None, "journal_mode", "WAL")?;
+    c.pragma_update(None, "foreign_keys", "ON")?;
+    migrate(&mut c)?;
+    Ok(c)
+}
+
+pub fn migrate(c: &mut Connection) -> AppResult<()> {
+    let v: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let v = usize::try_from(v).unwrap_or(usize::MAX);
+    if v > MIGRATIONS.len() {
+        return biz("Database dibuat oleh versi MedicalPro yang lebih baru. Perbarui aplikasi terlebih dahulu.");
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(v) {
+        let tx = c.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Menjalankan query dan memetakan tiap baris menjadi objek JSON sesuai nama kolom.
+pub fn rows(c: &Connection, sql: &str, p: impl Params) -> AppResult<Vec<Value>> {
+    let mut st = c.prepare_cached(sql)?;
+    let names: Vec<String> = st.column_names().into_iter().map(String::from).collect();
+    let mut rs = st.query(p)?;
+    let mut out = Vec::new();
+    while let Some(r) = rs.next()? {
+        let mut m = Map::new();
+        for (i, n) in names.iter().enumerate() {
+            let v = match r.get_ref(i)? {
+                ValueRef::Integer(x) => x.into(),
+                ValueRef::Real(x) => x.into(),
+                ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned().into(),
+                ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+            };
+            m.insert(n.clone(), v);
+        }
+        out.push(Value::Object(m));
+    }
+    Ok(out)
+}
+
+pub fn row(c: &Connection, sql: &str, p: impl Params) -> AppResult<Option<Value>> {
+    Ok(rows(c, sql, p)?.into_iter().next())
+}
+
+pub fn need_row(c: &Connection, sql: &str, p: impl Params, what: &str) -> AppResult<Value> {
+    row(c, sql, p)?.map_or_else(|| biz(format!("{what} tidak ditemukan")), Ok)
+}
+
+pub fn int(c: &Connection, sql: &str, p: impl Params) -> AppResult<i64> {
+    Ok(c.query_row(sql, p, |r| r.get::<_, Option<i64>>(0)).optional()?.flatten().unwrap_or(0))
+}

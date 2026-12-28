@@ -1,0 +1,347 @@
+//! Jadwal jaga, presensi QR, dan sanksi bertingkat.
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+
+use super::{int, need_row, row, rows, settings};
+use crate::{
+    commands::Done,
+    error::{biz, AppResult},
+    utils::{args::Args, fmt, now, now_str, parse_date, parse_dt, today_str},
+};
+
+/// Relawan yang wajib hadir pada ?1 (tanggal) / ?2 (hari 1-7): jadwal rutin + pengganti tukar shift.
+const ROSTER: &str = "
+SELECT v.id AS volunteer_id, v.full_name, v.qr_code, r.start_time, r.end_time, r.created_at, r.replaces,
+       a.status, a.scanned_at, a.note, a.is_auto, a.swap_with_id, w.full_name AS swap_with_name
+FROM (
+  SELECT s.volunteer_id, s.start_time, s.end_time, s.created_at, NULL AS replaces
+  FROM duty_schedules s WHERE s.day_of_week = ?2
+  UNION ALL
+  SELECT x.swap_with_id, s.start_time, s.end_time, s.created_at, o.full_name
+  FROM duty_attendances x
+  JOIN duty_schedules s ON s.volunteer_id = x.volunteer_id AND s.day_of_week = ?2
+  JOIN volunteers o ON o.id = x.volunteer_id
+  WHERE x.date = ?1 AND x.status = 'SWAPPED' AND x.swap_with_id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM duty_schedules d WHERE d.volunteer_id = x.swap_with_id AND d.day_of_week = ?2)
+) r
+JOIN volunteers v ON v.id = r.volunteer_id AND v.is_active = 1
+LEFT JOIN duty_attendances a ON a.volunteer_id = v.id AND a.date = ?1
+LEFT JOIN volunteers w ON w.id = a.swap_with_id
+GROUP BY v.id ORDER BY r.start_time, v.full_name";
+
+fn roster(c: &Connection, d: NaiveDate) -> AppResult<Vec<Value>> {
+    rows(c, ROSTER, params![d.to_string(), d.weekday().number_from_monday()])
+}
+
+fn time(s: &str) -> AppResult<NaiveTime> {
+    NaiveTime::parse_from_str(s, "%H:%M").or_else(|_| biz(format!("Format jam tidak valid: {s}")))
+}
+
+/// (kunci periode, tanggal awal, tanggal akhir) sesuai aturan reset di Pengaturan.
+fn period(c: &Connection, d: NaiveDate) -> AppResult<(String, String, String)> {
+    let y = d.year();
+    Ok(match settings::get(c, "sanction_reset_period")?.as_str() {
+        "semester" if d.month() >= 7 => (format!("{y}-ganjil"), format!("{y}-07-01"), format!("{y}-12-31")),
+        "semester" => (format!("{y}-genap"), format!("{y}-01-01"), format!("{y}-06-30")),
+        "manual" => ("manual".into(), "0000-01-01".into(), "9999-12-31".into()),
+        _ => {
+            let m = format!("{y}-{:02}", d.month());
+            (m.clone(), format!("{m}-01"), format!("{m}-31"))
+        }
+    })
+}
+
+/// Menyelaraskan sanksi dengan jumlah ABSENT pada periode tanggal `d`. Izin dan tukar
+/// shift tidak dihitung; sanksi berlebih dihapus bila absen dikoreksi.
+fn recompute(c: &Connection, vol: i64, d: NaiveDate) -> AppResult<()> {
+    let (key, from, to) = period(c, d)?;
+    let n = int(
+        c,
+        "SELECT COUNT(*) FROM duty_attendances WHERE volunteer_id=?1 AND status='ABSENT' AND cleared=0 AND date BETWEEN ?2 AND ?3",
+        params![vol, from, to],
+    )?;
+    c.execute(
+        "DELETE FROM sanction_logs WHERE volunteer_id=?1 AND period_key=?2 AND archived=0 AND absence_count > ?3",
+        params![vol, key, n],
+    )?;
+    let have = int(
+        c,
+        "SELECT COALESCE(MAX(absence_count),0) FROM sanction_logs WHERE volunteer_id=?1 AND period_key=?2 AND archived=0",
+        params![vol, key],
+    )?;
+    for i in have + 1..=n {
+        let (level, k) = match i {
+            1 => ("LIGHT", "sanction_light_text"),
+            2 => ("MEDIUM", "sanction_medium_text"),
+            _ => ("HEAVY", "sanction_heavy_text"),
+        };
+        c.execute(
+            "INSERT INTO sanction_logs(volunteer_id, period_key, absence_count, level, sanction_text, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![vol, key, i, level, settings::get(c, k)?, now_str()],
+        )?;
+    }
+    Ok(())
+}
+
+/// Dipakai saat periode reset diganti: sanksi periode lama diarsipkan lalu dihitung ulang.
+pub fn recompute_all(c: &Connection) -> AppResult<()> {
+    let today = now().date();
+    let (key, ..) = period(c, today)?;
+    c.execute("UPDATE sanction_logs SET archived=1, resolved=1 WHERE archived=0 AND period_key <> ?1", [key])?;
+    for v in rows(c, "SELECT id FROM volunteers", [])? {
+        recompute(c, v["id"].as_i64().unwrap_or(0), today)?;
+    }
+    Ok(())
+}
+
+fn is_holiday(c: &Connection, d: &str) -> AppResult<bool> {
+    Ok(int(c, "SELECT COUNT(*) FROM duty_holidays WHERE date=?1", [d])? > 0)
+}
+
+/// Menandai ABSENT otomatis setelah batas waktu lewat. Hanya hari ketika aplikasi Host
+/// pernah aktif yang dinilai, supaya libur panjang tidak menjatuhkan sanksi massal.
+/// Mengembalikan jumlah absen baru.
+pub fn evaluate(c: &Connection, at: NaiveDateTime) -> AppResult<usize> {
+    let today = at.date();
+    c.execute("INSERT OR IGNORE INTO duty_active_days(date) VALUES (?1)", [today.to_string()])?;
+    let limit = settings::get_int(c, "absent_after_minutes")?;
+    let since = (today - Duration::days(14)).to_string();
+    let days = rows(
+        c,
+        "SELECT date FROM duty_active_days WHERE date BETWEEN ?1 AND ?2 AND date NOT IN (SELECT date FROM duty_holidays) ORDER BY date",
+        params![since, today.to_string()],
+    )?;
+    let mut added = 0;
+    for day in days {
+        let d = parse_date(day["date"].as_str().unwrap_or(""))?;
+        for r in roster(c, d)? {
+            if !r["status"].is_null() {
+                continue;
+            }
+            let start = d.and_time(time(r["start_time"].as_str().unwrap_or(""))?);
+            // Jadwal yang baru dibuat setelah jam mulai tidak berlaku surut.
+            let created = parse_dt(r["created_at"].as_str().unwrap_or(""))?;
+            if created > start || at <= start + Duration::minutes(limit) {
+                continue;
+            }
+            let vol = r["volunteer_id"].as_i64().unwrap_or(0);
+            c.execute(
+                "INSERT INTO duty_attendances(volunteer_id, date, status, is_auto, note) VALUES (?1,?2,'ABSENT',1,'Tidak scan sampai batas waktu')",
+                params![vol, d.to_string()],
+            )?;
+            recompute(c, vol, d)?;
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
+pub fn day(c: &Connection, a: &Value) -> AppResult<Value> {
+    let d = a.text("date").map_or_else(|| Ok(now().date()), |s| parse_date(&s))?;
+    let (key, from, to) = period(c, d)?;
+    let mut list = roster(c, d)?;
+    for r in &mut list {
+        r["absence_count"] = json!(int(
+            c,
+            "SELECT COUNT(*) FROM duty_attendances WHERE volunteer_id=?1 AND status='ABSENT' AND cleared=0 AND date BETWEEN ?2 AND ?3",
+            params![r["volunteer_id"].as_i64(), from, to],
+        )?);
+    }
+    Ok(json!({
+        "date": d.to_string(),
+        "day_of_week": d.weekday().number_from_monday(),
+        "is_holiday": is_holiday(c, &d.to_string())?,
+        "period_key": key,
+        "roster": list,
+    }))
+}
+
+pub fn volunteers(c: &Connection) -> AppResult<Vec<Value>> {
+    let mut list = rows(
+        c,
+        "SELECT v.*, c.name AS class_name FROM volunteers v LEFT JOIN patients p ON p.id = v.patient_id
+         LEFT JOIN classes c ON c.id = p.class_id WHERE v.is_active = 1 ORDER BY v.full_name COLLATE NOCASE",
+        [],
+    )?;
+    for v in &mut list {
+        let id = v["id"].as_i64();
+        v["schedules"] = rows(
+            c,
+            "SELECT day_of_week, start_time, end_time FROM duty_schedules WHERE volunteer_id=?1 ORDER BY day_of_week",
+            [id],
+        )?
+        .into();
+    }
+    Ok(list)
+}
+
+pub fn save_volunteer(c: &Connection, a: &Value) -> AppResult<Done> {
+    let pid = a.int("patient_id");
+    let (name, qr) = match pid {
+        Some(p) => {
+            let p = need_row(c, "SELECT full_name, qr_code FROM patients WHERE id=?1 AND is_deleted=0", [p], "Profil siswa")?;
+            (p["full_name"].as_str().unwrap_or("").to_string(), p["qr_code"].as_str().map(String::from))
+        }
+        None => (a.need_text("full_name", "Nama relawan")?, a.text("qr_code")),
+    };
+    // Kartu/profil yang sama menghidupkan kembali relawan lama beserta riwayatnya.
+    let existing = row(
+        c,
+        "SELECT id, is_active, full_name FROM volunteers WHERE (?1 IS NOT NULL AND qr_code=?1) OR (?2 IS NOT NULL AND patient_id=?2)",
+        params![qr, pid],
+    )?;
+    let id = match (a.int("id"), existing) {
+        (id, Some(e)) if id != e["id"].as_i64() && (id.is_some() || e["is_active"] == 1) => {
+            return biz(format!("Kartu ini sudah terdaftar sebagai relawan: {}", e["full_name"].as_str().unwrap_or("")));
+        }
+        (None, Some(e)) => e["id"].as_i64(),
+        (id, _) => id,
+    };
+    let id = match id {
+        Some(id) => {
+            c.execute(
+                "UPDATE volunteers SET full_name=?1, qr_code=?2, patient_id=?3, is_active=1 WHERE id=?4",
+                params![name, qr, pid, id],
+            )?;
+            id
+        }
+        None => {
+            c.execute(
+                "INSERT INTO volunteers(patient_id, qr_code, full_name, created_at) VALUES (?1,?2,?3,?4)",
+                params![pid, qr, name, now_str()],
+            )?;
+            c.last_insert_rowid()
+        }
+    };
+    let mut keep = Vec::new();
+    for s in a.list("schedules") {
+        let d = s.need_int("day_of_week", "Hari")?;
+        let (st, en) = (s.need_text("start_time", "Jam mulai")?, s.need_text("end_time", "Jam selesai")?);
+        if !(1..=7).contains(&d) {
+            return biz("Hari tidak valid");
+        }
+        if time(&en)? <= time(&st)? {
+            return biz("Jam selesai harus setelah jam mulai");
+        }
+        c.execute(
+            "INSERT INTO duty_schedules(volunteer_id, day_of_week, start_time, end_time, created_at) VALUES (?1,?2,?3,?4,?5)
+             ON CONFLICT(volunteer_id, day_of_week) DO UPDATE SET
+               created_at = CASE WHEN start_time <> excluded.start_time THEN excluded.created_at ELSE created_at END,
+               start_time = excluded.start_time, end_time = excluded.end_time",
+            params![id, d, st, en, now_str()],
+        )?;
+        keep.push(d.to_string());
+    }
+    c.execute(
+        &format!("DELETE FROM duty_schedules WHERE volunteer_id=?1 AND day_of_week NOT IN ({})", if keep.is_empty() { "0".into() } else { keep.join(",") }),
+        [id],
+    )?;
+    Done::ok(json!({ "id": id }), "volunteers", Some(id), format!("Menyimpan relawan {name}"))
+}
+
+pub fn delete_volunteer(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("id", "Relawan")?;
+    let v = need_row(c, "SELECT full_name FROM volunteers WHERE id=?1", [id], "Relawan")?;
+    c.execute("UPDATE volunteers SET is_active=0 WHERE id=?1", [id])?;
+    c.execute("DELETE FROM duty_schedules WHERE volunteer_id=?1", [id])?;
+    Done::ok(json!(null), "volunteers", Some(id), format!("Menonaktifkan relawan {}", v["full_name"].as_str().unwrap_or("")))
+}
+
+pub fn scan(c: &Connection, a: &Value) -> AppResult<Done> {
+    let qr = a.need_text("qr", "Kode QR")?;
+    let at = a.text("at").map_or_else(|| Ok(now()), |s| parse_dt(&s))?;
+    let d = at.date();
+    let Some(v) = row(c, "SELECT id, full_name FROM volunteers WHERE qr_code=?1 AND is_active=1", [qr])? else {
+        return biz("QR tidak terdaftar sebagai relawan jaga");
+    };
+    let (id, name) = (v["id"].as_i64().unwrap_or(0), v["full_name"].as_str().unwrap_or("").to_string());
+    let Some(slot) = roster(c, d)?.into_iter().find(|r| r["volunteer_id"] == v["id"]) else {
+        return biz(format!("{name} tidak dijadwalkan jaga hari ini"));
+    };
+    match slot["status"].as_str() {
+        Some("PRESENT" | "LATE") => return biz(format!("{name} sudah presensi hari ini")),
+        Some("SWAPPED") => return biz(format!("Shift {name} hari ini sudah ditukar")),
+        _ => {}
+    }
+    let start = d.and_time(time(slot["start_time"].as_str().unwrap_or(""))?);
+    let late = at > start + Duration::minutes(settings::get_int(c, "late_after_minutes")?);
+    let status = if late { "LATE" } else { "PRESENT" };
+    put_status(c, id, &d.to_string(), status, Some(&fmt(at)), None, None)?;
+    recompute(c, id, d)?;
+    let label = if late { "terlambat" } else { "hadir" };
+    Done::ok(json!({ "full_name": name, "status": status }), "duty_attendances", Some(id), format!("Presensi {name}: {label}"))
+}
+
+fn put_status(c: &Connection, vol: i64, date: &str, status: &str, at: Option<&str>, note: Option<&str>, swap: Option<i64>) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO duty_attendances(volunteer_id, date, status, scanned_at, note, swap_with_id) VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(volunteer_id, date) DO UPDATE SET status=excluded.status, scanned_at=excluded.scanned_at,
+           note=excluded.note, swap_with_id=excluded.swap_with_id, is_auto=0, cleared=0",
+        params![vol, date, status, at, note, swap],
+    )?;
+    Ok(())
+}
+
+pub fn mark(c: &Connection, a: &Value) -> AppResult<Done> {
+    let vol = a.need_int("volunteer_id", "Relawan")?;
+    let d = parse_date(&a.need_text("date", "Tanggal")?)?;
+    let status = a.need_text("status", "Status")?;
+    let swap = a.int("swap_with_id").filter(|_| status == "SWAPPED");
+    if !["PRESENT", "LATE", "EXCUSED", "SWAPPED", "ABSENT"].contains(&status.as_str()) {
+        return biz("Status presensi tidak valid");
+    }
+    if !roster(c, d)?.iter().any(|r| r["volunteer_id"].as_i64() == Some(vol)) {
+        return biz("Relawan tidak dijadwalkan pada tanggal tersebut");
+    }
+    if swap == Some(vol) {
+        return biz("Pengganti harus relawan lain");
+    }
+    if let Some(s) = swap {
+        need_row(c, "SELECT id FROM volunteers WHERE id=?1 AND is_active=1", [s], "Relawan pengganti")?;
+    }
+    let v = need_row(c, "SELECT full_name FROM volunteers WHERE id=?1", [vol], "Relawan")?;
+    put_status(c, vol, &d.to_string(), &status, None, a.text("note").as_deref(), swap)?;
+    recompute(c, vol, d)?;
+    Done::ok(json!(null), "duty_attendances", Some(vol), format!("Menandai {} sebagai {status} pada {d}", v["full_name"].as_str().unwrap_or("")))
+}
+
+pub fn holiday(c: &Connection, a: &Value) -> AppResult<Done> {
+    let d = parse_date(&a.need_text("date", "Tanggal")?)?;
+    let ds = d.to_string();
+    if a.flag("on") {
+        c.execute("INSERT OR REPLACE INTO duty_holidays(date, note) VALUES (?1,?2)", params![ds, a.text("note")])?;
+        let hit = rows(c, "SELECT volunteer_id FROM duty_attendances WHERE date=?1 AND is_auto=1", [&ds])?;
+        c.execute("DELETE FROM duty_attendances WHERE date=?1 AND is_auto=1", [&ds])?;
+        for h in hit {
+            recompute(c, h["volunteer_id"].as_i64().unwrap_or(0), d)?;
+        }
+    } else {
+        c.execute("DELETE FROM duty_holidays WHERE date=?1", [&ds])?;
+    }
+    Done::ok(json!(null), "duty_holidays", None, format!("{} libur jaga {ds}", if a.flag("on") { "Menandai" } else { "Membatalkan" }))
+}
+
+pub fn sanctions(c: &Connection) -> AppResult<Vec<Value>> {
+    rows(
+        c,
+        "SELECT s.*, v.full_name FROM sanction_logs s JOIN volunteers v ON v.id=s.volunteer_id
+         WHERE s.archived=0 ORDER BY s.resolved, s.id DESC LIMIT 200",
+        [],
+    )
+}
+
+pub fn resolve(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("id", "Sanksi")?;
+    need_row(c, "SELECT id FROM sanction_logs WHERE id=?1", [id], "Sanksi")?;
+    c.execute("UPDATE sanction_logs SET resolved=1 WHERE id=?1", [id])?;
+    Done::ok(json!(null), "sanction_logs", Some(id), "Menandai sanksi selesai")
+}
+
+/// Reset manual: hitungan pelanggaran kembali ke nol, riwayat presensi tetap ada.
+pub fn reset(c: &Connection, a: &Value) -> AppResult<Done> {
+    let vol = a.int("volunteer_id");
+    c.execute("UPDATE duty_attendances SET cleared=1 WHERE status='ABSENT' AND (?1 IS NULL OR volunteer_id=?1)", [vol])?;
+    c.execute("UPDATE sanction_logs SET archived=1, resolved=1 WHERE ?1 IS NULL OR volunteer_id=?1", [vol])?;
+    Done::ok(json!(null), "sanction_logs", vol, format!("Mereset hitungan pelanggaran per {}", today_str()))
+}

@@ -1,0 +1,216 @@
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+
+use super::{int, inventory, need_row, row, rows};
+use crate::{
+    commands::Done,
+    error::{biz, AppResult},
+    utils::{args::Args, fmt, now, now_str, parse_dt},
+};
+
+const PATIENT: &str = "SELECT p.id, p.qr_code, p.full_name, p.class_id, c.name AS class_name, p.allergies, p.emergency_contact, p.created_at,
+  (SELECT id FROM volunteers v WHERE v.patient_id = p.id AND v.is_active = 1) AS volunteer_id
+  FROM patients p JOIN classes c ON c.id = p.class_id WHERE p.is_deleted = 0";
+
+const TREATMENT: &str = "SELECT t.*, p.full_name, p.allergies, p.emergency_contact, c.name AS class_name,
+  (SELECT GROUP_CONCAT(i.name || ' ×' || ti.qty_used, ', ') FROM treatment_items ti
+   JOIN inventory_items i ON i.id = ti.item_id WHERE ti.treatment_id = t.id) AS items_text
+  FROM treatments t JOIN patients p ON p.id = t.patient_id JOIN classes c ON c.id = p.class_id";
+
+/// `%` dan `_` dari pengguna dicari apa adanya.
+fn like(s: &str) -> String {
+    let e = s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    format!("%{e}%")
+}
+
+pub fn list(c: &Connection, a: &Value) -> AppResult<Vec<Value>> {
+    let q = a.text("search").unwrap_or_default();
+    rows(
+        c,
+        &format!("{PATIENT} AND (?1 = '' OR p.full_name LIKE ?2 ESCAPE '\\' OR c.name LIKE ?2 ESCAPE '\\' OR p.qr_code = ?1)
+                  AND (?3 IS NULL OR p.class_id = ?3) ORDER BY p.full_name COLLATE NOCASE LIMIT 300"),
+        params![q, like(&q), a.int("class_id")],
+    )
+}
+
+/// QR dicocokkan mentah apa adanya (NIS, URL, angka, atau teks).
+pub fn by_qr(c: &Connection, a: &Value) -> AppResult<Value> {
+    let qr = a.need_text("qr", "Kode QR")?;
+    Ok(row(c, &format!("{PATIENT} AND p.qr_code = ?1"), [qr])?.unwrap_or(Value::Null))
+}
+
+pub fn detail(c: &Connection, a: &Value) -> AppResult<Value> {
+    let id = a.need_int("id", "Pasien")?;
+    Ok(json!({
+        "patient": need_row(c, &format!("{PATIENT} AND p.id = ?1"), [id], "Pasien")?,
+        "treatments": rows(c, &format!("{TREATMENT} WHERE t.patient_id = ?1 ORDER BY t.check_in_at DESC LIMIT 100"), [id])?,
+    }))
+}
+
+fn upsert(c: &Connection, a: &Value) -> AppResult<(i64, String)> {
+    let name = a.need_text("full_name", "Nama lengkap")?;
+    let class = a.need_int("class_id", "Kelas")?;
+    if int(c, "SELECT COUNT(*) FROM classes WHERE id = ?1 AND is_active = 1", [class])? == 0 {
+        return biz("Kelas harus dipilih dari Master Daftar Kelas");
+    }
+    let (id, qr) = (a.int("id"), a.text("qr_code"));
+    if let Some(q) = &qr {
+        let owner = row(c, "SELECT full_name FROM patients WHERE qr_code = ?1 AND id <> ?2", params![q, id.unwrap_or(0)])?;
+        if let Some(o) = owner {
+            return biz(format!("Kode QR sudah terdaftar atas nama {}", o["full_name"].as_str().unwrap_or("pasien lain")));
+        }
+    }
+    let (al, em) = (a.text("allergies"), a.text("emergency_contact"));
+    let id = match id {
+        Some(id) => {
+            need_row(c, "SELECT id FROM patients WHERE id = ?1 AND is_deleted = 0", [id], "Pasien")?;
+            c.execute(
+                "UPDATE patients SET full_name=?1, class_id=?2, qr_code=?3, allergies=?4, emergency_contact=?5 WHERE id=?6",
+                params![name, class, qr, al, em, id],
+            )?;
+            // Relawan tertaut memakai QR & nama yang sama dengan profil siswa.
+            c.execute("UPDATE volunteers SET full_name = ?1, qr_code = ?2 WHERE patient_id = ?3", params![name, qr, id])?;
+            id
+        }
+        None => {
+            c.execute(
+                "INSERT INTO patients(full_name, class_id, qr_code, allergies, emergency_contact, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![name, class, qr, al, em, now_str()],
+            )?;
+            c.last_insert_rowid()
+        }
+    };
+    Ok((id, name))
+}
+
+pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
+    let (id, name) = upsert(c, a)?;
+    Done::ok(json!({ "id": id }), "patients", Some(id), format!("Menyimpan pasien {name}"))
+}
+
+pub fn delete(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("id", "Pasien")?;
+    let p = need_row(c, "SELECT full_name FROM patients WHERE id = ?1 AND is_deleted = 0", [id], "Pasien")?;
+    if int(c, "SELECT COUNT(*) FROM treatments WHERE patient_id = ?1 AND status = 'RESTING'", [id])? > 0 {
+        return biz("Pasien masih beristirahat di UKS. Lakukan check-out terlebih dahulu.");
+    }
+    // QR dilepas agar kartunya bisa didaftarkan ulang.
+    c.execute("UPDATE patients SET is_deleted = 1, qr_code = NULL WHERE id = ?1", [id])?;
+    Done::ok(json!(null), "patients", Some(id), format!("Menghapus pasien {}", p["full_name"].as_str().unwrap_or("")))
+}
+
+pub fn treatments(c: &Connection, a: &Value) -> AppResult<Vec<Value>> {
+    let q = a.text("search").unwrap_or_default();
+    rows(
+        c,
+        &format!("{TREATMENT} WHERE (?1 IS NULL OR t.status = ?1) AND (?2 IS NULL OR date(t.check_in_at) >= ?2)
+                  AND (?3 IS NULL OR date(t.check_in_at) <= ?3)
+                  AND (?4 = '' OR p.full_name LIKE ?5 ESCAPE '\\' OR t.complaint LIKE ?5 ESCAPE '\\')
+                  ORDER BY t.check_in_at DESC LIMIT ?6"),
+        params![a.text("status"), a.text("from"), a.text("to"), q, like(&q), a.int("limit").unwrap_or(300)],
+    )
+}
+
+fn use_items(c: &Connection, treatment: i64, items: &[Value]) -> AppResult<()> {
+    for it in items {
+        let item = it.need_int("item_id", "Barang")?;
+        let qty = it.min_int("qty", "Jumlah pemakaian", 1)?;
+        inventory::consume(c, item, qty, treatment, "Pemakaian pasien")?;
+        c.execute("INSERT INTO treatment_items(treatment_id, item_id, qty_used) VALUES (?1,?2,?3)", params![treatment, item, qty])?;
+    }
+    Ok(())
+}
+
+/// Mengembalikan (check_out, durasi). Durasi manual lebih diutamakan daripada jam keluar.
+fn checkout_times(check_in: &str, a: &Value) -> AppResult<(String, i64)> {
+    let start = parse_dt(check_in)?;
+    if let Some(m) = a.int("duration_minutes") {
+        if !(0..=10_080).contains(&m) {
+            return biz("Durasi istirahat tidak valid");
+        }
+        return Ok((fmt(start + chrono::Duration::minutes(m)), m));
+    }
+    let end = a.text("check_out_at").map_or_else(|| Ok(now()), |s| parse_dt(&s))?;
+    if end < start {
+        return biz("Jam keluar tidak boleh sebelum jam masuk");
+    }
+    Ok((fmt(end), (end - start).num_minutes()))
+}
+
+pub fn create_treatment(c: &Connection, device: &str, a: &Value) -> AppResult<Done> {
+    // `patient` memungkinkan daftar pasien + kunjungan sekaligus (juga saat offline).
+    let pid = match a.get("patient").filter(|p| p.is_object()) {
+        Some(p) => upsert(c, p)?.0,
+        None => a.need_int("patient_id", "Pasien")?,
+    };
+    let p = need_row(c, "SELECT full_name FROM patients WHERE id = ?1 AND is_deleted = 0", [pid], "Pasien")?;
+    let name = p["full_name"].as_str().unwrap_or("");
+    let complaint = a.need_text("complaint", "Keluhan")?;
+    let check_in = fmt(a.text("check_in_at").map_or_else(|| Ok(now()), |s| parse_dt(&s))?);
+    let rest = a.flag("rest");
+    if rest && int(c, "SELECT COUNT(*) FROM treatments WHERE patient_id = ?1 AND status = 'RESTING'", [pid])? > 0 {
+        return biz(format!("{name} masih tercatat beristirahat di UKS"));
+    }
+    let (out, dur) = if rest { (None, None) } else { (Some(check_in.clone()), Some(0)) };
+    c.execute(
+        "INSERT INTO treatments(patient_id, complaint, action_note, check_in_at, check_out_at, duration_minutes, status, created_by_device)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![pid, complaint, a.text("action_note"), check_in, out, dur, if rest { "RESTING" } else { "DONE" }, device],
+    )?;
+    let id = c.last_insert_rowid();
+    use_items(c, id, &a.list("items"))?;
+    Done::ok(json!({ "id": id, "patient_id": pid }), "treatments", Some(id), format!("Mencatat kunjungan {name}: {complaint}"))
+}
+
+pub fn update_treatment(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("id", "Kunjungan")?;
+    let t = need_row(c, "SELECT * FROM treatments WHERE id = ?1", [id], "Kunjungan")?;
+    let complaint = a.need_text("complaint", "Keluhan")?;
+    let check_in = match a.text("check_in_at") {
+        Some(s) => fmt(parse_dt(&s)?),
+        None => t["check_in_at"].as_str().unwrap_or("").to_string(),
+    };
+    c.execute(
+        "UPDATE treatments SET complaint=?1, action_note=?2, check_in_at=?3 WHERE id=?4",
+        params![complaint, a.text("action_note"), check_in, id],
+    )?;
+    if t["status"] == "DONE" {
+        let mut times = a.clone();
+        if a.int("duration_minutes").is_none() && a.text("check_out_at").is_none() {
+            times["check_out_at"] = t["check_out_at"].clone();
+        }
+        let (out, dur) = checkout_times(&check_in, &times)?;
+        c.execute("UPDATE treatments SET check_out_at=?1, duration_minutes=?2 WHERE id=?3", params![out, dur, id])?;
+    }
+    use_items(c, id, &a.list("items"))?;
+    Done::ok(json!(null), "treatments", Some(id), "Mengubah catatan kunjungan")
+}
+
+pub fn checkout(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("id", "Kunjungan")?;
+    let t = need_row(
+        c,
+        "SELECT t.check_in_at, t.status, p.full_name FROM treatments t JOIN patients p ON p.id = t.patient_id WHERE t.id = ?1",
+        [id],
+        "Kunjungan",
+    )?;
+    if t["status"] == "DONE" {
+        return biz("Pasien sudah check-out");
+    }
+    let (out, dur) = checkout_times(t["check_in_at"].as_str().unwrap_or(""), a)?;
+    c.execute("UPDATE treatments SET status='DONE', check_out_at=?1, duration_minutes=?2 WHERE id=?3", params![out, dur, id])?;
+    Done::ok(
+        json!({ "duration_minutes": dur }),
+        "treatments",
+        Some(id),
+        format!("Check-out {} setelah {dur} menit", t["full_name"].as_str().unwrap_or("")),
+    )
+}
+
+pub fn delete_treatment(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("id", "Kunjungan")?;
+    need_row(c, "SELECT id FROM treatments WHERE id = ?1", [id], "Kunjungan")?;
+    inventory::restore_for_treatment(c, id)?;
+    c.execute("DELETE FROM treatments WHERE id = ?1", [id])?;
+    Done::ok(json!(null), "treatments", Some(id), "Menghapus kunjungan dan mengembalikan stok")
+}

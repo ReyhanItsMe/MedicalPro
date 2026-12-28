@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.jks
+*.keystore
+keystore.properties
+.env*
+*.medpro-backup
+*.log
+.DS_Store

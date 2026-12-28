@@ -1,0 +1,97 @@
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import type { CoreError, CoreEvent } from '@/types'
+import { inTauri } from './platform'
+
+const toError = (e: unknown): CoreError =>
+  e && typeof e === 'object' && 'kind' in e && 'message' in e
+    ? (e as CoreError)
+    : { kind: 'internal', message: typeof e === 'string' ? e : 'Terjadi kesalahan tak terduga' }
+
+async function dev<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(path, init)
+  if (!r.ok) throw await r.json()
+  return r.json()
+}
+
+/** Satu pintu ke inti Rust. `requestId` membuat mutasi aman dikirim ulang. */
+export async function call<T>(cmd: string, args: object = {}, requestId?: string): Promise<T> {
+  try {
+    if (inTauri) return await invoke<T>('core_invoke', { cmd, args, requestId })
+    return await dev<T>('/dev/invoke', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cmd, args, request_id: requestId }),
+    })
+  } catch (e) {
+    throw toError(e)
+  }
+}
+
+export function onEvent(fn: (e: CoreEvent) => void) {
+  if (inTauri) {
+    const off = listen<CoreEvent>('medpro', (e) => fn(e.payload))
+    return () => void off.then((f) => f())
+  }
+  const es = new EventSource('/dev/events')
+  es.onmessage = (m) => fn(JSON.parse(m.data))
+  return () => es.close()
+}
+
+const download = (name: string, blob: Blob) => {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+}
+
+const toBase64 = (blob: Blob) =>
+  new Promise<string>((ok, fail) => {
+    const r = new FileReader()
+    r.onload = () => ok(String(r.result).split(',')[1] ?? '')
+    r.onerror = () => fail(r.error)
+    r.readAsDataURL(blob)
+  })
+
+/** Mengembalikan false bila pengguna membatalkan dialog simpan. */
+export async function saveFile(name: string, blob: Blob): Promise<boolean> {
+  try {
+    if (inTauri) return await invoke<boolean>('save_file', { name, data: await toBase64(blob) })
+    download(name, blob)
+    return true
+  } catch (e) {
+    throw toError(e)
+  }
+}
+
+export async function saveBackup(): Promise<boolean> {
+  try {
+    if (inTauri) return await invoke<boolean>('save_backup')
+    const r = await fetch('/dev/backup')
+    if (!r.ok) throw await r.json()
+    download('MedicalPro-backup.zip', await r.blob())
+    return true
+  } catch (e) {
+    throw toError(e)
+  }
+}
+
+const pickFile = () =>
+  new Promise<File | null>((ok) => {
+    const i = document.createElement('input')
+    i.type = 'file'
+    i.onchange = () => ok(i.files?.[0] ?? null)
+    i.oncancel = () => ok(null)
+    i.click()
+  })
+
+export async function restoreBackup(): Promise<boolean> {
+  try {
+    if (inTauri) return await invoke<boolean>('restore_backup')
+    const f = await pickFile()
+    return f ? await dev<boolean>('/dev/restore', { method: 'POST', body: f }) : false
+  } catch (e) {
+    throw toError(e)
+  }
+}

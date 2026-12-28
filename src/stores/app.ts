@@ -1,0 +1,66 @@
+import { create } from 'zustand'
+import { call, onEvent } from '@/services/api'
+import type { AppStatus, Bootstrap } from '@/types'
+import { toast, useUi } from './ui'
+
+interface App {
+  status: AppStatus | null
+  boot: Bootstrap | null
+  fatal: string | null
+  /** Naik setiap ada perubahan data; semua useQuery memuat ulang. */
+  rev: number
+  bump: () => void
+  setStatus: (s: AppStatus) => Promise<void>
+  refresh: () => Promise<void>
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined
+
+export const useApp = create<App>()((set, get) => ({
+  status: null,
+  boot: null,
+  fatal: null,
+  rev: 0,
+  bump: () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      set((s) => ({ rev: s.rev + 1 }))
+      void get().refresh()
+    }, 60)
+  },
+  setStatus: async (status) => {
+    if (status.mode === 'none') return set({ status, boot: null })
+    try {
+      set({ status, boot: await call<Bootstrap>('bootstrap'), fatal: null })
+    } catch (e) {
+      set({ status, fatal: (e as { message: string }).message })
+    }
+  },
+  refresh: async () => get().setStatus(await call<AppStatus>('app.status')),
+}))
+
+export const startApp = () => {
+  const { refresh, bump } = useApp.getState()
+  const fail = (e: { message?: string }) => useApp.setState({ fatal: e.message ?? 'Aplikasi gagal dimuat' })
+  refresh().catch(fail)
+  return onEvent((e) => {
+    if (e.type === 'changed') bump()
+    if (e.type === 'status') {
+      const before = useApp.getState().status
+      refresh().then(() => {
+        const after = useApp.getState().status
+        if (before?.mode === 'client' && after?.mode === 'client' && before.connected !== after.connected) {
+          if (after.connected) toast('success', 'Terhubung kembali ke Akun Pusat')
+          else toast('error', 'Koneksi ke Akun Pusat terputus', 'Input tetap bisa disimpan dan dikirim nanti.')
+        }
+      }, fail)
+    }
+    if (e.type === 'kicked') {
+      useUi.setState({ page: 'dashboard', treatment: null, network: false })
+      toast('error', 'Sesi berakhir', 'Akun Pusat memutus perangkat ini. Masuk lagi untuk melanjutkan.')
+      refresh().catch(fail)
+    }
+    if (e.type === 'absent') toast('warning', `${e.count} relawan tercatat tidak hadir`, 'Lihat halaman Jaga & Presensi.')
+    if (e.type === 'error') toast('error', e.message)
+  })
+}

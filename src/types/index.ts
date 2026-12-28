@@ -1,0 +1,189 @@
+// Kontrak payload; harus selalu cocok dengan src-tauri/src/commands dan src-tauri/src/db.
+export type Id = number
+export type SchoolLevel = 'SD' | 'SMP' | 'SMA' | 'SMK' | 'KULIAH'
+export type Mode = 'none' | 'host' | 'client'
+
+export interface AppStatus {
+  mode: Mode
+  device_name: string
+  local_account: { school_name: string; username: string } | null
+  server: { running: boolean; port: number | null; ips: string[] }
+  remote: { ip: string; port: number; username: string; school_name: string } | null
+  connected: boolean
+  queue_count: number
+}
+export interface Account {
+  school_name: string
+  school_level: SchoolLevel
+  username: string
+  academic_year: string
+  advisor_name: string | null
+  created_at: string
+}
+export interface SettingsMap {
+  sanction_light_text: string
+  sanction_medium_text: string
+  sanction_heavy_text: string
+  sanction_reset_period: 'monthly' | 'semester' | 'manual'
+  expiry_warning_days: number
+  rest_limit_minutes: number
+  late_after_minutes: number
+  absent_after_minutes: number
+  backup_interval_days: number
+  network_mode: 'LAN' | 'HOTSPOT' | 'WIFI'
+  host_port: number
+  last_backup_at: string
+}
+export interface SchoolClass { id: Id; name: string; grade: string | null; patient_count: number }
+export interface Bootstrap { account: Account; settings: SettingsMap; classes: SchoolClass[]; categories: string[] }
+
+export interface Item {
+  id: Id
+  name: string
+  category: string
+  unit: string
+  conversion_note: string | null
+  unit_price: number
+  min_stock: number
+  photo_path: string | null
+  notes: string | null
+  stock: number
+  usable: number
+  expired_qty: number
+  expiring_qty: number
+  nearest_expiry: string | null
+  is_low: boolean
+}
+export interface Batch { id: Id; batch_code: string | null; qty_remaining: number; expired_date: string | null; received_at: string }
+export type MutationType = 'IN' | 'OUT' | 'ADJUST' | 'RAB' | 'DISPOSE'
+export interface Mutation { id: Id; type: MutationType; qty: number; note: string | null; batch_code: string | null; created_at: string }
+export interface ItemDetail { batches: Batch[]; mutations: Mutation[] }
+
+export interface Patient {
+  id: Id
+  qr_code: string | null
+  full_name: string
+  class_id: Id
+  class_name: string
+  allergies: string | null
+  emergency_contact: string | null
+  volunteer_id: Id | null
+}
+export interface Treatment {
+  id: Id
+  patient_id: Id
+  full_name: string
+  class_name: string
+  allergies: string | null
+  emergency_contact: string | null
+  complaint: string
+  action_note: string | null
+  check_in_at: string
+  check_out_at: string | null
+  duration_minutes: number | null
+  status: 'RESTING' | 'DONE'
+  created_by_device: string
+  items_text: string | null
+}
+export interface PatientDetail { patient: Patient; treatments: Treatment[] }
+
+export type AttendanceStatus = 'PRESENT' | 'LATE' | 'EXCUSED' | 'SWAPPED' | 'ABSENT'
+export interface RosterEntry {
+  volunteer_id: Id
+  full_name: string
+  start_time: string
+  end_time: string
+  replaces: string | null
+  status: AttendanceStatus | null
+  scanned_at: string | null
+  note: string | null
+  swap_with_name: string | null
+  absence_count: number
+}
+export interface DutyDay { date: string; day_of_week: number; is_holiday: boolean; period_key: string; roster: RosterEntry[] }
+export interface Schedule { day_of_week: number; start_time: string; end_time: string }
+export interface Volunteer {
+  id: Id
+  patient_id: Id | null
+  qr_code: string | null
+  full_name: string
+  class_name: string | null
+  schedules: Schedule[]
+}
+export type SanctionLevel = 'LIGHT' | 'MEDIUM' | 'HEAVY'
+export interface Sanction {
+  id: Id
+  volunteer_id: Id
+  full_name: string
+  period_key: string
+  absence_count: number
+  level: SanctionLevel
+  sanction_text: string
+  resolved: 0 | 1
+  created_at: string
+}
+
+export interface CashTx {
+  id: Id
+  type: 'INCOME' | 'EXPENSE'
+  category: string
+  amount: number
+  description: string | null
+  date: string
+  ref_rab_id: Id | null
+  balance: number
+}
+export interface CashSummary { income: number; expense: number; balance: number }
+export interface CashBook extends CashSummary { transactions: CashTx[] }
+export interface RabItem {
+  id?: Id
+  item_id: Id | null
+  item_name: string
+  category: string
+  unit: string
+  qty: number
+  unit_price: number
+}
+export type RabStatus = 'DRAFT' | 'APPROVED' | 'REALIZED'
+export interface Rab { id: Id; title: string; status: RabStatus; total_amount: number; created_at: string; realized_at: string | null; items: Required<RabItem>[] }
+
+export interface Count { name: string; count: number; unit?: string }
+export interface Stats {
+  from: string
+  to: string
+  visits: { today: number; week: number; month: number; resting: number }
+  visit_series: { date: string; count: number }[]
+  top_complaints: Count[]
+  top_classes: Count[]
+  top_items: Count[]
+  inventory: { total: number; asset_value: number; low: Item[]; expiring: Item[]; expired: Item[] }
+  duty: { by_status: { status: AttendanceStatus; count: number }[]; active_sanctions: number }
+  cash: CashSummary
+}
+export interface Report {
+  from: string
+  to: string
+  account: Account
+  patients: Pick<Patient, 'full_name' | 'class_name' | 'qr_code' | 'allergies' | 'emergency_contact'>[]
+  treatments: Treatment[]
+  items: Item[]
+  mutations: (Mutation & { item_name: string; unit: string; expired_date: string | null })[]
+  attendances: { date: string; full_name: string; status: AttendanceStatus; scanned_at: string | null; note: string | null; swap_with_name: string | null }[]
+  sanctions: Sanction[]
+  cash: CashBook
+  rabs: Rab[]
+}
+
+export interface Session { id: Id; device_name: string; ip_address: string; connected_at: string; last_seen_at: string }
+export interface AuditLog { id: Id; device_name: string; action: string; target_table: string; summary: string; created_at: string }
+export interface QueueEntry { id: Id; cmd: string; args: string; created_at: string; status: 'PENDING' | 'FAILED'; error: string | null }
+
+export type CoreEvent =
+  | { type: 'changed'; table: string }
+  | { type: 'status' }
+  | { type: 'kicked' }
+  | { type: 'session_revoked' }
+  | { type: 'absent'; count: number }
+  | { type: 'error'; message: string }
+export interface CoreError { kind: 'business' | 'network' | 'unauthorized' | 'internal'; message: string }
+export interface Queued { queued: true }

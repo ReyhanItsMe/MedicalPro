@@ -1,0 +1,223 @@
+use std::path::Path;
+
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+
+use super::{int, need_row, rows, settings};
+use crate::{
+    commands::Done,
+    error::{biz, AppResult},
+    utils::{args::Args, image, now, now_str, parse_date, today_str},
+};
+
+/// `usable` = stok yang belum kedaluwarsa; hanya stok ini yang boleh dipakai pasien.
+/// Parameter: ?1 = hari ini, ?2 = batas tanggal peringatan kedaluwarsa.
+const OVERVIEW: &str = "
+SELECT i.id, i.name, i.category, i.unit, i.conversion_note, i.unit_price, i.min_stock, i.photo_path, i.notes, i.updated_at,
+  COALESCE(SUM(b.qty_remaining), 0) AS stock,
+  COALESCE(SUM(CASE WHEN b.expired_date IS NULL OR b.expired_date >= ?1 THEN b.qty_remaining END), 0) AS usable,
+  COALESCE(SUM(CASE WHEN b.expired_date < ?1 THEN b.qty_remaining END), 0) AS expired_qty,
+  COALESCE(SUM(CASE WHEN b.expired_date >= ?1 AND b.expired_date <= ?2 THEN b.qty_remaining END), 0) AS expiring_qty,
+  MIN(CASE WHEN b.qty_remaining > 0 THEN b.expired_date END) AS nearest_expiry
+FROM inventory_items i LEFT JOIN inventory_batches b ON b.item_id = i.id
+WHERE i.is_deleted = 0";
+
+pub fn list(c: &Connection) -> AppResult<Vec<Value>> {
+    let warn = now().date() + chrono::Days::new(settings::get_int(c, "expiry_warning_days")? as u64);
+    let mut items = rows(
+        c,
+        &format!("{OVERVIEW} GROUP BY i.id ORDER BY i.name COLLATE NOCASE"),
+        params![today_str(), warn.to_string()],
+    )?;
+    for i in &mut items {
+        i["is_low"] = json!(i["usable"].as_i64() <= i["min_stock"].as_i64());
+    }
+    Ok(items)
+}
+
+pub fn detail(c: &Connection, a: &Value) -> AppResult<Value> {
+    let id = a.need_int("id", "Barang")?;
+    Ok(json!({
+        "batches": rows(c, "SELECT * FROM inventory_batches WHERE item_id = ?1 AND qty_remaining > 0
+                            ORDER BY expired_date IS NULL, expired_date, id", [id])?,
+        "mutations": rows(c, "SELECT m.*, b.batch_code FROM stock_mutations m LEFT JOIN inventory_batches b ON b.id = m.batch_id
+                              WHERE m.item_id = ?1 ORDER BY m.id DESC LIMIT 200", [id])?,
+    }))
+}
+
+pub fn mutate(c: &Connection, item: i64, batch: Option<i64>, kind: &str, qty: i64, r: Option<i64>, note: Option<&str>) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO stock_mutations(item_id, batch_id, type, qty, ref_id, note, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![item, batch, kind, qty, r, note, now_str()],
+    )?;
+    Ok(())
+}
+
+pub struct Incoming<'a> {
+    pub item: i64,
+    pub qty: i64,
+    pub batch_code: Option<String>,
+    pub expired: Option<String>,
+    pub kind: &'a str,
+    pub ref_id: Option<i64>,
+    pub note: Option<&'a str>,
+}
+
+pub fn receive(c: &Connection, i: Incoming) -> AppResult<i64> {
+    if let Some(d) = &i.expired {
+        parse_date(d)?;
+    }
+    c.execute(
+        "INSERT INTO inventory_batches(item_id, batch_code, qty_remaining, expired_date, received_at) VALUES (?1,?2,?3,?4,?5)",
+        params![i.item, i.batch_code, i.qty, i.expired, now_str()],
+    )?;
+    let batch = c.last_insert_rowid();
+    mutate(c, i.item, Some(batch), i.kind, i.qty, i.ref_id, i.note)?;
+    Ok(batch)
+}
+
+/// Memotong stok FEFO: batch yang paling cepat kedaluwarsa dipakai dulu, batch yang
+/// sudah kedaluwarsa dilewati. Pemanggil wajib berada di dalam transaksi.
+pub fn consume(c: &Connection, item: i64, qty: i64, ref_id: i64, note: &str) -> AppResult<()> {
+    let it = need_row(c, "SELECT name, unit FROM inventory_items WHERE id = ?1 AND is_deleted = 0", [item], "Barang")?;
+    let batches = rows(
+        c,
+        "SELECT id, qty_remaining FROM inventory_batches
+         WHERE item_id = ?1 AND qty_remaining > 0 AND (expired_date IS NULL OR expired_date >= ?2)
+         ORDER BY expired_date IS NULL, expired_date, id",
+        params![item, today_str()],
+    )?;
+    let have: i64 = batches.iter().filter_map(|b| b["qty_remaining"].as_i64()).sum();
+    if have < qty {
+        return biz(format!(
+            "Stok {} tidak cukup: diminta {qty}, tersedia {have} {} yang belum kedaluwarsa",
+            it["name"].as_str().unwrap_or("barang"),
+            it["unit"].as_str().unwrap_or("")
+        ));
+    }
+    let mut left = qty;
+    for b in batches {
+        let (id, rem) = (b["id"].as_i64().unwrap_or(0), b["qty_remaining"].as_i64().unwrap_or(0));
+        let take = left.min(rem);
+        c.execute("UPDATE inventory_batches SET qty_remaining = qty_remaining - ?1 WHERE id = ?2", params![take, id])?;
+        mutate(c, item, Some(id), "OUT", -take, Some(ref_id), Some(note))?;
+        left -= take;
+        if left == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub fn save(c: &Connection, photos: &Path, a: &Value) -> AppResult<Done> {
+    let name = a.need_text("name", "Nama barang")?;
+    let category = a.need_text("category", "Kategori")?;
+    let unit = a.need_text("unit", "Satuan")?;
+    let price = a.min_int("unit_price", "Harga satuan", 0)?;
+    let min = a.min_int("min_stock", "Stok minimum", 0)?;
+    // photo_data: foto baru; remove_photo: hapus; selain itu foto lama dipertahankan.
+    let photo = a.text("photo_data").map(|d| image::save_photo(photos, &d)).transpose()?;
+    let (conv, notes) = (a.text("conversion_note"), a.text("notes"));
+    let id = if let Some(id) = a.int("id") {
+        need_row(c, "SELECT id FROM inventory_items WHERE id = ?1 AND is_deleted = 0", [id], "Barang")?;
+        c.execute(
+            "UPDATE inventory_items SET name=?1, category=?2, unit=?3, unit_price=?4, min_stock=?5, conversion_note=?6, notes=?7,
+             photo_path = CASE WHEN ?8 IS NOT NULL THEN ?8 WHEN ?9 THEN NULL ELSE photo_path END, updated_at=?10 WHERE id=?11",
+            params![name, category, unit, price, min, conv, notes, photo, a.flag("remove_photo"), now_str(), id],
+        )?;
+        id
+    } else {
+        c.execute(
+            "INSERT INTO inventory_items(name, category, unit, unit_price, min_stock, conversion_note, notes, photo_path, updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![name, category, unit, price, min, conv, notes, photo, now_str()],
+        )?;
+        let id = c.last_insert_rowid();
+        let qty = a.int("initial_stock").unwrap_or(0);
+        if qty > 0 {
+            receive(c, Incoming {
+                item: id, qty, batch_code: a.text("batch_code"), expired: a.text("expired_date"),
+                kind: "IN", ref_id: None, note: Some("Stok awal"),
+            })?;
+        }
+        id
+    };
+    Done::ok(json!({ "id": id }), "inventory_items", Some(id), format!("Menyimpan barang {name}"))
+}
+
+pub fn delete(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("id", "Barang")?;
+    let i = need_row(c, "SELECT name FROM inventory_items WHERE id = ?1 AND is_deleted = 0", [id], "Barang")?;
+    // Hapus lunak: riwayat berobat & mutasi tetap merujuk ke barang ini.
+    c.execute("UPDATE inventory_items SET is_deleted = 1, updated_at = ?1 WHERE id = ?2", params![now_str(), id])?;
+    Done::ok(json!(null), "inventory_items", Some(id), format!("Menghapus barang {}", i["name"].as_str().unwrap_or("")))
+}
+
+pub fn stock_in(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("item_id", "Barang")?;
+    let qty = a.min_int("qty", "Jumlah", 1)?;
+    let i = need_row(c, "SELECT name FROM inventory_items WHERE id = ?1 AND is_deleted = 0", [id], "Barang")?;
+    let note = a.text("note");
+    receive(c, Incoming {
+        item: id, qty, batch_code: a.text("batch_code"), expired: a.text("expired_date"),
+        kind: "IN", ref_id: None, note: note.as_deref(),
+    })?;
+    Done::ok(json!(null), "inventory_batches", Some(id), format!("Stok masuk {qty} {}", i["name"].as_str().unwrap_or("")))
+}
+
+/// Opname (`new_qty`) atau pembuangan (`dispose_qty`) pada satu batch.
+pub fn adjust(c: &Connection, a: &Value) -> AppResult<Done> {
+    let id = a.need_int("batch_id", "Batch")?;
+    let b = need_row(
+        c,
+        "SELECT b.item_id, b.qty_remaining, i.name FROM inventory_batches b JOIN inventory_items i ON i.id = b.item_id WHERE b.id = ?1",
+        [id],
+        "Batch",
+    )?;
+    let have = b["qty_remaining"].as_i64().unwrap_or(0);
+    let (kind, next) = match a.int("dispose_qty") {
+        Some(q) if (1..=have).contains(&q) => ("DISPOSE", have - q),
+        Some(_) => return biz(format!("Jumlah dibuang harus 1 sampai {have}")),
+        None => ("ADJUST", a.min_int("new_qty", "Jumlah hasil opname", 0)?),
+    };
+    if next == have {
+        return biz("Jumlah stok tidak berubah");
+    }
+    c.execute("UPDATE inventory_batches SET qty_remaining = ?1 WHERE id = ?2", params![next, id])?;
+    let note = a.text("note");
+    mutate(c, b["item_id"].as_i64().unwrap_or(0), Some(id), kind, next - have, None, note.as_deref())?;
+    let verb = if kind == "DISPOSE" { "Membuang" } else { "Opname" };
+    Done::ok(json!(null), "inventory_batches", Some(id), format!("{verb} {}: {have} menjadi {next}", b["name"].as_str().unwrap_or("")))
+}
+
+/// Mengembalikan stok ke batch asal saat kunjungan dihapus.
+pub fn restore_for_treatment(c: &Connection, treatment: i64) -> AppResult<()> {
+    let used = rows(
+        c,
+        "SELECT item_id, batch_id, SUM(qty) AS qty FROM stock_mutations
+         WHERE ref_id = ?1 AND type = 'OUT' GROUP BY item_id, batch_id",
+        [treatment],
+    )?;
+    for m in used {
+        let (item, batch, qty) = (m["item_id"].as_i64().unwrap_or(0), m["batch_id"].as_i64(), -m["qty"].as_i64().unwrap_or(0));
+        c.execute("UPDATE inventory_batches SET qty_remaining = qty_remaining + ?1 WHERE id = ?2", params![qty, batch])?;
+        mutate(c, item, batch, "ADJUST", qty, Some(treatment), Some("Kunjungan dihapus, stok dikembalikan"))?;
+    }
+    Ok(())
+}
+
+pub fn categories(c: &Connection) -> AppResult<Vec<String>> {
+    let mut out: Vec<String> =
+        ["Obat Minum", "Obat Luar", "Alat P3K", "Bahan Habis Pakai"].iter().map(|s| (*s).into()).collect();
+    for r in rows(c, "SELECT DISTINCT category FROM inventory_items WHERE is_deleted = 0 ORDER BY category", [])? {
+        let s = r["category"].as_str().unwrap_or("").to_string();
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&s)) {
+            out.push(s);
+        }
+    }
+    Ok(out)
+}
+
+pub fn count_active(c: &Connection) -> AppResult<i64> {
+    int(c, "SELECT COUNT(*) FROM inventory_items WHERE is_deleted = 0", [])
+}
