@@ -26,7 +26,19 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      # Repositori ini memakai object format SHA-256, sehingga actions/checkout
+      # (yang fetch berdasarkan hash SHA-1) gagal: "couldn't find remote ref".
+      # Checkout manual dengan `--object-format=sha256` aman untuk branch & tag.
+      - name: Checkout (SHA-256 safe)
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
 
       - uses: actions/setup-node@v4
         with:
@@ -67,7 +79,19 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      # Repositori ini memakai object format SHA-256, sehingga actions/checkout
+      # (yang fetch berdasarkan hash SHA-1) gagal: "couldn't find remote ref".
+      # Checkout manual dengan `--object-format=sha256` aman untuk branch & tag.
+      - name: Checkout (SHA-256 safe)
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
 
       - name: Install Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -125,7 +149,19 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      # Repositori ini memakai object format SHA-256, sehingga actions/checkout
+      # (yang fetch berdasarkan hash SHA-1) gagal: "couldn't find remote ref".
+      # Checkout manual dengan `--object-format=sha256` aman untuk branch & tag.
+      - name: Checkout (SHA-256 safe)
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
 
       - uses: actions/setup-node@v4
         with:
