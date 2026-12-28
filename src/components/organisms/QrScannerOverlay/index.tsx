@@ -214,12 +214,17 @@ export function QrScannerOverlay() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: ease.exit }}
           className={cx(
-            'fixed inset-0 z-[90] flex flex-col text-white pt-safe pb-safe',
+            'qr-scanner-root fixed inset-0 z-[90] flex flex-col text-white pt-safe pb-safe',
             isAndroid ? 'bg-transparent' : 'bg-text-primary/95',
           )}
         >
           {/* Top bar */}
-          <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3">
+          <div
+            className={cx(
+              'flex shrink-0 items-center justify-between gap-3 px-4 py-3',
+              isAndroid && 'bg-text-primary/80 backdrop-blur-sm',
+            )}
+          >
             <div className="min-w-0">
               <p className="truncate text-h2 text-white">{req.title}</p>
               {req.hint && <p className="truncate text-caption font-normal text-white/75">{req.hint}</p>}
@@ -237,90 +242,85 @@ export function QrScannerOverlay() {
           {/* Camera / frame */}
           <div
             className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-6"
-            style={{ '--hole': 'min(78vw, 20rem)' } as CSSProperties}
+            style={{ '--hole': 'min(76vw, 19rem)' } as CSSProperties}
           >
             {!isAndroid && !camError && (
               <video ref={videoRef} muted playsInline className="absolute inset-0 size-full object-cover opacity-90" />
             )}
 
-            {/* Scrim gelap dengan lubang bidik di tengah: kamera di belakang WebView
-                tetap terlihat jelas, sisa layar digelapkan agar fokus. */}
-            {!camError && (
-              <div aria-hidden className="pointer-events-none absolute inset-0 z-0">
-                <div className="absolute inset-x-0 top-0 bg-text-primary/80" style={{ bottom: 'calc(50% + var(--hole) / 2)' }} />
-                <div className="absolute inset-x-0 bottom-0 bg-text-primary/80" style={{ top: 'calc(50% + var(--hole) / 2)' }} />
-                <div
-                  className="absolute left-0 bg-text-primary/80"
-                  style={{ top: 'calc(50% - var(--hole) / 2)', bottom: 'calc(50% - var(--hole) / 2)', right: 'calc(50% + var(--hole) / 2)' }}
-                />
-                <div
-                  className="absolute right-0 bg-text-primary/80"
-                  style={{ top: 'calc(50% - var(--hole) / 2)', bottom: 'calc(50% - var(--hole) / 2)', left: 'calc(50% + var(--hole) / 2)' }}
-                />
-              </div>
-            )}
-
-            <div className="relative z-10 flex flex-col items-center gap-4">
-              {camError ? (
-                <div className="grid max-w-sm justify-items-center gap-3 rounded-xl bg-text-primary/70 p-6 text-center backdrop-blur-md">
-                  <Icon as={CameraOff} size={32} className="text-white/80" />
-                  <p className="text-body text-white/95">{camError}</p>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <Button
-                      variant="primary"
-                      onClick={() => {
-                        setCamError(null)
-                        setShowManual(false)
-                        setAttempt((n) => n + 1)
-                      }}
-                    >
-                      Coba Lagi
-                    </Button>
-                    <Button variant="secondary" onClick={() => void openCameraSettings()}>
-                      Buka Pengaturan
-                    </Button>
-                  </div>
+            {camError ? (
+              <div className="absolute inset-0 z-10 grid place-items-center bg-text-primary/85 p-6">
+              <div className="grid max-w-sm justify-items-center gap-3 rounded-xl bg-bg-elevated/95 p-6 text-center text-text-primary shadow-lg">
+                <Icon as={CameraOff} size={32} className="text-text-muted" />
+                <p className="text-body text-text-primary">{camError}</p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      setCamError(null)
+                      setShowManual(false)
+                      setAttempt((n) => n + 1)
+                    }}
+                  >
+                    Coba Lagi
+                  </Button>
+                  <Button variant="secondary" onClick={() => void openCameraSettings()}>
+                    Buka Pengaturan
+                  </Button>
                 </div>
-              ) : (
+              </div>
+              </div>
+            ) : (
+              <>
+                {/* Lubang bidik: elemen ini juga yang menggambar area gelap (scrim)
+                    lewat box-shadow raksasa, jadi posisi & radius selalu presisi. */}
                 <motion.div
                   animate={flash ? { scale: [1, 1.06, 1] } : undefined}
                   transition={{ duration: 0.18 }}
                   className="relative"
                   style={{ width: 'var(--hole)', height: 'var(--hole)' }}
                 >
-                  {/* 4 corners */}
+                  <span aria-hidden className="qr-scanner-hole pointer-events-none absolute inset-0" />
+
+                  {/* 4 sudut bingkai */}
                   {[
-                    'top-0 left-0 border-t-4 border-l-4 rounded-tl-lg',
-                    'top-0 right-0 border-t-4 border-r-4 rounded-tr-lg',
-                    'bottom-0 left-0 border-b-4 border-l-4 rounded-bl-lg',
-                    'bottom-0 right-0 border-b-4 border-r-4 rounded-br-lg',
+                    'top-0 left-0 border-t-4 border-l-4 rounded-tl-xl',
+                    'top-0 right-0 border-t-4 border-r-4 rounded-tr-xl',
+                    'bottom-0 left-0 border-b-4 border-l-4 rounded-bl-xl',
+                    'bottom-0 right-0 border-b-4 border-r-4 rounded-br-xl',
                   ].map((pos) => (
                     <span
                       key={pos}
                       className={cx(
-                        'absolute size-10 transition-colors',
+                        'absolute size-12 transition-colors',
                         pos,
                         flash ? 'border-success' : 'border-pmi-600',
                       )}
                     />
                   ))}
-                  {/* Laser line */}
+
+                  {/* Garis pemindai bergerak di dalam lubang */}
                   <motion.span
                     aria-hidden
-                    initial={{ y: 12 }}
-                    animate={{ y: 'calc(var(--hole) - 48px)' }}
+                    initial={{ y: 14 }}
+                    animate={{ y: 'calc(var(--hole) - 56px)' }}
                     transition={{ repeat: Infinity, repeatType: 'reverse', duration: 1.8, ease: 'easeInOut' }}
                     className={cx(
-                      'absolute inset-x-4 top-0 h-0.5 rounded-full',
+                      'absolute inset-x-5 top-0 h-0.5 rounded-full',
                       flash ? 'bg-success' : 'bg-pmi-500 shadow-pmi',
                     )}
                   />
                 </motion.div>
-              )}
-              <p className="rounded-full bg-text-primary/70 px-4 py-1.5 text-caption text-white/90 backdrop-blur-sm">
-                Arahkan QR ke bingkai atau tempel dengan USB Scanner
-              </p>
-            </div>
+
+                {/* Petunjuk tepat di bawah lubang bidik */}
+                <p
+                  className="absolute left-1/2 -translate-x-1/2 rounded-full bg-text-primary/80 px-4 py-1.5 text-center text-caption text-white/90 backdrop-blur-sm"
+                  style={{ top: 'calc(50% + var(--hole) / 2 + 16px)' }}
+                >
+                  Arahkan QR ke bingkai atau tempel dengan USB Scanner
+                </p>
+              </>
+            )}
           </div>
 
           {/* Bottom controls / manual fallback */}

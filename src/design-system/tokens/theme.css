@@ -126,10 +126,25 @@
   }
 }
 
-/* Scanner native Android (windowed) menggambar kamera DI BELAKANG WebView:
-   latar harus tembus pandang, tapi UI overlay tetap terlihat di atas kamera. */
+/* Scanner native Android (windowed) menggambar kamera DI BELAKANG WebView.
+   `#root` WAJIB disembunyikan (bukan di-unmount) agar yang terlihat lewat lubang
+   bidik benar-benar feed kamera, bukan halaman di belakangnya. `visibility`
+   dipakai supaya state form (mis. IP/nama perangkat saat pairing) tidak hilang
+   ketika pemindai ditutup. Overlay pemindai sendiri dirender lewat portal ke
+   document.body sehingga tetap terlihat. */
 html.scanning,
 html.scanning body,
 html.scanning #root {
-  background: transparent;
+  background: transparent !important;
+}
+html.scanning #root {
+  visibility: hidden !important;
+  pointer-events: none;
+}
+
+/* Area gelap pemindai: satu elemen yang sama dengan lubang bidik, sehingga
+   posisinya selalu presisi. Radius dalam mengikuti token `xl` (24px). */
+.qr-scanner-hole {
+  border-radius: var(--radius-xl);
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--color-text-primary) 82%, transparent);
 }

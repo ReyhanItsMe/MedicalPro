@@ -79,8 +79,13 @@ Alur persiapan APK di CI:
   jadi pemindai tidak gagal pada pemakaian pertama.
 - Status izin bisa dilihat dan diminta ulang di **Pengaturan → Perangkat → Izin Kamera**
   (termasuk tombol "Buka Pengaturan Android" bila izin ditolak permanen).
-- Pemindai Android memakai mode `windowed`: kamera native tampil **di belakang WebView**, layar
-  digelapkan dengan lubang bidik di tengah, dan bingkai + laser tetap terlihat. Bila kamera gagal,
+- Pemindai Android memakai mode `windowed`: kamera native tampil **di belakang WebView**. Saat
+  memindai, `html.scanning` membuat latar transparan **dan menyembunyikan `#root`**
+  (`visibility: hidden`, state form tetap aman) — tanpa ini, lubang bidik akan memperlihatkan
+  halaman di belakangnya, bukan feed kamera. Overlay pemindai dirender lewat portal ke
+  `document.body`, jadi tetap terlihat.
+- Area gelap pemindai = `box-shadow` raksasa pada elemen lubang bidik (`.qr-scanner-hole`), sehingga
+  posisi & radius dalamnya (token `xl` = 24px) selalu presisi terhadap bingkai merah. Bila kamera gagal,
   muncul pesan penyebab asli + tombol **Coba Lagi** dan input manual sebagai jalan terakhir.
 
 ### Data siswa (tanpa harus berobat)
