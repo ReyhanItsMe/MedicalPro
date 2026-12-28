@@ -1,24 +1,36 @@
 name: Build & Release MedicalPro
 
+# Tag `v*.*.*`  -> build + lampirkan artefak ke GitHub Release (draft).
+# Manual run    -> hanya build & simpan artefak (tanpa menyentuh release).
 on:
   push:
     tags:
       - 'v*.*.*'
   workflow_dispatch:
 
+# Default aman: hanya baca. Job yang butuh tulis (release) menaikkannya sendiri.
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 22
+  NDK_VERSION: 27.2.12479018
 
 jobs:
   verify:
     name: Verify Frontend & Rust Core
     runs-on: ubuntu-22.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
@@ -31,6 +43,16 @@ jobs:
       - run: cargo test --no-default-features
         working-directory: src-tauri
 
+      # Menjaga kontrak AGENTS.md §5: keystore/password tidak boleh ikut ter-commit.
+      - name: Guard no committed secrets
+        run: |
+          set -e
+          if git ls-files | grep -Ei '\.(jks|keystore)$|keystore\.properties$'; then
+            echo "::error::File keystore/password tidak boleh ada di repositori."
+            exit 1
+          fi
+          echo "Tidak ada keystore atau keystore.properties yang ter-commit."
+
   desktop:
     name: Build Desktop (${{ matrix.platform }})
     needs: verify
@@ -39,10 +61,11 @@ jobs:
       matrix:
         include:
           - platform: ubuntu-22.04
-            args: ''
           - platform: windows-latest
-            args: ''
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -54,33 +77,59 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
 
       - run: npm ci
 
+      # tagName hanya diisi saat build dari tag rilis; jika kosong, tauri-action
+      # hanya melakukan build tanpa menyentuh GitHub Release.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'MedicalPro ${{ github.ref_name }}'
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('MedicalPro {0}', github.ref_name) || '' }}
           releaseBody: 'Rilis otomatis MedicalPro lintas platform (Windows, Linux, Android Universal APK).'
           releaseDraft: true
-          args: ${{ matrix.args }}
+          prerelease: false
+
+      - name: Collect desktop artifacts
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          find src-tauri/target/release/bundle -type f \
+            \( -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) \
+            -exec cp {} artifacts/ \; || true
+          ls -lh artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MedicalPro-desktop-${{ matrix.platform }}
+          path: artifacts/*
+          if-no-files-found: warn
 
   android-universal:
     name: Build Android Universal APK (32-bit + 64-bit)
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    # Env di level job: dipakai oleh `if:` maupun step signing di bawah.
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
       - uses: actions/setup-java@v4
@@ -94,11 +143,16 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
 
-      - name: Install Android NDK
-        run: sdkmanager --install "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+      - name: Install Android NDK & platform
+        run: sdkmanager --install "ndk;${{ env.NDK_VERSION }}" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Set NDK_HOME
-        run: echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Export NDK environment
+        run: |
+          NDK_PATH="$ANDROID_HOME/ndk/${{ env.NDK_VERSION }}"
+          echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_PATH=$NDK_PATH" >> "$GITHUB_ENV"
 
       - run: npm ci
 
@@ -108,31 +162,50 @@ jobs:
             npx tauri android init --ci
           fi
 
-      - name: Decode release keystore from GitHub Secrets
-        if: env.ANDROID_KEYSTORE_BASE64 != ''
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Configure release signing from GitHub Secrets
+        if: env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != ''
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > src-tauri/gen/android/release.keystore
-          cat <<EOF > src-tauri/gen/android/keystore.properties
-          storeFile=release.keystore
-          password=$ANDROID_KEYSTORE_PASSWORD
-          keyAlias=$ANDROID_KEY_ALIAS
-          keyPassword=$ANDROID_KEY_PASSWORD
-          EOF
+          set -euo pipefail
+          GEN="src-tauri/gen/android"
+          # Keystore sengaja ditulis ke dua lokasi agar path relatif/absolut sama-sama aman.
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GEN/release.keystore"
+          cp "$GEN/release.keystore" "$GEN/app/release.keystore"
+          {
+            echo "storeFile=$GITHUB_WORKSPACE/$GEN/release.keystore"
+            echo "password=$ANDROID_KEYSTORE_PASSWORD"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=$ANDROID_KEY_PASSWORD"
+          } > "$GEN/keystore.properties"
+          echo "Keystore rilis siap (alias: $ANDROID_KEY_ALIAS)."
 
+      - name: Warn when signing secrets are missing
+        if: env.ANDROID_KEYSTORE_BASE64 == '' || env.ANDROID_KEYSTORE_PASSWORD == ''
+        run: echo "::warning::Secret keystore Android belum diisi — APK akan unsigned dan tidak bisa dipakai untuk update."
+
+      # WAJIB 1 APK universal: kedua ABI dibangun sekaligus, tanpa --split-per-abi.
       - name: Build single universal APK (armeabi-v7a + arm64-v8a)
         run: npm run tauri android build -- --apk --target aarch64 armv7
 
-      - name: Stage universal APK artifact
+      - name: Stage & verify universal APK
         run: |
-          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          set -euo pipefail
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -path "*release*" | head -n 1)
+          if [ -z "$APK" ]; then
+            APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          fi
           test -n "$APK"
           cp "$APK" MedicalPro-universal.apk
+          echo "Sumber APK: $APK"
           unzip -l MedicalPro-universal.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)/"
+          unzip -l MedicalPro-universal.apk | grep -q "lib/armeabi-v7a/" || { echo "::error::APK kehilangan ABI 32-bit"; exit 1; }
+          unzip -l MedicalPro-universal.apk | grep -q "lib/arm64-v8a/" || { echo "::error::APK kehilangan ABI 64-bit"; exit 1; }
+
+      - name: Verify APK signature (apksigner)
+        continue-on-error: true
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BT/apksigner" verify --print-certs MedicalPro-universal.apk || echo "::warning::APK belum tertandatangani."
 
       - uses: actions/upload-artifact@v4
         with:

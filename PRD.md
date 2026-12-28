@@ -229,6 +229,7 @@ Agar satu file `.apk` dapat diinstal baik di HP Android lama (32-bit `armeabi-v7
    - `npm run tauri android build -- --apk --target aarch64 armv7`
 3. Pastikan di `src-tauri/gen/android/app/build.gradle.kts`, opsi `splits.abi.isEnable` diset `false` (atau `universalApk = true`) sehingga kedua folder `.so` (`lib/armeabi-v7a/` dan `lib/arm64-v8a/`) terbungkus ke dalam **1 file APK universal**.
 4. Simpan keystore penandatanganan rilis Android di **GitHub Repository Secrets** (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) agar APK rilis selalu bisa dipasang dan diperbarui tanpa konflik signature.
+5. **Keystore bersifat permanen** dan tidak boleh dibuat ulang antar rilis (signature berbeda = `INSTALL_FAILED_UPDATE_INCOMPATIBLE`). `version` di `src-tauri/tauri.conf.json` wajib dinaikkan setiap rilis karena `versionCode` Android diturunkan dari nilai tersebut; lihat `README.md` untuk alur rilis lengkap.
 
 ---
 

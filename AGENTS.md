@@ -1,6 +1,6 @@
 # AGENTS.md — Panduan Kerja Agent & Developer MedicalPro
 
-Dokumen ini adalah kontrak aturan teknis dan alur kerja untuk setiap AI coding agent maupun developer yang mengerjakan repositori **MedicalPro**. Baca dokumen ini bersama `PRD-MedicalPro.md` dan `design.md` sebelum membuat perubahan kode apa pun.
+Dokumen ini adalah kontrak aturan teknis dan alur kerja untuk setiap AI coding agent maupun developer yang mengerjakan repositori **MedicalPro**. Baca dokumen ini bersama `PRD.md` dan `DESIGN.md` sebelum membuat perubahan kode apa pun.
 
 ---
 
@@ -26,9 +26,10 @@ Dokumen ini adalah kontrak aturan teknis dan alur kerja untuk setiap AI coding a
 ```text
 medicalpro/
 ├── .github/workflows/          # CI/CD build Windows, Linux, Android Universal APK
-├── PRD-MedicalPro.md           # Sumber kebenaran fitur & bisnis
-├── design.md                   # Sumber kebenaran warna, UI kustom, animasi, SFX
-├── agents.md                   # Dokumen aturan ini
+├── PRD.md                      # Sumber kebenaran fitur & bisnis
+├── DESIGN.md                   # Sumber kebenaran warna, UI kustom, animasi, SFX
+├── AGENTS.md                   # Dokumen aturan ini
+├── README.md                   # Panduan build, rilis & signing
 ├── src/
 │   ├── design-system/
 │   │   ├── tokens/             # CSS variables tema terang + merah PMI (#C8102E)
@@ -111,12 +112,20 @@ medicalpro/
 - **Jangan** aktifkan `--split-per-abi` atau `splits.abi.isEnable = true` di Gradle yang memecah APK menjadi banyak file.
 - Keystore rilis Android hanya boleh dibaca dari **GitHub Secrets**. **Dilarang keras** meng-commit file `.jks`/`.keystore` atau password ke repositori.
 
+### 5.1 Kontrak Signing Android (wajib dipatuhi)
+
+- Secret yang dipakai workflow: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+- Step CI men-decode keystore ke `src-tauri/gen/android/release.keystore` lalu membuat `src-tauri/gen/android/keystore.properties` dengan **`storeFile` berupa path absolut** (agar tidak bergantung direktori kerja Gradle) serta key `password`, `storePassword`, `keyAlias`, `keyPassword`.
+- **Keystore rilis bersifat permanen**: sekali dipakai merilis, jangan pernah diganti/dibuat ulang. Keystore berbeda = Android menolak `INSTALL_FAILED_UPDATE_INCOMPATIBLE` dan pengguna harus uninstall (data lokal hilang).
+- Setiap rilis APK baru **wajib menaikkan `version`** di `src-tauri/tauri.conf.json` (dan `package.json`) karena `versionCode` Android diturunkan dari nilai tersebut; tanpa kenaikan versi, update di atas APK lama akan ditolak.
+- `identifier` `tauri.conf.json` (`id.medicalpro.uks`) juga tidak boleh diubah setelah rilis pertama.
+
 ---
 
 ## 6. Protokol Kerja Agent (Quality Gates)
 
 Saat menerima tugas pengembangan fitur atau perbaikan bug:
-1. **Baca konteks terkait**: Periksa bagian relevan di `PRD-MedicalPro.md`, `design.md`, dan modul yang akan diubah.
+1. **Baca konteks terkait**: Periksa bagian relevan di `PRD.md`, `DESIGN.md`, dan modul yang akan diubah.
 2. **Perubahan minimal & terfokus**: Jangan mengubah fitur yang sudah berjalan di luar ruang lingkup tugas tanpa alasan jelas.
 3. **Sinkronisasi tipe**: Setiap perubahan payload Tauri IPC (`src-tauri/src/commands/`) wajib langsung memperbarui interface TypeScript di `src/types/`.
 4. **Verifikasi sebelum selesai**:
