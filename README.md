@@ -182,4 +182,7 @@ karena template-nya memakai ikon default Tauri.
   (1.600 ml = **1,6 L**) dan tampilan memilih satuan terbesar yang masih ≥ 1. Angka pada kartu
   alat medis bisa diketuk untuk mengetik jumlah persis; tombol +/− memakai langkah sesuai satuan.
 - Grafik statistik bisa **digeser horizontal** bila kelas/opsinya banyak (tidak dipaksa satu layar).
+- **Lisensi offline Ed25519** (v1.5): kode per sekolah dibuat lewat workflow manual
+  `.github/workflows/licensed-build.yml` — isi nama sekolah + tier, sistem menerbitkan kode,
+  lintas periksa, lalu build APK. Panduan: `docs/LISENSI.md`.
 - Status permintaan fitur ada di `docs/ROADMAP-v1.1.md` (termasuk tambahan v1.4).

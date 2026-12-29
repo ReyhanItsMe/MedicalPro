@@ -1,0 +1,454 @@
+name: Lisensi Sekolah + Build APK (manual)
+
+# Workflow MANUAL: satu sekolah, satu kode lisensi Ed25519, sekaligus build APK.
+# Kode ditandatangani dengan private key dari secret LICENSE_PRIVATE_KEY
+# (tools/keygen), lalu diperiksa silang: ikatan nama sekolah, tier, tanda tangan
+# terhadap public key yang benar-benar tertanam di aplikasi, unit test modul
+# lisensi, dan terakhir APK universal ditandatangani + diverifikasi.
+on:
+  workflow_dispatch:
+    inputs:
+      school_name:
+        description: 'Nama sekolah / instansi yang diikat ke kode lisensi (mis. "SMA Negeri 1 Bandung")'
+        required: true
+        type: string
+      tier:
+        description: 'Tier lisensi: SCHOOL (sekolah/instansi) atau PMR (Edisi Komunitas)'
+        required: true
+        type: choice
+        options:
+          - SCHOOL
+          - PMR
+        default: SCHOOL
+      license_id:
+        description: 'ID lisensi (opsional, kosong = medpro-<slug-sekolah>-<tanggal>)'
+        required: false
+        type: string
+        default: ''
+      license_code:
+        description: 'Kode MEDPRO.... yang sudah ada (opsional; bila diisi, tidak ditandatangani ulang, hanya diperiksa)'
+        required: false
+        type: string
+        default: ''
+      issued_at:
+        description: 'Tanggal terbit YYYY-MM-DD (opsional, kosong = hari ini)'
+        required: false
+        type: string
+        default: ''
+      build_apk:
+        description: 'Sekalian build APK universal bertanda tangan'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lisensi-${{ github.event.inputs.school_name || 'manual' }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 22
+  NDK_VERSION: 27.2.12479018
+  APP_ID: com.prixmastudio.medicalpro
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1) Terbitkan kode lisensi untuk satu sekolah + lintas periksa
+  # ---------------------------------------------------------------------------
+  license:
+    name: Lisensi ${{ inputs.school_name }} (${{ inputs.tier }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    outputs:
+      kode: ${{ steps.kode.outputs.kode }}
+      slug: ${{ steps.meta.outputs.slug }}
+      license_id: ${{ steps.meta.outputs.license_id }}
+    steps:
+      # Repositori memakai object format SHA-256, sehingga actions/checkout
+      # (fetch berbasis hash SHA-1) gagal: "couldn't find remote ref".
+      - name: Checkout (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Preflight berkas lisensi
+        run: |
+          set -euo pipefail
+          miss=0
+          for f in src-tauri/src/license.rs tools/keygen/Cargo.toml tools/keygen/src/main.rs scripts/license-check.mjs; do
+            if [ -f "$f" ]; then echo "ok   $f"; else echo "::error::Berkas wajib tidak ada: $f"; miss=1; fi
+          done
+          grep -q 'license.activate' src-tauri/src/commands/mod.rs || { echo "::error::Perintah license.activate tidak terdaftar di src-tauri/src/commands/mod.rs"; miss=1; }
+          grep -q 'license::current_with_key' src-tauri/src/core.rs || { echo "::error::Penjaga lisensi (register/host) tidak ditemukan di src-tauri/src/core.rs"; miss=1; }
+          [ "$miss" -eq 0 ] || exit 1
+          echo "Preflight lisensi lolos."
+
+      - name: Siapkan meta (slug + id lisensi)
+        id: meta
+        env:
+          SCHOOL: ${{ inputs.school_name }}
+          LICENSE_ID_INPUT: ${{ inputs.license_id }}
+        run: |
+          set -euo pipefail
+          SLUG="$(printf '%s' "$SCHOOL" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9]\+/-/g' -e 's/^-//' -e 's/-$//' | cut -c1-40)"
+          [ -n "$SLUG" ] || SLUG="sekolah"
+          ID="${LICENSE_ID_INPUT:-medpro-${SLUG}-$(date -u +%Y%m%d)}"
+          echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
+          echo "license_id=$ID" >> "$GITHUB_OUTPUT"
+          echo "Sekolah : $SCHOOL"
+          echo "Slug    : $SLUG"
+          echo "ID      : $ID"
+
+      - name: Ambil kode lisensi (tanda tangan atau kode yang sudah ada)
+        id: kode
+        env:
+          SCHOOL: ${{ inputs.school_name }}
+          TIER: ${{ inputs.tier }}
+          LICENSE_ID: ${{ steps.meta.outputs.license_id }}
+          ISSUED_AT: ${{ inputs.issued_at }}
+          CODE_INPUT: ${{ inputs.license_code }}
+          LICENSE_PRIVATE_KEY: ${{ secrets.LICENSE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p license-out
+
+          if [ -n "$CODE_INPUT" ]; then
+            echo "Memakai kode yang diberikan lewat input license_code (tidak ditandatangani ulang)."
+            printf '%s' "$CODE_INPUT" | tr -d '\n\r' > license-out/license.txt
+          else
+            if [ -z "$LICENSE_PRIVATE_KEY" ]; then
+              echo "::error::Secret LICENSE_PRIVATE_KEY kosong. Isi secret itu (isi berkas tools/keygen/private.key) atau jalankan ulang dengan input license_code."
+              exit 1
+            fi
+            # Private key WAJIB tetap di luar Git: *.key sudah diabaikan .gitignore.
+            umask 077
+            printf '%s' "$LICENSE_PRIVATE_KEY" > tools/keygen/private.key
+            if git check-ignore -q tools/keygen/private.key; then
+              echo "private.key terpasang dan dipastikan di-gitignore."
+            else
+              echo "::error::tools/keygen/private.key TIDAK di-gitignore. Tambahkan '*.key' ke .gitignore."
+              exit 1
+            fi
+
+            ARGS=(sign --school "$SCHOOL" --tier "$TIER" --id "$LICENSE_ID" --key tools/keygen/private.key)
+            if [ -n "$ISSUED_AT" ]; then ARGS+=(--issued-at "$ISSUED_AT"); fi
+
+            cargo run --release --manifest-path tools/keygen/Cargo.toml -- "${ARGS[@]}" > license-out/sign.log 2>&1 || {
+              echo "::error::Keygen gagal menandatangani lisensi:";
+              cat license-out/sign.log
+              exit 1
+            }
+            grep -Eo 'MEDPRO\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' license-out/sign.log | tail -n 1 > license-out/license.txt || true
+            if [ ! -s license-out/license.txt ]; then
+              echo "::error::Keygen tidak mencetak kode MEDPRO...."
+              cat license-out/sign.log
+              exit 1
+            fi
+            echo "Kode lisensi berhasil ditandatangani."
+          fi
+
+          KODE="$(tr -d '\n\r' < license-out/license.txt)"
+          {
+            echo "kode<<LISENSI_EOF"
+            echo "$KODE"
+            echo "LISENSI_EOF"
+          } >> "$GITHUB_OUTPUT"
+          # Jangan tampilkan kode utuh di log mentah; ringkasan ada di job summary.
+          echo "Panjang kode: ${#KODE} karakter"
+
+      - name: Lintas periksa lisensi (bentuk, isi, tanda tangan, nama sekolah)
+        env:
+          SCHOOL: ${{ inputs.school_name }}
+          TIER: ${{ inputs.tier }}
+          KODE: ${{ steps.kode.outputs.kode }}
+        run: |
+          set -euo pipefail
+          node scripts/license-check.mjs \
+            --code "$KODE" \
+            --school "$SCHOOL" \
+            --tier "$TIER" \
+            --license-rs src-tauri/src/license.rs \
+            --json license-out/check.json
+
+      - name: Unit test modul lisensi (tanpa WebKit/GTK)
+        working-directory: src-tauri
+        run: "cargo test --no-default-features license:: -- --nocapture"
+
+      - name: Guard tidak ada kunci/privat yang ikut ter-commit
+        run: |
+          set -euo pipefail
+          leaked="$(git status --porcelain | grep -E '\.(key|jks|keystore)$' || true)"
+          if [ -n "$leaked" ]; then
+            echo "::error::File kunci/privat muncul di working tree:"
+            echo "$leaked"
+            exit 1
+          fi
+          if git ls-files | grep -Ei '\.(key|jks|keystore)$|keystore\.properties$'; then
+            echo "::error::File kunci/privat ter-commit di repositori."
+            exit 1
+          fi
+          echo "Tidak ada kunci/privat yang ikut Git."
+
+      - name: Tulis ringkasan lisensi
+        env:
+          SCHOOL: ${{ inputs.school_name }}
+          TIER: ${{ inputs.tier }}
+          LICENSE_ID: ${{ steps.meta.outputs.license_id }}
+          KODE: ${{ steps.kode.outputs.kode }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const code = process.env.KODE.trim();
+            const out = [
+              "## Lisensi MedicalPro",
+              "",
+              "| Field | Nilai |",
+              "| --- | --- |",
+              `| Sekolah | ${process.env.SCHOOL} |`,
+              `| Tier | ${process.env.TIER} |`,
+              `| ID lisensi | ${process.env.LICENSE_ID} |`,
+              `| Panjang kode | ${code.length} karakter |`,
+              "",
+              "### Kode lisensi (tempel di aplikasi → Pengaturan → Lisensi)",
+              "",
+              "```",
+              code,
+              "```",
+              "",
+              "### Cara pakai",
+              "1. Buka MedicalPro di perangkat **Host/Akun Pusat**.",
+              "2. Pengaturan → Aktivasi Lisensi → tempel kode di atas.",
+              "3. Setelah aktif, Akun Pusat bisa dibuat/didaftarkan; perangkat Client tidak butuh lisensi.",
+              "",
+              process.env.TIER === "PMR"
+                ? "> Tier PMR menampilkan label **Edisi Komunitas — MedicalPro** pada PDF/Excel."
+                : "> Tier SCHOOL menghasilkan ekspor PDF/Excel tanpa label komunitas.",
+            ].join("\n");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out + "\n");
+            fs.writeFileSync("license-out/license.txt", code + "\n");
+          '
+          node -e '
+            const fs = require("fs");
+            const code = fs.readFileSync("license-out/license.txt", "utf8").trim();
+            const [prefix, payload, sig] = code.split(".");
+            fs.writeFileSync("license-out/license.json", JSON.stringify({
+              sekolah: process.env.SCHOOL,
+              tier: process.env.TIER,
+              id: process.env.LICENSE_ID,
+              prefix,
+              payload: JSON.parse(Buffer.from(payload.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8")),
+              uri_kode: code,
+              panjang_tanda_tangan_byte: Buffer.from(sig.replace(/-/g, "+").replace(/_/g, "/"), "base64").length,
+            }, null, 2));
+          '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lisensi-${{ steps.meta.outputs.slug }}
+          path: license-out/
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 2) Build APK universal (32-bit + 64-bit) yang bisa update di atas versi lama
+  # ---------------------------------------------------------------------------
+  apk:
+    name: Build APK ${{ inputs.school_name }}
+    needs: license
+    if: ${{ inputs.build_apk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - name: Checkout (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install Android NDK & platform
+        run: sdkmanager --install "ndk;${{ env.NDK_VERSION }}" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Export NDK environment
+        run: |
+          NDK_PATH="$ANDROID_HOME/ndk/${{ env.NDK_VERSION }}"
+          echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_PATH=$NDK_PATH" >> "$GITHUB_ENV"
+
+      - run: npm ci
+
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
+      - name: Initialize Android project if missing
+        run: |
+          if [ ! -d "src-tauri/gen/android" ]; then
+            npx tauri android init --ci
+          fi
+
+      - name: Prepare Android icons & ProGuard rules
+        run: node scripts/prepare-android-assets.mjs
+
+      - name: Patch Gradle release signing
+        run: node scripts/patch-android-signing.mjs
+
+      - name: Configure release signing from GitHub Secrets
+        if: env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != ''
+        run: |
+          set -euo pipefail
+          GEN="src-tauri/gen/android"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GEN/release.keystore"
+          {
+            echo "storeFile=$GITHUB_WORKSPACE/$GEN/release.keystore"
+            echo "password=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+          } > "$GEN/keystore.properties"
+          echo "Keystore rilis siap (alias: $ANDROID_KEY_ALIAS)."
+
+      - name: Fail when signing secrets are missing
+        if: env.ANDROID_KEYSTORE_BASE64 == '' || env.ANDROID_KEYSTORE_PASSWORD == ''
+        run: |
+          echo "::error::Secret keystore Android belum diisi. APK unsigned tidak bisa dipasang/di-update di HP."
+          exit 1
+
+      # Penanaman lisensi opsional: hanya bila license.rs membaca option_env!.
+      - name: Deteksi dukungan tanam lisensi
+        env:
+          KODE: ${{ needs.license.outputs.kode }}
+        run: |
+          if grep -q 'option_env!("MEDICALPRO_LICENSE")' src-tauri/src/license.rs; then
+            echo "license.rs membaca MEDICALPRO_LICENSE → kode ditanam ke binary."
+            echo "MEDICALPRO_LICENSE=$KODE" >> "$GITHUB_ENV"
+          else
+            echo "::warning::license.rs belum memakai option_env!(\"MEDICALPRO_LICENSE\"); kode lisensi tetap bisa ditempel manual di aplikasi."
+          fi
+
+      # WAJIB 1 APK universal: kedua ABI dibangun sekaligus, tanpa --split-per-abi.
+      - name: Build single universal APK (armeabi-v7a + arm64-v8a)
+        run: npm run tauri android build -- --apk --target aarch64 armv7
+
+      - name: Stage, sign if needed & verify APK
+        run: |
+          set -euo pipefail
+          OUT="src-tauri/gen/android/app/build/outputs/apk"
+          GEN="src-tauri/gen/android"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+
+          SIGNED="$(find "$OUT" -name '*-release.apk' ! -name '*unsigned*' | head -n 1 || true)"
+          UNSIGNED="$(find "$OUT" -name '*-unsigned.apk' | head -n 1 || true)"
+
+          if [ -n "$SIGNED" ]; then
+            cp "$SIGNED" MedicalPro-universal.apk
+            echo "APK sudah ditandatangani Gradle: $SIGNED"
+          elif [ -n "$UNSIGNED" ]; then
+            echo "::warning::Gradle menghasilkan APK unsigned; menandatangani manual dengan apksigner."
+            test -f "$GEN/release.keystore"
+            "$BT/zipalign" -p -f 4 "$UNSIGNED" /tmp/aligned.apk
+            "$BT/apksigner" sign \
+              --ks "$GEN/release.keystore" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+              --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+              --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+              --out MedicalPro-universal.apk /tmp/aligned.apk
+          else
+            echo "::error::Tidak ada APK hasil build."
+            exit 1
+          fi
+
+          "$BT/apksigner" verify --verbose --print-certs MedicalPro-universal.apk
+          "$BT/aapt2" dump badging MedicalPro-universal.apk | head -5 || true
+
+          unzip -l MedicalPro-universal.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)/" | head -5
+          unzip -l MedicalPro-universal.apk | grep -q "lib/armeabi-v7a/" || { echo "::error::APK kehilangan ABI 32-bit"; exit 1; }
+          unzip -l MedicalPro-universal.apk | grep -q "lib/arm64-v8a/" || { echo "::error::APK kehilangan ABI 64-bit"; exit 1; }
+
+          ls -lh MedicalPro-universal.apk
+
+      - name: Lintas periksa identitas aplikasi (versi/ikon/package)
+        env:
+          APP_ID: ${{ env.APP_ID }}
+        run: node scripts/check-app-identity.mjs
+
+      - name: Tambahkan ringkasan APK
+        env:
+          SCHOOL: ${{ inputs.school_name }}
+          TIER: ${{ inputs.tier }}
+          LICENSE_ID: ${{ needs.license.outputs.license_id }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const size = fs.statSync("MedicalPro-universal.apk").size;
+            const conf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+            const out = [
+              "",
+              "### APK",
+              "",
+              "| Item | Nilai |",
+              "| --- | --- |",
+              `| Sekolah | ${process.env.SCHOOL} |`,
+              `| Tier | ${process.env.TIER} |`,
+              `| ID lisensi | ${process.env.LICENSE_ID} |`,
+              `| Versi | ${conf.version} (versionCode ${conf.bundle?.android?.versionCode ?? "-"}) |`,
+              `| Ukuran | ${(size / 1048576).toFixed(1)} MB |`,
+              "| ABI | armeabi-v7a + arm64-v8a (1 APK universal) |",
+              "",
+              "APK ini memakai keystore yang sama dengan rilis sebelumnya, jadi bisa dipasang",
+              "langsung di atas versi lama tanpa uninstall.",
+            ].join("\n");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out + "\n");
+          '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MedicalPro-apk-${{ needs.license.outputs.slug }}
+          path: MedicalPro-universal.apk
+          if-no-files-found: error

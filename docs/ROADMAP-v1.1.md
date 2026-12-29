@@ -35,3 +35,16 @@ tanda vital & rujukan pada `treatments`, `treatment_handlers`, kolom profil `vol
 | 18 | Satuan jadi pilihan (ml, L, g, kg, pcs, tablet, …) dengan sistem perhitungan berbeda | ✅ | `src/lib/units.ts`: keluarga VOLUME/MASS/COUNT + faktor konversi. Dipakai di alat medis (oksigen) dan satuan inventaris. Ganti satuan otomatis mengonversi angka. |
 | 19 | Angka bisa diketuk untuk input langsung (2000 ml tanpa klik 2000×) | ✅ | Ketuk angka pada kartu alat medis → kolom isian; tombol +/− memakai langkah wajar per satuan (ml: 100, L: 0,5). |
 | 20 | Statistik tidak dipaksa satu layar | ✅ | Grafik batang & area memakai lebar tetap per titik dan wadah `overflow-x-auto` (geser horizontal), chip triage juga bisa digeser. |
+
+## Tambahan v1.5.0 — Lisensi offline per sekolah
+
+- [x] Modul `license.rs` (Ed25519): public key tertanam, kode `MEDPRO.<payload>.<signature>`.
+- [x] Kode lisensi mengikat **nama sekolah**, tier (`SCHOOL` / `PMR`), tanggal terbit, dan ID lisensi.
+- [x] Guard: pembuatan Akun Pusat/Host wajib lisensi aktif; perangkat Client tidak perlu lisensi.
+- [x] `tools/keygen` (crate terpisah): `init` membuat keypair, `sign` menerbitkan kode per sekolah.
+- [x] Workflow manual `.github/workflows/licensed-build.yml`: isi nama sekolah + tier → kode lisensi,
+      lintas periksa (bentuk, isi, tanda tangan vs public key tertanam, nama sekolah, tier, unit test),
+      lalu build APK universal bertanda tangan dalam satu kali jalan.
+- [x] `scripts/license-check.mjs` memverifikasi tanda tangan Ed25519 dengan public key yang benar-benar
+      tertanam di aplikasi (bukan hanya bentuk teksnya).
+- [x] Dokumen `docs/LISENSI.md` + secret `LICENSE_PRIVATE_KEY`.
