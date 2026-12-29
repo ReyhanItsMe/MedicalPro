@@ -83,6 +83,19 @@ fn api_error(status: reqwest::StatusCode, body: &Value) -> AppError {
     }
 }
 
+/// Argumen aktivasi cloud dari Host (dibundel supaya tanda tangan fungsi tetap
+/// ringkas dan tidak melewati batas clippy).
+pub struct HostActivate<'a> {
+    pub code: &'a str,
+    pub offline_license_id: &'a str,
+    pub username: &'a str,
+    pub school_name: &'a str,
+    pub level: &'a str,
+    pub academic_year: &'a str,
+    pub plan: &'a str,
+    pub days: i64,
+}
+
 impl Cloud {
     pub fn new(dir: &Path) -> AppResult<Self> {
         let path = dir.join(SESSION_FILE);
@@ -334,19 +347,6 @@ impl Cloud {
     }
 
     // ---- Identitas cloud tanpa login email --------------------------------
-
-    /// Argumen aktivasi cloud dari Host (dibundel supaya tanda tangan fungsi
-    /// tetap ringkas dan mudah dibaca).
-    pub struct HostActivate<'a> {
-        pub code: &'a str,
-        pub offline_license_id: &'a str,
-        pub username: &'a str,
-        pub school_name: &'a str,
-        pub level: &'a str,
-        pub academic_year: &'a str,
-        pub plan: &'a str,
-        pub days: i64,
-    }
 
 
     /// Menurunkan kredensial cloud secara **deterministik** dari kode lisensi
