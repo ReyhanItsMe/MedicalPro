@@ -36,12 +36,16 @@ export function CloudLicenseCard() {
     setBusy(key)
     try {
       const next = await call<AppStatus>(cmd, args)
+      // Rust membalas status aplikasi lengkap (termasuk `mode`), jadi tidak ada
+      // panggilan `app.status` tambahan sebelum spinner dimatikan.
       if (next && typeof next === 'object' && 'mode' in next) await setStatus(next)
       else await refresh()
       toast('success', ok)
       setCode('')
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      // Aman untuk galat apa pun: Rust mengirim `{ kind, message }`, tapi kegagalan
+      // jaringan di sisi web bisa berupa Error/string biasa.
+      toast('error', (e as { message?: string })?.message ?? String(e))
     } finally {
       setBusy(null)
     }

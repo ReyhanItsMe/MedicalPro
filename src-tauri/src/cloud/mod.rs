@@ -33,6 +33,14 @@ pub const SUPABASE_KEY: &str = "sb_publishable_WhBG-iog8lwSKOHVg4_o5g_KClpOvYl";
 
 const SESSION_FILE: &str = "cloud.json";
 
+/// Batas waktu satu request Cloud biasa (sinkronisasi/backup boleh lambat).
+const TIMEOUT_NORMAL: Duration = Duration::from_secs(30);
+/// Batas waktu jalur verifikasi token Cloud: pengguna menunggu di depan spinner,
+/// jadi request ditutup lebih cepat alih-alih menggantung setengah menit.
+const TIMEOUT_VERIFY: Duration = Duration::from_secs(12);
+/// Batas waktu membuka koneksi TCP/TLS.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
@@ -95,9 +103,11 @@ impl Cloud {
     pub fn new(dir: &Path) -> AppResult<Self> {
         let path = dir.join(SESSION_FILE);
         let state: Persisted = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // Batas waktu total dipasang per request (lihat `send_h`), bukan di sini,
+        // supaya jalur verifikasi bisa memakai batas yang lebih pendek.
         let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
+            .connect_timeout(CONNECT_TIMEOUT)
+            .pool_idle_timeout(Duration::from_secs(30))
             .user_agent(format!("MedicalPro/{}", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| AppError::Internal(e.to_string()))?;
@@ -147,10 +157,16 @@ impl Cloud {
     // ---- HTTP dasar -------------------------------------------------------
 
     async fn send(&self, method: reqwest::Method, path: &str, body: Option<&Value>, token: Option<&str>) -> AppResult<Value> {
-        self.send_h(method, path, body, token, &[]).await
+        self.send_h(method, path, body, token, &[], TIMEOUT_NORMAL).await
     }
 
-    /// Sama seperti `send`, dengan header tambahan (mis. `Prefer` untuk upsert).
+    /// Request jalur verifikasi token Cloud (`TIMEOUT_VERIFY`).
+    async fn send_fast(&self, method: reqwest::Method, path: &str, body: Option<&Value>, token: Option<&str>) -> AppResult<Value> {
+        self.send_h(method, path, body, token, &[], TIMEOUT_VERIFY).await
+    }
+
+    /// Sama seperti `send`, dengan header tambahan (mis. `Prefer` untuk upsert)
+    /// dan batas waktu eksplisit per request.
     async fn send_h(
         &self,
         method: reqwest::Method,
@@ -158,10 +174,12 @@ impl Cloud {
         body: Option<&Value>,
         token: Option<&str>,
         headers: &[(&str, &str)],
+        timeout: Duration,
     ) -> AppResult<Value> {
         let mut rq = self
             .http
             .request(method, format!("{SUPABASE_URL}{path}"))
+            .timeout(timeout)
             .header("apikey", SUPABASE_KEY)
             .header("accept", "application/json");
         for (k, v) in headers {
@@ -194,7 +212,7 @@ impl Cloud {
             return biz("Password cloud minimal 6 karakter");
         }
         let body = json!({ "email": email, "password": password });
-        let v = self.send(reqwest::Method::POST, "/auth/v1/token?grant_type=password", Some(&body), None).await?;
+        let v = self.send_fast(reqwest::Method::POST, "/auth/v1/token?grant_type=password", Some(&body), None).await?;
         self.adopt_session(&email, &v)?;
         Ok(json!({ "email": email }))
     }
@@ -209,7 +227,14 @@ impl Cloud {
             return biz("Password cloud minimal 6 karakter");
         }
         let body = json!({ "email": email, "password": password });
-        self.send(reqwest::Method::POST, "/auth/v1/signup", Some(&body), None).await?;
+        let v = self.send_fast(reqwest::Method::POST, "/auth/v1/signup", Some(&body), None).await?;
+        // Proyek ini memakai auto-confirm: server langsung mengembalikan sesi, jadi
+        // tidak perlu `sign_in` susulan. Bila ternyata sesi tidak dikirim, satu
+        // panggilan masuk menutup prosesnya.
+        if v["access_token"].as_str().is_some_and(|t| !t.is_empty()) {
+            self.adopt_session(&email, &v)?;
+            return Ok(json!({ "email": email }));
+        }
         self.sign_in(&email, password).await
     }
 
@@ -264,6 +289,12 @@ impl Cloud {
         self.send(reqwest::Method::POST, &format!("/rest/v1/rpc/{name}"), Some(&args), Some(&token)).await
     }
 
+    /// `rpc` dengan batas waktu pendek untuk alur yang ditunggu pengguna.
+    async fn rpc_fast(&self, name: &str, args: Value) -> AppResult<Value> {
+        let token = self.token().await?;
+        self.send_fast(reqwest::Method::POST, &format!("/rest/v1/rpc/{name}"), Some(&args), Some(&token)).await
+    }
+
     pub async fn rest_get(&self, path_and_query: &str) -> AppResult<Value> {
         let token = self.token().await?;
         self.send(reqwest::Method::GET, &format!("/rest/v1/{path_and_query}"), None, Some(&token)).await
@@ -296,6 +327,7 @@ impl Cloud {
             Some(&body),
             Some(&token),
             &[("prefer", "resolution=merge-duplicates,return=minimal")],
+            TIMEOUT_NORMAL,
         )
         .await
         .map(|_| ())
@@ -310,6 +342,7 @@ impl Cloud {
             None,
             Some(&token),
             &[("prefer", "return=minimal")],
+            TIMEOUT_NORMAL,
         )
         .await
         .map(|_| ())
@@ -359,15 +392,32 @@ impl Cloud {
         (format!("{local}@cloud.medicalpro.id"), password)
     }
 
-    /// Masuk ke akun cloud; bila belum ada, daftar dulu (auto-confirm aktif).
+    /// Masuk ke akun cloud; bila akun belum ada, daftar sekali (auto-confirm aktif).
+    ///
+    /// Rangkaian request dijaga sependek mungkin karena satu klik **Verifikasi**
+    /// menunggu seluruh rangkaian ini:
+    ///   * akun sudah ada  → 1 request auth,
+    ///   * akun baru       → 2 request auth (signup sudah mengembalikan sesi),
+    ///   * jaringan buruk  → berhenti di request pertama yang gagal; galat
+    ///     timeout/tidak ada internet **tidak** diulang dengan request lain.
     async fn sign_in_or_sign_up(&self, email: &str, password: &str) -> AppResult<()> {
-        if self.sign_in(email, password).await.is_ok() {
-            return Ok(());
+        match self.sign_in(email, password).await {
+            Ok(_) => Ok(()),
+            // Server menjawab kombinasi email+password tidak cocok. Karena kredensial
+            // diturunkan dari kode lisensi, artinya akun cloud belum pernah dibuat.
+            Err(e) if matches!(e, AppError::Unauthorized(_) | AppError::Business(_)) => {
+                self.sign_up(email, password).await.map(|_| ()).map_err(|e| match e {
+                    // Jaringan bisa putus di antara dua request: teruskan apa adanya
+                    // supaya pesan "periksa koneksi" tidak berubah jadi "token salah".
+                    AppError::Network(_) | AppError::Internal(_) => e,
+                    _ => AppError::Business(
+                        "Token Cloud tidak cocok dengan akun sekolah ini. Periksa kembali token dari admin.".into(),
+                    ),
+                })
+            }
+            // Timeout / tidak ada internet: langsung gagal cepat, tanpa request ulang.
+            Err(e) => Err(e),
         }
-        // Akun belum ada → daftar. Bila ternyata sudah ada (password berbeda),
-        // sign_up gagal dan sign_in berikutnya yang menentukan pesan galatnya.
-        let _ = self.sign_up(email, password).await;
-        self.sign_in(email, password).await.map(|_| ())
     }
 
     /// **Memverifikasi token Cloud** dari perangkat Akun Pusat (Host).
@@ -382,19 +432,18 @@ impl Cloud {
     pub async fn verify_code(&self, v: CloudVerify<'_>) -> AppResult<Value> {
         let (email, password) = Self::derived_credentials("host", v.code);
         self.sign_in_or_sign_up(&email, &password).await?;
-        if !self
+        // `redeem_code` sudah mengembalikan status langganan terbaru (termasuk masa
+        // tenggang) dan menyimpannya lokal — tidak ada panggilan `cloud_subscription`
+        // kedua di sini.
+        let Some(sub) = self
             .redeem_code(v.code, v.offline_license_id, v.school_name, v.username)
             .await?
-        {
+        else {
             return biz(
                 "Token Cloud tidak dikenali. Pastikan admin sudah menerbitkan langganan Cloud untuk sekolah ini, \
                  lalu salin token dengan benar.",
             );
-        }
-        // redeem_code sudah menyimpan status langganan; ambil sekali lagi agar
-        // pemanggil mendapat data terbaru (termasuk masa tenggang).
-        let sub = self.rpc("cloud_subscription", json!({})).await?;
-        self.store_subscription(sub.clone())?;
+        };
         Ok(sub)
     }
 
@@ -411,17 +460,21 @@ impl Cloud {
     /// Memverifikasi kode lisensi ke server dan mendaftarkan perangkat ini sebagai
     /// anggota sekolah pemilik kode.
     ///
-    /// `Ok(true)` = kode dikenali (keanggotaan terpasang), `Ok(false)` = kode belum
-    /// terdaftar di cloud (pemanggil boleh membuat sekolah baru).
+    /// `Ok(Some(status))` = kode dikenali (keanggotaan terpasang) sekaligus status
+    /// langganan terbaru; `Ok(None)` = kode belum terdaftar di cloud (pemanggil boleh
+    /// membuat sekolah baru).
+    ///
+    /// Alur ini memakai batas waktu pendek karena dipanggil dari tombol Verifikasi
+    /// yang ditunggu pengguna, dan `cloud_subscription` hanya diambil **sekali**.
     pub async fn redeem_code(
         &self,
         code: &str,
         offline_license_id: &str,
         school_name: &str,
         display: &str,
-    ) -> AppResult<bool> {
+    ) -> AppResult<Option<Value>> {
         let v = self
-            .rpc(
+            .rpc_fast(
                 "cloud_redeem_code",
                 json!({
                     "p_code": code.trim(),
@@ -431,13 +484,14 @@ impl Cloud {
                 }),
             )
             .await?;
-        if v["claimed"].as_bool().unwrap_or(false) {
-            // Simpan status langganan agar UI langsung menampilkan plan/GRACE.
-            let sub = self.rpc("cloud_subscription", json!({})).await.unwrap_or(Value::Null);
-            self.store_subscription(sub)?;
-            return Ok(true);
+        if !v["claimed"].as_bool().unwrap_or(false) {
+            return Ok(None);
         }
-        Ok(false)
+        // Satu-satunya pembacaan status langganan pada alur verifikasi: dipakai UI
+        // langsung dan disimpan lokal agar tampilan benar saat offline.
+        let sub = self.rpc_fast("cloud_subscription", json!({})).await?;
+        self.store_subscription(sub.clone())?;
+        Ok(Some(sub))
     }
 
     /// Cek ulang status langganan ke server (tombol "Perbarui Status Langganan").
@@ -454,9 +508,9 @@ impl Cloud {
 
     pub async fn pair_claim(&self, token: &str, device_name: &str, platform: &str) -> AppResult<Value> {
         let v = self
-            .rpc("cloud_pair_claim", json!({ "p_token": token.trim(), "p_device_name": device_name, "p_platform": platform }))
+            .rpc_fast("cloud_pair_claim", json!({ "p_token": token.trim(), "p_device_name": device_name, "p_platform": platform }))
             .await?;
-        self.store_subscription(self.rpc("cloud_subscription", json!({})).await.unwrap_or(Value::Null))?;
+        self.store_subscription(self.rpc_fast("cloud_subscription", json!({})).await.unwrap_or(Value::Null))?;
         Ok(v)
     }
 

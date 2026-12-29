@@ -507,7 +507,7 @@ impl Core {
         })?;
         self.emit(json!({ "type": "status" }));
         self.emit(json!({ "type": "changed", "table": "app_settings" }));
-        Ok(self.cloud_payload())
+        Ok(self.status())
     }
 
     /// **Verifikasi token Cloud** (tombol "Verifikasi" di Setelan). Hanya Host.
@@ -546,7 +546,10 @@ impl Core {
         self.audit_cloud("cloud.verify", &format!("Token Cloud diverifikasi ({plan})"));
         self.emit(json!({ "type": "status" }));
         self.emit(json!({ "type": "changed", "table": "app_settings" }));
-        let mut out = self.cloud_payload();
+        // Balasan = status aplikasi penuh (ada `mode`, `cloud_state`, `cloud`) plus
+        // langganan terbaru. UI bisa langsung `setStatus(...)` tanpa memanggil
+        // `app.status` lagi, jadi spinner berhenti tepat setelah server menjawab.
+        let mut out = self.status();
         out["subscription"] = sub;
         Ok(out)
     }
@@ -557,7 +560,7 @@ impl Core {
         let aktif = sub["can_write"].as_bool().unwrap_or(false);
         self.save_device(|d| d.cloud = aktif)?;
         self.emit(json!({ "type": "status" }));
-        let mut out = self.cloud_payload();
+        let mut out = self.status();
         out["subscription"] = sub;
         Ok(out)
     }
@@ -628,6 +631,9 @@ impl Core {
         }
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(8))
+            // Tanpa batas total, permintaan bisa menggantung lama di jaringan buruk
+            // dan tombol "Periksa pembaruan" terlihat terus berputar.
+            .timeout(Duration::from_secs(12))
             .user_agent(format!("MedicalPro/{}", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| AppError::Internal(e.to_string()))?;
