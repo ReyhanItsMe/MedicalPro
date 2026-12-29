@@ -1,10 +1,11 @@
-name: Lisensi Sekolah + Build APK (manual)
+name: Lisensi Sekolah (manual, kode saja)
 
-# Workflow MANUAL: satu sekolah, satu kode lisensi Ed25519, sekaligus build APK.
+# Workflow MANUAL: satu sekolah, satu kode lisensi Ed25519. TIDAK membangun APK —
+# hanya menerbitkan token lisensi supaya hemat waktu runner.
 # Kode ditandatangani dengan private key dari secret LICENSE_PRIVATE_KEY
 # (tools/keygen), lalu diperiksa silang: ikatan nama sekolah, tier, tanda tangan
-# terhadap public key yang benar-benar tertanam di aplikasi, unit test modul
-# lisensi, dan terakhir APK universal ditandatangani + diverifikasi.
+# terhadap public key yang benar-benar tertanam di aplikasi, dan unit test modul
+# lisensi. Build APK dilakukan terpisah di workflow "Build MedicalPro".
 on:
   workflow_dispatch:
     inputs:
@@ -35,11 +36,6 @@ on:
         required: false
         type: string
         default: ''
-      build_apk:
-        description: 'Sekalian build APK universal bertanda tangan'
-        required: false
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -50,8 +46,6 @@ concurrency:
 
 env:
   NODE_VERSION: 22
-  NDK_VERSION: 27.2.12479018
-  APP_ID: com.prixmastudio.medicalpro
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -263,192 +257,4 @@ jobs:
         with:
           name: lisensi-${{ steps.meta.outputs.slug }}
           path: license-out/
-          if-no-files-found: error
-
-  # ---------------------------------------------------------------------------
-  # 2) Build APK universal (32-bit + 64-bit) yang bisa update di atas versi lama
-  # ---------------------------------------------------------------------------
-  apk:
-    name: Build APK ${{ inputs.school_name }}
-    needs: license
-    if: ${{ inputs.build_apk }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    env:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-    steps:
-      - name: Checkout (SHA-256 safe)
-        shell: bash
-        env:
-          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
-          git checkout -q --detach FETCH_HEAD
-          git log --oneline -1
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: android-actions/setup-android@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
-
-      - name: Install Android NDK & platform
-        run: sdkmanager --install "ndk;${{ env.NDK_VERSION }}" "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Export NDK environment
-        run: |
-          NDK_PATH="$ANDROID_HOME/ndk/${{ env.NDK_VERSION }}"
-          echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_PATH=$NDK_PATH" >> "$GITHUB_ENV"
-
-      - run: npm ci
-
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
-
-      - name: Initialize Android project if missing
-        run: |
-          if [ ! -d "src-tauri/gen/android" ]; then
-            npx tauri android init --ci
-          fi
-
-      - name: Prepare Android icons & ProGuard rules
-        run: node scripts/prepare-android-assets.mjs
-
-      - name: Patch Gradle release signing
-        run: node scripts/patch-android-signing.mjs
-
-      - name: Configure release signing from GitHub Secrets
-        if: env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != ''
-        run: |
-          set -euo pipefail
-          GEN="src-tauri/gen/android"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GEN/release.keystore"
-          {
-            echo "storeFile=$GITHUB_WORKSPACE/$GEN/release.keystore"
-            echo "password=$ANDROID_KEYSTORE_PASSWORD"
-            echo "keyAlias=$ANDROID_KEY_ALIAS"
-          } > "$GEN/keystore.properties"
-          echo "Keystore rilis siap (alias: $ANDROID_KEY_ALIAS)."
-
-      - name: Fail when signing secrets are missing
-        if: env.ANDROID_KEYSTORE_BASE64 == '' || env.ANDROID_KEYSTORE_PASSWORD == ''
-        run: |
-          echo "::error::Secret keystore Android belum diisi. APK unsigned tidak bisa dipasang/di-update di HP."
-          exit 1
-
-      # Penanaman lisensi opsional: hanya bila license.rs membaca option_env!.
-      - name: Deteksi dukungan tanam lisensi
-        env:
-          KODE: ${{ needs.license.outputs.kode }}
-        run: |
-          if grep -q 'option_env!("MEDICALPRO_LICENSE")' src-tauri/src/license.rs; then
-            echo "license.rs membaca MEDICALPRO_LICENSE → kode ditanam ke binary."
-            echo "MEDICALPRO_LICENSE=$KODE" >> "$GITHUB_ENV"
-          else
-            echo "::warning::license.rs belum memakai option_env!(\"MEDICALPRO_LICENSE\"); kode lisensi tetap bisa ditempel manual di aplikasi."
-          fi
-
-      # WAJIB 1 APK universal: kedua ABI dibangun sekaligus, tanpa --split-per-abi.
-      - name: Build single universal APK (armeabi-v7a + arm64-v8a)
-        run: npm run tauri android build -- --apk --target aarch64 armv7
-
-      - name: Stage, sign if needed & verify APK
-        run: |
-          set -euo pipefail
-          OUT="src-tauri/gen/android/app/build/outputs/apk"
-          GEN="src-tauri/gen/android"
-          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
-
-          SIGNED="$(find "$OUT" -name '*-release.apk' ! -name '*unsigned*' | head -n 1 || true)"
-          UNSIGNED="$(find "$OUT" -name '*-unsigned.apk' | head -n 1 || true)"
-
-          if [ -n "$SIGNED" ]; then
-            cp "$SIGNED" MedicalPro-universal.apk
-            echo "APK sudah ditandatangani Gradle: $SIGNED"
-          elif [ -n "$UNSIGNED" ]; then
-            echo "::warning::Gradle menghasilkan APK unsigned; menandatangani manual dengan apksigner."
-            test -f "$GEN/release.keystore"
-            "$BT/zipalign" -p -f 4 "$UNSIGNED" /tmp/aligned.apk
-            "$BT/apksigner" sign \
-              --ks "$GEN/release.keystore" \
-              --ks-key-alias "$ANDROID_KEY_ALIAS" \
-              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
-              --key-pass "pass:$ANDROID_KEY_PASSWORD" \
-              --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-              --out MedicalPro-universal.apk /tmp/aligned.apk
-          else
-            echo "::error::Tidak ada APK hasil build."
-            exit 1
-          fi
-
-          "$BT/apksigner" verify --verbose --print-certs MedicalPro-universal.apk
-          "$BT/aapt2" dump badging MedicalPro-universal.apk | head -5 || true
-
-          unzip -l MedicalPro-universal.apk | grep -E "lib/(armeabi-v7a|arm64-v8a)/" | head -5
-          unzip -l MedicalPro-universal.apk | grep -q "lib/armeabi-v7a/" || { echo "::error::APK kehilangan ABI 32-bit"; exit 1; }
-          unzip -l MedicalPro-universal.apk | grep -q "lib/arm64-v8a/" || { echo "::error::APK kehilangan ABI 64-bit"; exit 1; }
-
-          ls -lh MedicalPro-universal.apk
-
-      - name: Lintas periksa identitas aplikasi (versi/ikon/package)
-        env:
-          APP_ID: ${{ env.APP_ID }}
-        run: node scripts/check-app-identity.mjs
-
-      - name: Tambahkan ringkasan APK
-        env:
-          SCHOOL: ${{ inputs.school_name }}
-          TIER: ${{ inputs.tier }}
-          LICENSE_ID: ${{ needs.license.outputs.license_id }}
-        run: |
-          set -euo pipefail
-          node -e '
-            const fs = require("fs");
-            const size = fs.statSync("MedicalPro-universal.apk").size;
-            const conf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
-            const out = [
-              "",
-              "### APK",
-              "",
-              "| Item | Nilai |",
-              "| --- | --- |",
-              `| Sekolah | ${process.env.SCHOOL} |`,
-              `| Tier | ${process.env.TIER} |`,
-              `| ID lisensi | ${process.env.LICENSE_ID} |`,
-              `| Versi | ${conf.version} (versionCode ${conf.bundle?.android?.versionCode ?? "-"}) |`,
-              `| Ukuran | ${(size / 1048576).toFixed(1)} MB |`,
-              "| ABI | armeabi-v7a + arm64-v8a (1 APK universal) |",
-              "",
-              "APK ini memakai keystore yang sama dengan rilis sebelumnya, jadi bisa dipasang",
-              "langsung di atas versi lama tanpa uninstall.",
-            ].join("\n");
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out + "\n");
-          '
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MedicalPro-apk-${{ needs.license.outputs.slug }}
-          path: MedicalPro-universal.apk
           if-no-files-found: error

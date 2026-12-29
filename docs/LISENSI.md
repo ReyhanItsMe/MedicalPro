@@ -32,10 +32,12 @@ cargo run --release -- init      # menghasilkan private.key + public.key
 
 Tanpa secret itu workflow berhenti dengan pesan jelas (bukan menghasilkan kode yang tidak sah).
 
-## 2. Terbitkan kode + build APK dalam satu workflow manual
+## 2. Terbitkan kode lisensi (workflow manual, tanpa build APK)
 
 `.github/workflows/licensed-build.yml` — hanya bisa dijalankan manual
-(**Actions → "Lisensi Sekolah + Build APK (manual)" → Run workflow**).
+(**Actions → "Lisensi Sekolah (manual, kode saja)" → Run workflow**).
+Workflow ini **tidak** membangun APK: hanya menerbitkan token lisensi (± 2–4 menit).
+APK dibangun terpisah lewat workflow **Build MedicalPro (Android Universal APK)**.
 
 | Input | Arti |
 |---|---|
@@ -44,22 +46,20 @@ Tanpa secret itu workflow berhenti dengan pesan jelas (bukan menghasilkan kode y
 | `license_id` | opsional; kosong = `medpro-<slug-sekolah>-<tanggal UTC>` |
 | `license_code` | opsional; isi bila ingin memakai kode yang sudah ada (tidak ditandatangani ulang, tetap diperiksa) |
 | `issued_at` | opsional `YYYY-MM-DD`; kosong = hari ini |
-| `build_apk` | `true` (bawaan) = sekalian build APK universal bertanda tangan |
 
 Lewat CLI:
 
 ```bash
 gh workflow run licensed-build.yml \
   -f school_name="SMA Negeri 1 Bandung" \
-  -f tier=SCHOOL \
-  -f build_apk=true
+  -f tier=SCHOOL
 ```
 
 Hasil satu kali jalan:
 
-1. **Job summary** memuat kode lisensi siap tempel.
+1. **Job summary** memuat kode lisensi siap tempel (juga ada di ringkasan run).
 2. Artifact `lisensi-<slug>/`: `license.txt`, `license.json`, `check.json`.
-3. Artifact `MedicalPro-apk-<slug>/`: `MedicalPro-universal.apk` (armeabi-v7a + arm64-v8a).
+3. Tidak ada APK yang dibangun — hemat kuota runner. Untuk APK, jalankan workflow build.
 
 ## 3. Lintas periksa yang dijalankan otomatis
 
@@ -73,11 +73,12 @@ Hasil satu kali jalan:
 | 6 | Nama sekolah & tier pada kode sama dengan isian | tidak cocok |
 | 7 | `cargo test --no-default-features license::` | unit test modul lisensi merah |
 | 8 | Guard tidak ada `*.key`/keystore di working tree maupun `git ls-files` | ada kebocoran |
-| 9 | APK: `apksigner verify --print-certs`, ABI 32-bit & 64-bit, `check-app-identity.mjs` | APK tidak tersegel / ABI hilang |
+| 9 | Kode ditulis ke `license-out/license.txt` + `license.json` (payload dibaca ulang) | output tidak lengkap |
 
 ## 4. Memakai kode di aplikasi
 
-1. Pasang APK (bisa langsung di atas versi lama, keystore sama, versionCode naik).
+1. Pasang APK rilis terbaru (workflow **Build MedicalPro**; bisa langsung di atas versi lama,
+   keystore sama, versionCode naik).
 2. Buka aplikasi di perangkat yang jadi **Host/Akun Pusat** → Pengaturan → Aktivasi Lisensi → tempel kode.
 3. Lisensi aktif menampilkan nama sekolah, tier, tanggal terbit, dan ID.
 4. Perangkat **Client** tidak butuh lisensi; hanya pembuatan Akun Pusat/Host yang dijaga.

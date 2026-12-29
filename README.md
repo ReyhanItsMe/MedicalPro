@@ -183,6 +183,7 @@ karena template-nya memakai ikon default Tauri.
   alat medis bisa diketuk untuk mengetik jumlah persis; tombol +/− memakai langkah sesuai satuan.
 - Grafik statistik bisa **digeser horizontal** bila kelas/opsinya banyak (tidak dipaksa satu layar).
 - **Lisensi offline Ed25519** (v1.5): kode per sekolah dibuat lewat workflow manual
-  `.github/workflows/licensed-build.yml` — isi nama sekolah + tier, sistem menerbitkan kode,
-  lintas periksa, lalu build APK. Panduan: `docs/LISENSI.md`.
+  `.github/workflows/licensed-build.yml` — isi nama sekolah + tier, sistem menerbitkan kode
+  lisensi dan melakukan lintas periksa (tanpa build APK; APK dibangun workflow terpisah).
+  Panduan: `docs/LISENSI.md`.
 - Status permintaan fitur ada di `docs/ROADMAP-v1.1.md` (termasuk tambahan v1.4).
