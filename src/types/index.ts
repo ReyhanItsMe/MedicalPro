@@ -35,6 +35,7 @@ export interface AppStatus {
   cloud_enabled?: boolean
   cloud_state?: 'ACTIVE' | 'GRACE' | 'EXPIRED' | 'NONE'
   cloud_days_left?: number
+  pending_sync?: number
   cloud?: CloudInfo
   device_name: string
   local_account: { school_name: string; username: string } | null
@@ -360,9 +361,13 @@ export interface QueueEntry { id: Id; cmd: string; args: string; created_at: str
 export type CoreEvent =
   | { type: 'changed'; table: string }
   | { type: 'status' }
-  | { type: 'kicked' }
-  | { type: 'session_revoked' }
+  | { type: 'kicked'; message?: string }
+  | { type: 'session_revoked'; message?: string }
+  | { type: 'cloud_locked'; cloud_state: 'GRACE' | 'EXPIRED'; message: string }
+  | { type: 'cloud_local_fallback'; cloud_state: 'GRACE' | 'EXPIRED'; message: string }
   | { type: 'absent'; count: number }
+  | { type: 'sync_error'; message: string }
+  | { type: 'update'; update: { version: string; current: string; download_url: string; changelog: string } }
   | { type: 'error'; message: string }
 export interface CoreError { kind: 'business' | 'network' | 'unauthorized' | 'internal'; message: string }
 export interface Queued { queued: true }

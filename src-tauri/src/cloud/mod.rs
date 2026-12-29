@@ -25,6 +25,8 @@ use serde_json::{json, Value};
 
 use crate::error::{biz, AppError, AppResult};
 
+pub mod sync;
+
 /// Proyek Supabase MedicalPro. Kunci publishable aman dibundel: seluruh izin via RLS.
 pub const SUPABASE_URL: &str = "https://wzvdlkjeimocececclsy.supabase.co";
 pub const SUPABASE_KEY: &str = "sb_publishable_WhBG-iog8lwSKOHVg4_o5g_KClpOvYl";
@@ -137,11 +139,26 @@ impl Cloud {
     // ---- HTTP dasar -------------------------------------------------------
 
     async fn send(&self, method: reqwest::Method, path: &str, body: Option<&Value>, token: Option<&str>) -> AppResult<Value> {
+        self.send_h(method, path, body, token, &[]).await
+    }
+
+    /// Sama seperti `send`, dengan header tambahan (mis. `Prefer` untuk upsert).
+    async fn send_h(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+        token: Option<&str>,
+        headers: &[(&str, &str)],
+    ) -> AppResult<Value> {
         let mut rq = self
             .http
             .request(method, format!("{SUPABASE_URL}{path}"))
             .header("apikey", SUPABASE_KEY)
             .header("accept", "application/json");
+        for (k, v) in headers {
+            rq = rq.header(*k, *v);
+        }
         if let Some(t) = token {
             rq = rq.bearer_auth(t);
         }
@@ -242,6 +259,78 @@ impl Cloud {
     pub async fn rest_get(&self, path_and_query: &str) -> AppResult<Value> {
         let token = self.token().await?;
         self.send(reqwest::Method::GET, &format!("/rest/v1/{path_and_query}"), None, Some(&token)).await
+    }
+
+    /// ID sekolah Cloud dari status langganan terakhir.
+    pub fn school_id(&self) -> Option<String> {
+        lock(&self.state)
+            .subscription
+            .as_ref()
+            .and_then(|s| s.get("school_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .filter(|s| !s.is_empty())
+    }
+
+    // ---- Sinkronisasi data ------------------------------------------------
+
+    /// Upsert baris ke tabel Cloud: kuncinya `(school_id, local_id)` sehingga data
+    /// lokal Host tidak terduplikasi walau permintaan dikirim ulang.
+    pub async fn upsert(&self, table: &str, rows: &[Value]) -> AppResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let token = self.token().await?;
+        let body = Value::Array(rows.to_vec());
+        self.send_h(
+            reqwest::Method::POST,
+            &format!("/rest/v1/{table}?on_conflict=school_id,local_id"),
+            Some(&body),
+            Some(&token),
+            &[("prefer", "resolution=merge-duplicates,return=minimal")],
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Menghapus satu baris Cloud berdasarkan pasangan (school_id, local_id).
+    pub async fn delete_row(&self, table: &str, school_id: &str, local_id: i64) -> AppResult<()> {
+        let token = self.token().await?;
+        self.send_h(
+            reqwest::Method::DELETE,
+            &format!("/rest/v1/{table}?school_id=eq.{school_id}&local_id=eq.{local_id}"),
+            None,
+            Some(&token),
+            &[("prefer", "return=minimal")],
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Mengunggah foto ke bucket `<school_id>/...` (maksimal 1 MB, ditegakkan bucket).
+    pub async fn storage_put(&self, path: &str, bytes: Vec<u8>) -> AppResult<()> {
+        if bytes.len() > 1_000_000 {
+            return biz("Foto melebihi batas 1 MB. Kompres ulang sebelum mengunggah.");
+        }
+        let token = self.token().await?;
+        let rs = self
+            .http
+            .post(format!("{SUPABASE_URL}/storage/v1/object/medicalpro-photos/{path}"))
+            .header("apikey", SUPABASE_KEY)
+            .header("x-upsert", "true")
+            .header("content-type", "image/jpeg")
+            .bearer_auth(token)
+            .body(bytes)
+            .send()
+            .await
+            .map_err(net)?;
+        let status = rs.status();
+        let text = rs.text().await.map_err(net)?;
+        if status.is_success() {
+            return Ok(());
+        }
+        let value: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        Err(api_error(status, &value))
     }
 
     // ---- Lisensi cloud ----------------------------------------------------

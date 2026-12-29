@@ -1,5 +1,6 @@
 import {
   Camera,
+  CloudDownload,
   DatabaseBackup,
   Download,
   Info,
@@ -26,13 +27,14 @@ import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { AuditLogTimeline } from '@/components/organisms/AuditLogTimeline'
 import { EmergencyContactList } from '@/components/organisms/EmergencyContactList'
 import { CloudLicenseCard } from '@/components/organisms/CloudLicenseCard'
+import { UpdateBanner } from '@/components/organisms/UpdateBanner'
 import { CloudPairingCard } from '@/components/organisms/CloudPairingCard'
 import { QrPairingCard } from '@/components/organisms/QrPairingCard'
 import { cameraPermission, openCameraSettings, permissionLabel, requestCamera } from '@/services/permissions'
 import { isAndroid } from '@/services/platform'
 import { useSfx } from '@/design-system/sound/useSfx'
 import { dateTime, NETWORK_MODES } from '@/lib/format'
-import { call, restoreBackup, saveBackup } from '@/services/api'
+import { call, restoreBackup, saveBackup, saveCloudBackup } from '@/services/api'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { usePrefs } from '@/stores/prefs'
@@ -243,6 +245,22 @@ export function SettingsPage() {
     }
   }
 
+  /** Opsi kedua: tarik semua data Cloud ke SQLite lalu simpan .medpro-backup. */
+  const doCloudBackup = async () => {
+    setBusy(true)
+    try {
+      const ok = await saveCloudBackup()
+      if (ok) {
+        toast('success', 'Backup Cloud tersimpan', 'Data Cloud sudah ditarik ke perangkat ini lalu dikemas jadi .medpro-backup')
+        await useApp.getState().refresh()
+      }
+    } catch (e) {
+      toast('error', (e as { message: string }).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const doRestore = async () => {
     const ok = await ask({
       title: 'Pulihkan dari file backup?',
@@ -403,6 +421,8 @@ export function SettingsPage() {
               </div>
             )}
           </section>
+
+          <UpdateBanner />
 
           <CloudLicenseCard />
 
@@ -608,9 +628,9 @@ export function SettingsPage() {
                     </Chip>
                   ))}
                 </div>
-                {status?.cloud_enabled && <CloudPairingCard />}
+                {status?.cloud_enabled && status.cloud_state === 'ACTIVE' && <CloudPairingCard />}
 
-                {!status?.cloud_enabled && status?.server.running && status.server.port && (
+                {status?.cloud_state !== 'ACTIVE' && status?.server.running && status.server.port && (
                   <QrPairingCard
                     ips={status.server.ips}
                     port={status.server.port}
@@ -701,9 +721,10 @@ export function SettingsPage() {
           <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-h2">Backup &amp; Restore Lokal</h2>
+                <h2 className="text-h2">Backup &amp; Restore</h2>
                 <p className="text-caption text-text-secondary">
-                  Mengemas database SQLite dan seluruh foto barang ke 1 file arsip `.zip`.
+                  Backup Lokal mengemas database SQLite + seluruh foto ke 1 arsip. Backup Cloud menarik data sekolah dari
+                  Supabase dulu, lalu menyimpannya dalam format `.medpro-backup` yang sama.
                 </p>
               </div>
               {boot?.settings.last_backup_at ? (
@@ -723,6 +744,11 @@ export function SettingsPage() {
                 <Button variant="secondary" icon={Upload} loading={busy} onClick={() => void doRestore()}>
                   Restore dari File Backup
                 </Button>
+                {status?.cloud_enabled && status.cloud_state !== 'EXPIRED' && (
+                  <Button variant="secondary" icon={CloudDownload} loading={busy} onClick={() => void doCloudBackup()}>
+                    Backup Cloud ke Lokal
+                  </Button>
+                )}
               </div>
             ) : (
               <AlertBanner tone="info" icon={DatabaseBackup} title="Hanya dari Akun Pusat">

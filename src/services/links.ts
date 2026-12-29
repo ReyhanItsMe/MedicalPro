@@ -39,5 +39,8 @@ async function open(target: string, fallback: string) {
 export const openWhatsApp = (phone: string, text?: string) =>
   open(`https://wa.me/${waNumber(phone)}${text ? `?text=${encodeURIComponent(text)}` : ''}`, phone)
 
+/** Membuka tautan umum (mis. halaman unduh versi terbaru). */
+export const openExternal = (url: string) => open(url, url)
+
 /** Membuka aplikasi telepon. */
 export const callNumber = (phone: string) => open(`tel:+${waNumber(phone)}`, phone)

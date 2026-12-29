@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod cloud;
+pub mod updates;
 pub mod commands;
 pub mod core;
 pub mod db;
@@ -44,6 +45,7 @@ pub fn run() {
             commands::ipc::core_invoke,
             commands::ipc::save_file,
             commands::ipc::save_backup,
+            commands::ipc::save_cloud_backup,
             commands::ipc::restore_backup
         ])
         .run(tauri::generate_context!())

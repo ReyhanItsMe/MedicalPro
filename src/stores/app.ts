@@ -57,10 +57,24 @@ export const startApp = () => {
     }
     if (e.type === 'kicked') {
       useUi.setState({ page: 'dashboard', treatment: null, network: false })
-      toast('error', 'Sesi berakhir', 'Akun Pusat memutus perangkat ini. Masuk lagi untuk melanjutkan.')
+      toast('error', 'Sesi berakhir', e.message ?? 'Akun Pusat memutus perangkat ini. Masuk lagi untuk melanjutkan.')
+      refresh().catch(fail)
+    }
+    // Client otomatis keluar saat langganan Cloud GRACE/EXPIRED: jelas & tanpa jalan
+    // tengah, karena penulisan data lewat Cloud memang sudah ditolak server.
+    if (e.type === 'cloud_locked') {
+      useUi.setState({ page: 'dashboard', treatment: null, network: false })
+      toast('error', e.cloud_state === 'GRACE' ? 'Cloud dalam masa tenggang' : 'Langganan Cloud berakhir', e.message)
+      refresh().catch(fail)
+    }
+    // Host: kembali ke jalur lokal, QR Pairing lokal tampil lagi.
+    if (e.type === 'cloud_local_fallback') {
+      toast('warning', e.cloud_state === 'GRACE' ? 'Cloud dalam masa tenggang' : 'Langganan Cloud berakhir', e.message)
       refresh().catch(fail)
     }
     if (e.type === 'absent') toast('warning', `${e.count} relawan tercatat tidak hadir`, 'Lihat halaman Jaga & Presensi.')
+    if (e.type === 'update') toast('info', `Versi ${e.update.version} tersedia`, 'Buka Pengaturan untuk halaman unduh.')
+    if (e.type === 'sync_error') toast('error', 'Sinkronisasi Cloud tertunda', e.message)
     if (e.type === 'error') toast('error', e.message)
   })
 }

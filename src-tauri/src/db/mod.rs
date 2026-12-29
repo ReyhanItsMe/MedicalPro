@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_v2.sql"),
     include_str!("schema_v3.sql"),
     include_str!("schema_v4.sql"),
+    include_str!("schema_v5.sql"),
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {
@@ -34,6 +35,11 @@ pub fn open(path: &Path) -> AppResult<Connection> {
     c.busy_timeout(std::time::Duration::from_secs(5))?;
     c.pragma_update(None, "journal_mode", "WAL")?;
     c.pragma_update(None, "foreign_keys", "ON")?;
+    // Performa perangkat kelas bawah: WAL tetap aman, tanpa fsync tiap transaksi.
+    // cache_size -16000 = 16 MB page cache, temp_store MEMORY = tabel sementara di RAM.
+    c.pragma_update(None, "synchronous", "NORMAL")?;
+    c.pragma_update(None, "temp_store", "MEMORY")?;
+    c.pragma_update(None, "cache_size", -16000)?;
     migrate(&mut c)?;
     Ok(c)
 }
@@ -51,6 +57,15 @@ pub fn migrate(c: &mut Connection) -> AppResult<()> {
         tx.commit()?;
     }
     Ok(())
+}
+
+/// Batas atas eksklusif untuk filter tanggal: `to` + 1 hari.
+/// Dipakai agar query memakai index (`kolom >= ?1 AND kolom < ?2`) alih-alih
+/// membungkus kolom dengan `date()`, yang membuat index tidak terpakai.
+pub fn upper_bound(to: &str) -> String {
+    chrono::NaiveDate::parse_from_str(to.trim(), "%Y-%m-%d")
+        .map(|d| (d + chrono::Duration::days(1)).format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|_| to.trim().to_string())
 }
 
 /// Menjalankan query dan memetakan tiap baris menjadi objek JSON sesuai nama kolom.

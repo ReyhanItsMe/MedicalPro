@@ -1,0 +1,38 @@
+name: Supabase Keep-Alive (anti auto-pause)
+
+# Supabase Free mem-pause project setelah ~7 hari tanpa aktivitas.
+# Workflow ini hanya melakukan GET ringan tiap 3 hari agar project tetap hidup
+# saat sekolah libur panjang. Tidak membaca/menulis data pengguna.
+
+on:
+  schedule:
+    - cron: '0 3 */3 * *' # 03:00 UTC setiap 3 hari
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    name: Ping Supabase REST
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: https://wzvdlkjeimocececclsy.supabase.co
+      # Kunci publishable (aman dibundel di aplikasi, izin tetap lewat RLS).
+      SUPABASE_KEY: sb_publishable_WhBG-iog8lwSKOHVg4_o5g_KClpOvYl
+    steps:
+      - name: GET endpoint ringan
+        run: |
+          set -euo pipefail
+          code=$(curl -s -o /tmp/ping.json -w '%{http_code}' \
+            -H "apikey: $SUPABASE_KEY" \
+            -H 'accept: application/json' \
+            "$SUPABASE_URL/rest/v1/")
+          echo "HTTP $code"
+          head -c 300 /tmp/ping.json || true
+          # 200 = hidup. 401/404 tetap dihitung sebagai "project aktif" (bukan pause).
+          case "$code" in
+            2*|4*) echo "Project Supabase aktif." ;;
+            *) echo "::error::Project Supabase tidak merespons (HTTP $code)."; exit 1 ;;
+          esac

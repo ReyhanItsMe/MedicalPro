@@ -14,7 +14,7 @@ use tokio::{sync::broadcast, task::JoinHandle};
 
 use crate::{
     backup,
-    cloud::Cloud,
+    cloud::{sync, Cloud},
     commands::{self, Ctx},
     db::{self, account, settings},
     error::{biz, AppError, AppResult},
@@ -23,6 +23,7 @@ use crate::{
         client::{self, Client, Remote},
         server, DEFAULT_PORT,
     },
+    updates,
     utils::{self, args::Args, ip::local_ips, now_str},
 };
 
@@ -57,6 +58,12 @@ pub struct Core {
     pub client: Client,
     client_task: Mutex<Option<JoinHandle<()>>>,
     pub cloud: Cloud,
+    /// Status langganan terakhir yang sudah ditangani (untuk notifikasi sekali jalan).
+    cloud_seen: Mutex<String>,
+    /// Mencegah dua proses sinkronisasi berjalan bersamaan.
+    syncing: Mutex<bool>,
+    /// Galat sinkronisasi terakhir (agar notifikasi tidak berulang tiap menit).
+    sync_seen: Mutex<String>,
     verifying_key: [u8; 32],
 }
 
@@ -98,6 +105,9 @@ impl Core {
             client: Client::new(dir)?,
             client_task: Mutex::new(None),
             cloud: Cloud::new(dir)?,
+            cloud_seen: Mutex::new(String::new()),
+            syncing: Mutex::new(false),
+            sync_seen: Mutex::new(String::new()),
             verifying_key,
         });
         core.housekeeping()?;
@@ -165,8 +175,24 @@ impl Core {
             _ => {}
         }
         let mut tick = tokio::time::interval(Duration::from_secs(60));
+        let mut beat: u32 = 0;
         loop {
             tick.tick().await;
+            beat = beat.wrapping_add(1);
+            // Aturan langganan Cloud berlaku untuk Host maupun Client.
+            self.enforce_cloud_state().await;
+            // Sisa hari & masa tenggang diperbarui tiap 5 menit (hemat kuota).
+            if beat % 5 == 0 {
+                self.refresh_cloud_quiet().await;
+            }
+            // Tarik Cloud → kirim antrean → unggah foto, tiap menit.
+            self.sync_cycle().await;
+            // Cek versi ringan (latest.json) tiap 6 jam, tanpa mengganggu pemakaian.
+            if beat % 360 == 3 {
+                if let Ok(Some(v)) = self.update_check(false).await {
+                    self.emit(json!({ "type": "update", "update": v }));
+                }
+            }
             if lock(&self.device).mode != Mode::Host {
                 continue;
             }
@@ -183,11 +209,94 @@ impl Core {
         }
     }
 
+    // ---- Aturan langganan Cloud (GRACE / EXPIRED) ----
+
+    /// Menegakkan aturan langganan pada perangkat ini:
+    ///
+    /// * **GRACE / EXPIRED + Client** → perangkat langsung di-logout (sesi jaringan
+    ///   dihapus, kembali ke layar awal) dengan notifikasi jelas; Client harus
+    ///   memindai QR Pairing **lokal** dari Host lagi.
+    /// * **GRACE / EXPIRED + Host** → Server Akun Pusat dinyalakan lagi supaya QR
+    ///   Pairing **lokal** otomatis tampil. Data Cloud tetap boleh dibaca dan
+    ///   di-backup selama masa tenggang.
+    pub async fn enforce_cloud_state(self: &Arc<Self>) {
+        let d = lock(&self.device).clone();
+        if !d.cloud {
+            return;
+        }
+        let (state, _) = self.cloud.local_state();
+        let changed = {
+            let mut seen = lock(&self.cloud_seen);
+            let ch = *seen != state;
+            *seen = state.clone();
+            ch
+        };
+        if state == "ACTIVE" {
+            if changed {
+                self.emit(json!({ "type": "status" }));
+            }
+            return;
+        }
+        match d.mode {
+            Mode::Client => {
+                if d.remote.is_none() {
+                    return;
+                }
+                let label = if state == "GRACE" { "masa tenggang 7 hari" } else { "berakhir (EXPIRED)" };
+                self.stop_client();
+                let _ = self.client.clear();
+                self.drop_remote();
+                let _ = self.save_device(|d| d.cloud = false);
+                self.emit(json!({
+                    "type": "cloud_locked",
+                    "cloud_state": state,
+                    "message": format!(
+                        "Langganan Cloud sekolah sedang {label}. Perangkat ini otomatis keluar; minta Akun Pusat menampilkan QR Pairing lokal untuk masuk kembali."
+                    ),
+                }));
+                self.emit(json!({ "type": "status" }));
+            }
+            Mode::Host => {
+                // Kembali ke jalur lokal: QR Pairing lokal tampil lagi.
+                if self.server.lock().await.is_none() {
+                    if let Err(e) = self.start_host().await {
+                        self.emit(json!({ "type": "error", "message": e.to_string() }));
+                    } else if changed {
+                        self.emit(json!({
+                            "type": "cloud_local_fallback",
+                            "cloud_state": state,
+                            "message": format!(
+                                "Mode Cloud {}. Server Akun Pusat dinyalakan lagi dan QR Pairing lokal ditampilkan; data Cloud masih bisa dibaca & di-backup selama masa tenggang.",
+                                if state == "GRACE" { "dalam masa tenggang" } else { "berakhir" }
+                            ),
+                        }));
+                    }
+                }
+                if changed {
+                    self.emit(json!({ "type": "status" }));
+                }
+            }
+            Mode::None => {}
+        }
+    }
+
+    /// Menyegarkan status langganan tanpa mengganggu UI (dipanggil loop latar).
+    async fn refresh_cloud_quiet(self: &Arc<Self>) {
+        let d = lock(&self.device).clone();
+        if !d.cloud || !self.cloud.signed_in() {
+            return;
+        }
+        if let Ok(sub) = self.cloud.refresh().await {
+            self.cache_cloud(&sub);
+            self.emit(json!({ "type": "status" }));
+        }
+    }
+
     // ---- Akses data ----
 
     pub async fn run_local(self: &Arc<Self>, cmd: String, args: Value, request_id: Option<String>, remote: Option<String>) -> AppResult<Value> {
         let me = self.clone();
-        tokio::task::spawn_blocking(move || {
+        let out = tokio::task::spawn_blocking(move || {
             let ctx = Ctx {
                 remote: remote.is_some(),
                 device: remote.unwrap_or_else(|| format!("{} (Pusat)", lock(&me.device).device_name)),
@@ -200,10 +309,17 @@ impl Core {
                 if cmd == "session.kick" || cmd == "account.change_password" {
                     me.emit(json!({ "type": "session_revoked" }));
                 }
+                // Host + lisensi ACTIVE: catat perubahan untuk dikirim ke Cloud.
+                me.record_cloud_change(t, &v, &args, ctx.request_id.clone());
             }
-            Ok(v)
+            Ok((v, table))
         })
-        .await?
+        .await?;
+        let (v, table) = out?;
+        if table.is_some() {
+            self.schedule_sync();
+        }
+        Ok(v)
     }
 
     /// Pintu masuk tunggal dari UI.
@@ -258,6 +374,9 @@ impl Core {
             "cloud.claim" => return self.cloud_claim(a).await,
             "cloud.devices" => return self.cloud_devices().await,
             "cloud.revoke" => return self.cloud_revoke(a).await,
+            "app.update" => return self.update_check(true).await,
+            "cloud.sync" => return self.cloud_sync_now().await,
+            "cloud.pull" => return self.cloud_pull_now().await,
             _ => {}
         }
         let d = lock(&self.device).clone();
@@ -303,6 +422,7 @@ impl Core {
             "mode": d.mode,
             "cloud_enabled": d.cloud,
             "cloud_state": cloud_state,
+            "pending_sync": self.with_db(|c| Ok(sync::pending(c))).unwrap_or(0),
             "cloud_days_left": cloud_days,
             "cloud": self.cloud.status(),
             "device_name": d.device_name,
@@ -464,6 +584,282 @@ impl Core {
             )?;
             Ok(())
         });
+    }
+
+    // ---- Cek versi (latest.json) -------------------------------------------
+
+    /// Mengecek versi terbaru ke `latest.json` (GitHub, bukan Supabase).
+    /// `force = false` memakai cache 12 jam agar hemat kuota pengguna.
+    pub async fn update_check(self: &Arc<Self>, force: bool) -> AppResult<Value> {
+        let last = self.with_db(|c| settings::get(c, "update_checked_at")).unwrap_or_default();
+        let fresh = !last.trim().is_empty()
+            && chrono::DateTime::parse_from_rfc3339(&last)
+                .map(|t| chrono::Utc::now().signed_duration_since(t.with_timezone(&chrono::Utc)).num_hours() < 12)
+                .unwrap_or(false);
+        if !force && fresh {
+            return Ok(self.with_db(|c| settings::get(c, "update_available")).ok().filter(|v| v.starts_with('{'))
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or(Value::Null));
+        }
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(8))
+            .user_agent(format!("MedicalPro/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let found = updates::check(&client).await;
+        self.with_db(|c| settings::put(c, "update_checked_at", &chrono::Utc::now().to_rfc3339()))?;
+        match found {
+            Ok(Some(v)) => {
+                self.with_db(|c| settings::put(c, "update_available", &v.to_string()))?;
+                Ok(v)
+            }
+            Ok(None) => {
+                self.with_db(|c| settings::put(c, "update_available", "null"))?;
+                Ok(Value::Null)
+            }
+            // Offline bukan masalah: cukup diamkan, coba lagi nanti.
+            Err(e) => Err(e),
+        }
+    }
+
+    // ---- Sinkronisasi Cloud -------------------------------------------------
+
+    /// Mencatat satu perubahan lokal ke antrean Cloud. Hanya Host dengan lisensi
+    /// ACTIVE; Client tidak pernah menulis langsung ke Cloud (ditolak juga oleh RLS).
+    fn record_cloud_change(&self, table: &'static str, value: &Value, args: &Value, request_id: Option<String>) {
+        let d = lock(&self.device).clone();
+        if d.mode != Mode::Host || !d.cloud {
+            return;
+        }
+        let (state, _) = self.cloud.local_state();
+        if state != "ACTIVE" {
+            return;
+        }
+        let id = value
+            .get("id")
+            .and_then(Value::as_i64)
+            .or_else(|| args.get("id").and_then(Value::as_i64));
+        let Some(id) = id else { return };
+        let rid = request_id.unwrap_or_else(sync::new_request_id);
+        let _ = self.with_db(|c| sync::enqueue(c, table, id, &rid));
+    }
+
+    /// Menjadwalkan siklus sinkronisasi di latar setelah ada perubahan data.
+    fn schedule_sync(self: &Arc<Self>) {
+        let d = lock(&self.device).clone();
+        if d.mode != Mode::Host || !d.cloud || !self.cloud.signed_in() {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let _ = me.sync_cycle().await;
+        });
+    }
+
+    /// Satu siklus: tarik data Cloud dulu, lalu kirim antrean lokal, lalu unggah foto.
+    /// Saat GRACE/EXPIRED penulisan tidak dicoba sama sekali (RLS juga menolak),
+    /// tetapi pembacaan tetap tersedia lewat `cloud.pull` / Backup Cloud.
+    async fn sync_cycle(self: &Arc<Self>) -> AppResult<usize> {
+        let d = lock(&self.device).clone();
+        if d.mode != Mode::Host || !d.cloud || !self.cloud.signed_in() {
+            return Ok(0);
+        }
+        {
+            let mut busy = lock(&self.syncing);
+            if *busy {
+                return Ok(0);
+            }
+            *busy = true;
+        }
+        let (state, _) = self.cloud.local_state();
+        let result = async {
+            if state != "ACTIVE" {
+                return Ok(0);
+            }
+            let mut n = self.pull_cloud(false).await?;
+            n += self.flush_sync().await?;
+            n += self.sync_photos().await?;
+            Ok::<usize, AppError>(n)
+        }
+        .await;
+        *lock(&self.syncing) = false;
+        match &result {
+            Ok(n) if *n > 0 => {
+                *lock(&self.sync_seen) = String::new();
+                self.emit(json!({ "type": "status" }));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                let msg = e.to_string();
+                let mut seen = lock(&self.sync_seen);
+                if *seen != msg {
+                    *seen = msg.clone();
+                    drop(seen);
+                    self.emit(json!({ "type": "sync_error", "message": msg }));
+                }
+            }
+        }
+        result
+    }
+
+    /// Menarik baris baru dari Cloud lalu menerapkannya ke SQLite (Cloud lebih dulu).
+    async fn pull_cloud(self: &Arc<Self>, full: bool) -> AppResult<usize> {
+        let Some(school) = self.cloud.school_id() else { return Ok(0) };
+        if !self.cloud.signed_in() {
+            return Ok(0);
+        }
+        let last = self.with_db(|c| settings::get(c, "cloud_last_pull"))?;
+        let since = if full || last.trim().is_empty() {
+            "1970-01-01T00:00:00Z".to_string()
+        } else {
+            sync::rfc_from_local(&last)
+        };
+        let mut total = 0usize;
+        for &table in sync::TABLES {
+            let q = sync::pull_query(table, &school, &since, 1000);
+            let rows = match self.cloud.rest_get(&q).await? {
+                Value::Array(rows) => rows,
+                _ => Vec::new(),
+            };
+            if rows.is_empty() {
+                continue;
+            }
+            total += self.with_db(|c| sync::apply_rows(c, table, &rows))?;
+        }
+        self.with_db(|c| settings::put(c, "cloud_last_pull", &now_str()))?;
+        if total > 0 {
+            self.emit(json!({ "type": "changed", "table": "cloud" }));
+        }
+        Ok(total)
+    }
+
+    /// Mengirim antrean lokal ke Supabase satu per satu (idempoten per `request_id`).
+    async fn flush_sync(self: &Arc<Self>) -> AppResult<usize> {
+        let Some(school) = self.cloud.school_id() else { return Ok(0) };
+        let mut sent = 0usize;
+        loop {
+            let batch = self.with_db(|c| sync::take(c, 25))?;
+            if batch.is_empty() {
+                break;
+            }
+            for item in batch {
+                let outcome = if item.op == "DELETE" {
+                    match item.local_id {
+                        Some(id) => self.cloud.delete_row(&item.table, &school, id).await,
+                        None => Ok(()),
+                    }
+                } else {
+                    match item.payload.as_ref().and_then(|p| sync::cloud_row(p, &school)) {
+                        Some(row) => self.cloud.upsert(&item.table, &[row]).await,
+                        None => Ok(()),
+                    }
+                };
+                match outcome {
+                    Ok(()) => {
+                        self.with_db(|c| sync::mark_sent(c, item.id))?;
+                        sent += 1;
+                    }
+                    Err(e @ (AppError::Network(_) | AppError::Internal(_))) => {
+                        // Sementara: biarkan PENDING, coba lagi di siklus berikutnya.
+                        self.with_db(|c| sync::mark_retry(c, item.id, &e.to_string()))?;
+                        return Ok(sent);
+                    }
+                    Err(e) => {
+                        // Ditolak server (RLS/validasi): tandai gagal agar terlihat di UI.
+                        self.with_db(|c| sync::mark_failed(c, item.id, &e.to_string()))?;
+                    }
+                }
+            }
+        }
+        if sent > 0 {
+            self.with_db(|c| sync::prune(c))?;
+        }
+        Ok(sent)
+    }
+
+    /// Mengunggah foto lokal yang belum ada di Storage (`<school_id>/...`).
+    /// File sudah dikompres ≤1 MB saat disimpan; cache lokal tetap dipakai untuk tampilan.
+    async fn sync_photos(self: &Arc<Self>) -> AppResult<usize> {
+        let Some(school) = self.cloud.school_id() else { return Ok(0) };
+        let dir = self.photos();
+        let mut names: Vec<String> = fs::read_dir(&dir)?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| utils::image::is_safe_name(n) && !n.ends_with(".tmp"))
+            .collect();
+        names.sort();
+        let mut n = 0usize;
+        for name in names {
+            if self.with_db(|c| Ok(sync::photo_uploaded(c, &name)))? {
+                continue;
+            }
+            let Ok(bytes) = fs::read(dir.join(&name)) else { continue };
+            if bytes.len() > 1_000_000 {
+                // Lewati & catat: foto lama di atas 1 MB tidak boleh menggagalkan antrean.
+                continue;
+            }
+            let len = bytes.len() as i64;
+            self.cloud.storage_put(&format!("{school}/{name}"), bytes).await?;
+            self.with_db(|c| sync::mark_photo(c, &name, len))?;
+            n += 1;
+            if n >= 20 {
+                break;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Tombol "Sinkronkan Sekarang" / setelah re-otorisasi: tarik lalu kirim.
+    async fn cloud_sync_now(self: &Arc<Self>) -> AppResult<Value> {
+        if !self.cloud.signed_in() {
+            return biz("Masuk ke akun cloud terlebih dahulu");
+        }
+        let (state, _) = self.cloud.local_state();
+        if state != "ACTIVE" {
+            return biz(if state == "GRACE" {
+                "Langganan Cloud dalam masa tenggang: hanya baca & backup. Perpanjang lisensi untuk mengirim data."
+            } else {
+                "Langganan Cloud sudah berakhir: sinkronisasi dikunci. Perpanjang lisensi cloud."
+            });
+        }
+        // Re-otorisasi: token diperbarui dulu, lalu tarik Cloud, baru kirim antrean.
+        self.cloud.refresh().await.ok();
+        let pulled = self.pull_cloud(true).await?;
+        let sent = self.flush_sync().await?;
+        let photos = self.sync_photos().await?;
+        self.emit(json!({ "type": "status" }));
+        Ok(json!({
+            "pulled": pulled, "sent": sent, "photos": photos,
+            "pending": self.with_db(|c| Ok(sync::pending(c)))?,
+        }))
+    }
+
+    /// Menarik seluruh data Cloud tanpa mengirim apa pun (dipakai Backup Cloud,
+    /// tetap boleh saat GRACE selama masa tenggang 7 hari).
+    async fn cloud_pull_now(self: &Arc<Self>) -> AppResult<Value> {
+        if !self.cloud.signed_in() {
+            return biz("Masuk ke akun cloud terlebih dahulu");
+        }
+        let (state, _) = self.cloud.local_state();
+        if state == "EXPIRED" {
+            return biz("Langganan Cloud berakhir: data Cloud terkunci. Hubungi penerbit lisensi.");
+        }
+        let pulled = self.pull_cloud(true).await?;
+        self.emit(json!({ "type": "changed", "table": "cloud" }));
+        Ok(json!({ "pulled": pulled }))
+    }
+
+    /// Backup Cloud ke Lokal: tarik semua data sekolah dari Supabase, terapkan ke
+    /// SQLite lokal, lalu buat berkas `.medpro-backup` memakai jalur backup biasa.
+    pub async fn cloud_backup_bytes(self: &Arc<Self>) -> AppResult<(String, Vec<u8>)> {
+        if lock(&self.device).mode != Mode::Host {
+            return biz("Backup Cloud dibuat dari perangkat Akun Pusat");
+        }
+        let pulled = self.cloud_pull_now().await?;
+        let (name, bytes) = self.backup_bytes()?;
+        self.emit(json!({ "type": "status" }));
+        let _ = pulled;
+        Ok((name.replace(".zip", "-cloud.medpro-backup.zip"), bytes))
     }
 
     // ---- Lisensi, akun & sesi ----

@@ -107,11 +107,18 @@ pub fn treatments(c: &Connection, a: &Value) -> AppResult<Vec<Value>> {
     let q = a.text("search").unwrap_or_default();
     rows(
         c,
-        &format!("{TREATMENT} WHERE (?1 IS NULL OR t.status = ?1) AND (?2 IS NULL OR date(t.check_in_at) >= ?2)
-                  AND (?3 IS NULL OR date(t.check_in_at) <= ?3)
+        &format!("{TREATMENT} WHERE (?1 IS NULL OR t.status = ?1) AND (?2 IS NULL OR t.check_in_at >= ?2)
+                  AND (?3 IS NULL OR t.check_in_at < ?3)
                   AND (?4 = '' OR p.full_name LIKE ?5 ESCAPE '\\' OR t.complaint LIKE ?5 ESCAPE '\\')
                   ORDER BY t.check_in_at DESC LIMIT ?6"),
-        params![a.text("status"), a.text("from"), a.text("to"), q, like(&q), a.int("limit").unwrap_or(300)],
+        params![
+            a.text("status"),
+            a.text("from"),
+            a.text("to").map(|t| super::upper_bound(&t)),
+            q,
+            like(&q),
+            a.int("limit").unwrap_or(300)
+        ],
     )
 }
 

@@ -1,0 +1,104 @@
+name: Verify (Frontend, Rust, Demo Backup)
+
+# Semua pengujian berat dijalankan di runner GitHub, bukan di workspace lokal.
+# Dipakai manual (workflow_dispatch) selama pengembangan, dan otomatis pada PR.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 22
+
+jobs:
+  frontend:
+    name: Frontend (typecheck, lint, test, build)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/check-app-identity.mjs
+        env:
+          APP_ID: com.prixmastudio.medicalpro
+      - run: node scripts/check-rules.mjs
+
+  rust:
+    name: Rust (test, clippy, format)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --no-default-features
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --no-default-features --all-targets -- -D warnings
+
+  demo-backup:
+    name: Bangun demo.medpro-backup
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    needs: rust
+    steps:
+      - name: Checkout (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Buat data sekolah fiktif
+        working-directory: src-tauri
+        run: cargo run --no-default-features --example demobackup -- "$GITHUB_WORKSPACE/demo.medpro-backup.zip"
+      - name: Ringkas isi backup
+        run: |
+          set -euo pipefail
+          ls -l demo.medpro-backup.zip
+          unzip -l demo.medpro-backup.zip | head -20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-medpro-backup
+          path: demo.medpro-backup.zip
+          if-no-files-found: error

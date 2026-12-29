@@ -77,6 +77,19 @@ export async function saveBackup(): Promise<boolean> {
   }
 }
 
+/** Backup Cloud ke Lokal: tarik semua data Cloud lalu simpan `.medpro-backup`. */
+export async function saveCloudBackup(): Promise<boolean> {
+  try {
+    if (inTauri) return await invoke<boolean>('save_cloud_backup')
+    const r = await fetch('/dev/cloud-backup')
+    if (!r.ok) throw await r.json()
+    download('MedicalPro-cloud-backup.medpro-backup.zip', await r.blob())
+    return true
+  } catch (e) {
+    throw toError(e)
+  }
+}
+
 const pickFile = () =>
   new Promise<File | null>((ok) => {
     const i = document.createElement('input')

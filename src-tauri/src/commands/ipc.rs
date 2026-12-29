@@ -54,6 +54,20 @@ pub async fn save_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppResul
     Ok(true)
 }
 
+/// Backup Cloud ke Lokal: tarik seluruh data `school_id` dari Supabase, terapkan ke
+/// SQLite, lalu simpan `.medpro-backup` seperti backup biasa. Tetap boleh saat GRACE.
+#[tauri::command]
+pub async fn save_cloud_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppResult<bool> {
+    let core = core.inner().clone();
+    let (name, bytes) = core.cloud_backup_bytes().await?;
+    let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() else {
+        return Ok(false);
+    };
+    write_to(&app, path, &bytes)?;
+    core.mark_backup()?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn restore_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppResult<bool> {
     let core = core.inner().clone();
