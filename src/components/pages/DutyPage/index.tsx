@@ -30,7 +30,7 @@ import { ItemPhoto } from '@/components/molecules/ItemPhoto'
 import { PhotoUpload } from '@/components/molecules/PhotoUpload'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { CustomModal } from '@/components/organisms/CustomModal'
-import { addDays, ATTENDANCE, date, DAYS, parseDate, SANCTION, today } from '@/lib/format'
+import { addDays, ATTENDANCE, date, DAYS, lookup, parseDate, periodLabel, SANCTION, today } from '@/lib/format'
 import { callNumber, openWhatsApp, prettyPhone } from '@/services/links'
 import { run, useQuery } from '@/services/query'
 import { ask, scanQr, toast } from '@/stores/ui'
@@ -96,7 +96,7 @@ export function DutyPage() {
     if (!found) return
     const res = await run<{ full_name: string; status: AttendanceStatus }>('duty.scan', { qr: found.qr })
     if (res) {
-      toast('success', `${res.value.full_name} — ${ATTENDANCE[res.value.status][0]}`)
+      toast('success', `${res.value.full_name} — ${lookup(ATTENDANCE, res.value.status)[0]}`)
     }
   }
 
@@ -278,7 +278,7 @@ export function DutyPage() {
                 {DAYS[dayIdx]}, {date(selectedDate)}
               </p>
               <p className="text-caption text-text-secondary">
-                Periode pelanggaran: <code className="font-mono">{day.data?.period_key ?? '-'}</code>
+                Periode pelanggaran: <strong className="font-semibold">{periodLabel(day.data?.period_key)}</strong>
               </p>
             </div>
             <CustomToggle
@@ -299,7 +299,7 @@ export function DutyPage() {
           ) : day.data?.roster.length ? (
             <div className="grid gap-3 md:grid-cols-2">
               {day.data.roster.map((r) => {
-                const st = r.status ? ATTENDANCE[r.status] : null
+                const st = r.status ? lookup(ATTENDANCE, r.status) : null
                 return (
                   <div
                     key={r.volunteer_id}
@@ -442,7 +442,7 @@ export function DutyPage() {
         <div className="grid gap-3">
           {sanctions.data?.length ? (
             sanctions.data.map((s) => {
-              const [label, tone] = SANCTION[s.level]
+              const [label, tone] = lookup(SANCTION, s.level)
               return (
                 <div
                   key={s.id}
@@ -456,7 +456,7 @@ export function DutyPage() {
                     </div>
                     <p className="mt-1 text-body text-text-primary">{s.sanction_text}</p>
                     <p className="mt-1 text-caption text-text-muted">
-                      Periode {s.period_key} · {date(s.created_at)}
+                      Periode {periodLabel(s.period_key)} · {date(s.created_at)}
                     </p>
                   </div>
                   {!s.resolved && (
@@ -619,7 +619,7 @@ export function DutyPage() {
                   hint="Dipakai tombol WhatsApp & telepon di kartu relawan."
                 />
                 <CustomInput
-                  label="Jabatan / Role"
+                  label="Jabatan di UKS"
                   placeholder="Ketua, Wakil, Bendahara, Sekretaris..."
                   value={volModal.role_title}
                   onChange={(v) => setVolModal({ ...volModal, role_title: v })}
@@ -761,7 +761,7 @@ export function DutyPage() {
               {detail.data.attendance.length ? (
                 detail.data.attendance.map((a) => (
                   <div key={a.status} className="rounded-lg border border-border-subtle bg-bg-elevated p-3">
-                    <p className="text-caption text-text-secondary">{ATTENDANCE[a.status][0]}</p>
+                    <p className="text-caption text-text-secondary">{lookup(ATTENDANCE, a.status)[0]}</p>
                     <p className="tnum text-h2">{a.count}</p>
                   </div>
                 ))

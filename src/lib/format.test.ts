@@ -14,10 +14,13 @@ describe('format', () => {
     expect(rupiah(-15000)).toBe('-Rp15.000')
   })
   it('desimal tanpa ekor floating-point', () => {
-    expect(decimal(34.5000000004, 1)).toBe('34.5')
-    expect(decimal(36.6 + 0.30000000000000004, 1)).toBe('36.9')
-    expect(decimal(1.2399999, 2)).toBe('1.24')
+    // Gaya Indonesia: koma desimal, nol di belakang dibuang.
+    expect(decimal(34.5000000004, 1)).toBe('34,5')
+    expect(decimal(36.6 + 0.30000000000000004, 1)).toBe('36,9')
+    expect(decimal(1.2399999, 2)).toBe('1,24')
     expect(decimal(12, 1)).toBe('12')
+    // Pembulatan simetris untuk angka negatif (Math.round(-1.5) = -1).
+    expect(decimal(-1.55, 1)).toBe('-1,6')
     expect(decimal(null)).toBe('–')
     expect(decimal(Number.NaN)).toBe('–')
   })

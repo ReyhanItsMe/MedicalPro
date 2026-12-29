@@ -131,6 +131,11 @@ impl Core {
         self.dir.join("photos")
     }
 
+    /// Mode perangkat saat ini (`None` sebelum onboarding selesai).
+    pub fn mode(&self) -> Mode {
+        lock(&self.device).mode
+    }
+
     pub fn temp_path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
@@ -741,6 +746,8 @@ impl Core {
             n += self.flush_sync().await?;
             if pull {
                 n += self.sync_photos().await?;
+                // Foto dari perangkat lain ikut ditarik (hanya yang belum ada).
+                n += self.pull_photos().await.unwrap_or(0);
             }
             match gagal {
                 Some(e) => Err(e),
@@ -928,7 +935,11 @@ impl Core {
     }
 
     /// Mengunggah foto lokal yang belum ada di Storage (`<school_id>/...`).
+    ///
     /// File sudah dikompres ≤1 MB saat disimpan; cache lokal tetap dipakai untuk tampilan.
+    /// Satu foto yang gagal **tidak** menghentikan sisa batch: foto bermasalah
+    /// dilewati dan dicoba lagi pada siklus berikutnya. Pengiriman hanya dihentikan
+    /// bila beberapa foto berturut-turut gagal, tanda jaringannya yang bermasalah.
     async fn sync_photos(self: &Arc<Self>) -> AppResult<usize> {
         let Some(school) = self.cloud.school_id() else { return Ok(0) };
         let dir = self.photos();
@@ -939,6 +950,7 @@ impl Core {
             .collect();
         names.sort();
         let mut n = 0usize;
+        let mut gagal = 0u32;
         for name in names {
             if self.with_db(|c| Ok(sync::photo_uploaded(c, &name)))? {
                 continue;
@@ -949,11 +961,49 @@ impl Core {
                 continue;
             }
             let len = bytes.len() as i64;
-            self.cloud.storage_put(&format!("{school}/{name}"), bytes).await?;
-            self.with_db(|c| sync::mark_photo(c, &name, len))?;
-            n += 1;
+            match self.cloud.storage_put(&format!("{school}/{name}"), bytes).await {
+                Ok(()) => {
+                    self.with_db(|c| sync::mark_photo(c, &name, len))?;
+                    n += 1;
+                }
+                // Satu foto bermasalah (rusak/ditolak/jaringan): lewati saja.
+                Err(_) => {
+                    gagal += 1;
+                    if gagal >= 3 {
+                        break;
+                    }
+                }
+            }
             if n >= 20 {
                 break;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Menarik foto dari Cloud Storage yang belum ada di folder `photos/`.
+    ///
+    /// Hemat kuota: nama berkas yang **sudah ada** di perangkat tidak diunduh ulang,
+    /// dan tiap siklus hanya mengambil maksimal 20 foto.
+    async fn pull_photos(self: &Arc<Self>) -> AppResult<usize> {
+        let Some(school) = self.cloud.school_id() else { return Ok(0) };
+        let dir = self.photos();
+        fs::create_dir_all(&dir)?;
+        let names = self.cloud.storage_list(&school).await?;
+        let mut n = 0usize;
+        for name in names {
+            if !utils::image::is_safe_name(&name) || dir.join(&name).is_file() {
+                continue;
+            }
+            let Ok(bytes) = self.cloud.storage_get(&format!("{school}/{name}")).await else { continue };
+            if bytes.is_empty() || bytes.len() > 1_000_000 {
+                continue;
+            }
+            if fs::write(dir.join(&name), bytes).is_ok() {
+                n += 1;
+                if n >= 20 {
+                    break;
+                }
             }
         }
         Ok(n)
@@ -1231,15 +1281,16 @@ impl Core {
     }
 
     pub async fn restore(self: &Arc<Self>, archive: &Path) -> AppResult<()> {
+        // Cek awal: hanya Akun Pusat (atau perangkat yang belum punya akun) yang boleh memulihkan.
         self.can_restore()?;
-        // Lisensi perangkat TIDAK boleh ikut tertimpa isi backup: kunci lisensi
-        // diambil dari perangkat ini dan dipasang kembali setelah penukaran data.
-        let license_key = self
-            .with_db(|c| settings::get(c, license::LICENSE_SETTING_KEY))
-            .ok()
-            .filter(|k| !k.trim().is_empty());
-        // Lisensi aktif → nama sekolah di backup wajib sama (cegah data sekolah lain).
-        let active_school = self.license_status().active.then(|| self.license_status().school).flatten();
+        // Kunci lisensi perangkat TIDAK boleh tertimpa isi backup, jadi kunci diambil
+        // dari perangkat ini lebih dulu dan dipasang kembali setelah penukaran data.
+        // Dibaca dengan `lock(&self.db)` langsung: perangkat baru (belum punya akun)
+        // tidak punya database terbuka, dan itu bukan kesalahan.
+        let license_key = lock(&self.db).as_ref().and_then(|c| {
+            let key = settings::get(c, license::LICENSE_SETTING_KEY).unwrap_or_default();
+            Some(key).filter(|k| !k.trim().is_empty())
+        });
         let (me, archive) = (self.clone(), archive.to_path_buf());
         tokio::task::spawn_blocking(move || {
             let stage = me.temp_path("restore-stage");
@@ -1255,7 +1306,23 @@ impl Core {
                     return Err(e);
                 }
             };
-            if let Err(e) = backup::ensure_same_school(active_school.as_deref(), &backup_school) {
+            // Cek ulang TEPAT sebelum data aktif disentuh: selama ekstraksi berjalan
+            // mode perangkat atau lisensi bisa berubah (mis. pengguna keluar atau
+            // lisensi dinonaktifkan), jadi keputusan akhir diambil dari kondisi
+            // sekarang, bukan dari kondisi saat tombol ditekan.
+            if let Err(e) = me.can_restore() {
+                let _ = fs::remove_dir_all(&stage);
+                return Err(e);
+            }
+            let school_now = match lock(&me.db).as_ref() {
+                Some(c) => {
+                    let lic = license::current_with_key(c, &me.verifying_key);
+                    lic.active.then_some(lic.school).flatten()
+                }
+                // Belum ada database = perangkat baru tanpa lisensi.
+                None => None,
+            };
+            if let Err(e) = backup::ensure_same_school(school_now.as_deref(), &backup_school) {
                 let _ = fs::remove_dir_all(&stage);
                 return Err(e);
             }

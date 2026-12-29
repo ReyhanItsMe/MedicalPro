@@ -54,9 +54,11 @@ pub fn parse_dt(s: &str) -> AppResult<NaiveDateTime> {
             return Ok(dt);
         }
     }
-    // RFC 3339 (mis. baris dari Cloud): buang zona waktunya.
+    // RFC 3339 (mis. baris dari Cloud, `...+07:00` atau `...Z`): konversi ke zona
+    // waktu perangkat, bukan sekadar membuang offset-nya. Tanpa ini jam Cloud
+    // tampil bergeser beberapa jam pada perangkat di WIB/WITA/WIT.
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(text) {
-        return Ok(dt.naive_local());
+        return Ok(dt.with_timezone(&Local).naive_local());
     }
     // Tanggal saja (mis. `2026-12-29`) dianggap tengah malam.
     if let Ok(d) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
@@ -66,12 +68,21 @@ pub fn parse_dt(s: &str) -> AppResult<NaiveDateTime> {
 }
 
 pub fn parse_date(s: &str) -> AppResult<NaiveDate> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").or_else(|_| biz(format!("Format tanggal tidak valid: {s}")))
+    NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
+        .or_else(|_| biz(format!("Format tanggal tidak valid: {s}")))
 }
 
+/// Batas panjang password: Argon2 memproses seluruh input, jadi password sangat
+/// panjang hanya membebani perangkat tanpa menambah keamanan nyata.
+pub const PASSWORD_MAX: usize = 128;
+
 pub fn hash_password(pw: &str) -> AppResult<String> {
-    if pw.chars().count() < 6 {
+    let len = pw.chars().count();
+    if len < 6 {
         return biz("Password minimal 6 karakter");
+    }
+    if len > PASSWORD_MAX {
+        return biz(format!("Password maksimal {PASSWORD_MAX} karakter"));
     }
     // argon2 0.6: salt acak dibangkitkan internal (fitur `getrandom`).
     Argon2::default()

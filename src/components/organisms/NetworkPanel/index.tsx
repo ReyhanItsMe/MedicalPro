@@ -6,6 +6,8 @@ import { CustomToggle } from '@/components/atoms/CustomToggle'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { Chip } from '@/components/molecules/Chip'
 import { dateTime, NETWORK_MODES } from '@/lib/format'
+import { errorMessage } from '@/lib/error'
+
 import { call } from '@/services/api'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
@@ -30,7 +32,7 @@ export function NetworkPanel() {
       if (next) await setStatus(next)
       toast(on ? 'success' : 'info', on ? 'Server lokal aktif' : 'Server lokal dimatikan')
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     } finally {
       setBusy(false)
     }

@@ -1,4 +1,8 @@
-use std::{io::Write, path::PathBuf, sync::Arc};
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::Value;
@@ -7,9 +11,14 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_fs::{FsExt, OpenOptions};
 
 use crate::{
-    core::Core,
+    core::{Core, Mode},
     error::{AppError, AppResult},
+    utils::random_token,
 };
+
+/// Batas ukuran berkas yang boleh lewat IPC (impor/ekspor/backup): 512 MB.
+/// Backup sekolah wajar jauh di bawah ini (database + foto ≤1 MB per file).
+const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
 
 #[tauri::command]
 pub async fn core_invoke(
@@ -19,6 +28,23 @@ pub async fn core_invoke(
     request_id: Option<String>,
 ) -> AppResult<Value> {
     core.inner().clone().invoke(&cmd, args, request_id).await
+}
+
+/// Nama berkas aman untuk dialog simpan: buang pemisah path dan karakter kendali
+/// supaya nama kiriman tidak bisa dipakai menulis ke luar folder pilihan pengguna.
+fn safe_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| {
+            !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').trim();
+    if trimmed.is_empty() {
+        "MedicalPro".to_string()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
 }
 
 /// Lewat plugin fs supaya URI `content://` Android juga bisa ditulis.
@@ -34,24 +60,49 @@ fn write_to(app: &AppHandle, path: FilePath, bytes: &[u8]) -> AppResult<()> {
 /// Mengembalikan false bila pengguna membatalkan dialog.
 #[tauri::command]
 pub async fn save_file(app: AppHandle, name: String, data: String) -> AppResult<bool> {
-    let bytes = B64.decode(data).map_err(|e| AppError::Internal(e.to_string()))?;
-    let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() else {
-        return Ok(false);
-    };
-    write_to(&app, path, &bytes)?;
-    Ok(true)
+    let bytes = B64
+        .decode(data)
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(AppError::Business(
+            "Berkas terlalu besar untuk disimpan (maksimal 512 MB)".into(),
+        ));
+    }
+    let name = safe_file_name(&name);
+    // Dialog & penulisan berkas bersifat blocking: jalankan di thread blocking agar
+    // tidak menahan runtime async (UI tetap responsif).
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() else {
+            return Ok(false);
+        };
+        write_to(&app, path, &bytes)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
 pub async fn save_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppResult<bool> {
     let core = core.inner().clone();
+    // Periksa mode lebih dulu: Client tidak boleh membuat/menimpa backup sekolah.
+    if core.mode() != Mode::Host {
+        return Err(AppError::Business(
+            "Backup hanya bisa dibuat dari perangkat Akun Pusat".into(),
+        ));
+    }
     let (name, bytes) = core.backup_bytes()?;
-    let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() else {
-        return Ok(false);
-    };
-    write_to(&app, path, &bytes)?;
-    core.mark_backup()?;
-    Ok(true)
+    let name = safe_file_name(&name);
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() else {
+            return Ok(false);
+        };
+        write_to(&app, path, &bytes)?;
+        core.mark_backup()?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
 /// Backup Cloud ke Lokal: tarik seluruh data `school_id` dari Supabase, terapkan ke
@@ -59,27 +110,62 @@ pub async fn save_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppResul
 #[tauri::command]
 pub async fn save_cloud_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppResult<bool> {
     let core = core.inner().clone();
+    if core.mode() != Mode::Host {
+        return Err(AppError::Business(
+            "Backup Cloud hanya bisa dibuat dari perangkat Akun Pusat".into(),
+        ));
+    }
     let (name, bytes) = core.cloud_backup_bytes().await?;
-    let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() else {
-        return Ok(false);
-    };
-    write_to(&app, path, &bytes)?;
-    core.mark_backup()?;
-    Ok(true)
+    let name = safe_file_name(&name);
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app.dialog().file().set_file_name(name).blocking_save_file() else {
+            return Ok(false);
+        };
+        write_to(&app, path, &bytes)?;
+        core.mark_backup()?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
 pub async fn restore_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppResult<bool> {
     let core = core.inner().clone();
     core.can_restore()?;
-    let Some(path) = app.dialog().file().blocking_pick_file() else {
+    // Nama berkas sementara unik: dua pemulihan berurutan (atau sisa berkas lama)
+    // tidak boleh saling menimpa.
+    let tmp: PathBuf = core.temp_path(&format!("restore-{}.zip", &random_token()[..12]));
+    // Membaca berkas (bisa dari `content://` Android) bersifat blocking.
+    let picked = tauri::async_runtime::spawn_blocking(move || -> AppResult<Option<Vec<u8>>> {
+        let Some(path) = app.dialog().file().blocking_pick_file() else {
+            return Ok(None);
+        };
+        let mut o = OpenOptions::new();
+        o.read(true);
+        let mut src = app.fs().open(path, o)?;
+        let mut buf: Vec<u8> = Vec::new();
+        // Baca maksimal satu byte di atas batas agar berkas kebesaran bisa ditolak
+        // tanpa menghabiskan memori perangkat.
+        src.by_ref()
+            .take(MAX_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut buf)?;
+        Ok(Some(buf))
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))??;
+    let Some(bytes) = picked else {
         return Ok(false);
     };
-    let mut o = OpenOptions::new();
-    o.read(true);
-    let mut src = app.fs().open(path, o)?;
-    let tmp: PathBuf = core.temp_path("restore-upload.zip");
-    std::io::copy(&mut src, &mut std::fs::File::create(&tmp)?)?;
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(AppError::Business(
+            "Berkas backup terlalu besar (maksimal 512 MB)".into(),
+        ));
+    }
+    let path = tmp.clone();
+    tauri::async_runtime::spawn_blocking(move || std::fs::write(&path, &bytes))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
     let res = core.restore(&tmp).await;
     let _ = std::fs::remove_file(&tmp);
     res?;

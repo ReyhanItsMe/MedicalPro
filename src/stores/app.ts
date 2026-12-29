@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/error'
 import { create } from 'zustand'
 import { call, onEvent } from '@/services/api'
 import { pushNative } from '@/services/notify'
@@ -34,7 +35,7 @@ export const useApp = create<App>()((set, get) => ({
     try {
       set({ status, boot: await call<Bootstrap>('bootstrap'), fatal: null })
     } catch (e) {
-      set({ status, fatal: (e as { message: string }).message })
+      set({ status, fatal: errorMessage(e) })
     }
   },
   refresh: async () => get().setStatus(await call<AppStatus>('app.status')),

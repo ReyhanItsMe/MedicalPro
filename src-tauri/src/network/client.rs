@@ -6,6 +6,7 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
+use rand::Rng;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -47,8 +48,14 @@ impl Client {
              CREATE TABLE IF NOT EXISTS offline_queue (
                id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL UNIQUE, cmd TEXT NOT NULL, args TEXT NOT NULL,
                created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', error TEXT);
-             CREATE TABLE IF NOT EXISTS read_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS read_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, at TEXT, bytes INTEGER NOT NULL DEFAULT 0);",
         )?;
+        // Tabel dari versi lama belum punya kolom `at`/`bytes`.
+        let _ = db.execute("ALTER TABLE read_cache ADD COLUMN at TEXT", []);
+        let _ = db.execute(
+            "ALTER TABLE read_cache ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(15))
@@ -57,6 +64,12 @@ impl Client {
             .map_err(|e| AppError::Internal(e.to_string()))?;
         Ok(Self { http, db: Mutex::new(db), connected: Mutex::new(false), flushing: tokio::sync::Mutex::new(()) })
     }
+
+    /// Cache baca: satu entri maksimal 256 KB, total maksimal 4 MB, umur 7 hari.
+    /// Tanpa batas ini cache bisa menggelembung dan memakan penyimpanan HP.
+    const CACHE_MAX_VALUE: i64 = 256 * 1024;
+    const CACHE_MAX_TOTAL: i64 = 4 * 1024 * 1024;
+    const CACHE_TTL_DAYS: i64 = 7;
 
     fn db(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
@@ -116,9 +129,7 @@ impl Client {
     pub async fn rpc(&self, r: &Remote, cmd: &str, args: Value, rid: Option<String>) -> AppResult<Value> {
         let read = is_read(cmd);
         let key = format!("{cmd}:{args}");
-        let cached = || -> AppResult<Option<String>> {
-            Ok(self.db().query_row("SELECT value FROM read_cache WHERE key=?1", [&key], |r| r.get(0)).optional()?)
-        };
+        let cached = || self.cache_get(&key);
         if !self.is_connected() {
             // Jangan membuat pengguna menunggu timeout ketika sudah tahu terputus.
             if read {
@@ -132,7 +143,7 @@ impl Client {
         match self.send(r, cmd, &args, rid.as_deref()).await {
             Ok(v) => {
                 if read && cmd != "stats.report" {
-                    self.db().execute("INSERT OR REPLACE INTO read_cache(key, value) VALUES (?1,?2)", params![key, v.to_string()])?;
+                    self.cache_put(&key, &v.to_string())?;
                 }
                 Ok(v)
             }
@@ -144,6 +155,51 @@ impl Client {
             Err(AppError::Network(_)) => self.enqueue(cmd, &args, rid),
             Err(e) => Err(e),
         }
+    }
+
+    /// Menyimpan hasil baca ke cache sekaligus merapikan entri lama/beken.
+    fn cache_put(&self, key: &str, value: &str) -> AppResult<()> {
+        let bytes = value.len() as i64;
+        if bytes > Self::CACHE_MAX_VALUE {
+            // Payload besar (mis. daftar panjang) tidak di-cache: lebih baik ambil
+            // ulang saat online daripada memenuhi penyimpanan.
+            return Ok(());
+        }
+        let c = self.db();
+        c.execute(
+            "INSERT OR REPLACE INTO read_cache(key, value, at, bytes) VALUES (?1,?2,?3,?4)",
+            params![key, value, now_str(), bytes],
+        )?;
+        // Bersihkan entri kedaluwarsa, lalu bila total masih terlalu besar buang
+        // yang paling lama dipakai.
+        let cutoff =
+            crate::utils::fmt(crate::utils::now() - chrono::Duration::days(Self::CACHE_TTL_DAYS));
+        c.execute(
+            "DELETE FROM read_cache WHERE at IS NOT NULL AND at < ?1",
+            [cutoff],
+        )?;
+        let total = crate::db::int(&c, "SELECT COALESCE(SUM(bytes), 0) FROM read_cache", [])?;
+        if total > Self::CACHE_MAX_TOTAL {
+            c.execute(
+                "DELETE FROM read_cache WHERE key IN (SELECT key FROM read_cache ORDER BY COALESCE(at, '') LIMIT 50)",
+                [],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Memeriksa satu entri cache; entri kedaluwarsa dianggap tidak ada.
+    fn cache_get(&self, key: &str) -> AppResult<Option<String>> {
+        let cutoff =
+            crate::utils::fmt(crate::utils::now() - chrono::Duration::days(Self::CACHE_TTL_DAYS));
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT value FROM read_cache WHERE key = ?1 AND (at IS NULL OR at >= ?2)",
+                params![key, cutoff],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     fn enqueue(&self, cmd: &str, args: &Value, rid: Option<String>) -> AppResult<Value> {
@@ -175,7 +231,9 @@ impl Client {
 
     /// Mengirim antrean berurutan. Penolakan aturan bisnis ditandai FAILED agar bisa ditinjau.
     pub async fn flush(&self, core: &Core, r: &Remote) -> AppResult<()> {
-        let Ok(_guard) = self.flushing.try_lock() else { return Ok(()) };
+        let Ok(_guard) = self.flushing.try_lock() else {
+            return Ok(());
+        };
         loop {
             let next = rows(&self.db(), "SELECT * FROM offline_queue WHERE status='PENDING' ORDER BY id LIMIT 1", [])?.pop();
             let Some(q) = next else { return Ok(()) };
@@ -189,6 +247,9 @@ impl Client {
                 Err(AppError::Business(m) | AppError::Internal(m)) => {
                     self.db().execute("UPDATE offline_queue SET status='FAILED', error=?1 WHERE id=?2", params![m, id])?;
                 }
+                // Termasuk `Unauthorized` (sesi tidak berlaku, mis. Host mengganti
+                // password): antrean tetap tersimpan, dan pemanggil melepas koneksi
+                // sekali saja alih-alih mengulang tiap 10 detik.
                 Err(e) => return Err(e),
             }
             core.emit(json!({ "type": "status" }));
@@ -201,9 +262,13 @@ enum End {
     Kicked,
 }
 
-/// Menjaga WebSocket tetap hidup dan mencoba lagi tiap 3 detik saat terputus.
+/// Menjaga WebSocket tetap hidup. Saat terputus, jeda mencoba lagi memakai
+/// **backoff + jitter** (1s, 2s, 4s, … maksimal 30s, ditambah 0–500 ms acak) supaya
+/// banyak HP tidak menyambung serentak dan baterai tidak terkuras saat Host mati.
 pub async fn run(core: Arc<Core>, r: Remote) {
+    let mut attempt: u32 = 0;
     loop {
+        let started = Instant::now();
         let end = session(&core, &r).await;
         if core.client.set_connected(false) {
             core.emit(json!({ "type": "status" }));
@@ -213,22 +278,39 @@ pub async fn run(core: Arc<Core>, r: Remote) {
             core.emit(json!({ "type": "kicked" }));
             return;
         }
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Koneksi yang sempat hidup cukup lama dianggap sehat → mulai dari jeda pendek.
+        attempt = if started.elapsed() > Duration::from_secs(30) {
+            0
+        } else {
+            attempt.saturating_add(1)
+        };
+        let base = Duration::from_secs(1u64 << attempt.min(5)).min(Duration::from_secs(30));
+        let jitter = Duration::from_millis(rand::rng().random_range(0..500));
+        tokio::time::sleep(base + jitter).await;
     }
 }
 
 async fn session(core: &Arc<Core>, r: &Remote) -> End {
-    let Ok(mut rq) = format!("ws://{}:{}/api/ws", r.ip, r.port).into_client_request() else { return End::Lost };
+    let Ok(mut rq) = format!("ws://{}:{}/api/ws", r.ip, r.port).into_client_request() else {
+        return End::Lost;
+    };
     if let Ok(v) = format!("Bearer {}", r.token).parse() {
         rq.headers_mut().insert("authorization", v);
     }
-    let mut sock = match tokio::time::timeout(Duration::from_secs(5), tokio_tungstenite::connect_async(rq)).await {
-        Ok(Ok((s, _))) => s,
-        Ok(Err(tungstenite::Error::Http(rs))) if rs.status().as_u16() == 401 => return End::Kicked,
-        _ => return End::Lost,
-    };
+    let mut sock =
+        match tokio::time::timeout(Duration::from_secs(5), tokio_tungstenite::connect_async(rq))
+            .await
+        {
+            Ok(Ok((s, _))) => s,
+            Ok(Err(tungstenite::Error::Http(rs))) if rs.status().as_u16() == 401 => {
+                return End::Kicked
+            }
+            _ => return End::Lost,
+        };
     core.client.set_connected(true);
-    let _ = core.client.flush(core, r).await;
+    if let Err(AppError::Unauthorized(_)) = core.client.flush(core, r).await {
+        return End::Kicked;
+    }
     core.emit(json!({ "type": "status" }));
     core.emit(json!({ "type": "changed", "table": "*" }));
     let mut tick = tokio::time::interval(Duration::from_secs(10));
@@ -252,7 +334,10 @@ async fn session(core: &Arc<Core>, r: &Remote) -> End {
                 if last.elapsed() > Duration::from_secs(25) || sock.send(Message::Text("{\"type\":\"ping\"}".into())).await.is_err() {
                     return End::Lost;
                 }
-                let _ = core.client.flush(core, r).await;
+                // Sesi ditolak → keluar sekarang, jangan mengulang tiap 10 detik.
+                if let Err(AppError::Unauthorized(_)) = core.client.flush(core, r).await {
+                    return End::Kicked;
+                }
             }
         }
     }

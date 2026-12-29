@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { useId, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { cx, number } from '@/lib/format'
 import { controlClass, Field, type FieldProps } from '../Field'
 import { Icon } from '../Icon'
@@ -52,15 +52,45 @@ export function CustomTextarea({ label, hint, error, required, className, value,
   )
 }
 
-/** Angka bulat dengan pemisah ribuan. */
-export const NumberInput = ({ value, onChange, ...rest }: Omit<Props, 'value' | 'onChange'> & { value: number | null; onChange: (v: number | null) => void }) => (
-  <CustomInput
-    {...rest}
-    inputMode="numeric"
-    value={value === null ? '' : number(value)}
-    onChange={(s) => {
-      const d = s.replace(/\D/g, '').slice(0, 12)
-      onChange(d ? Number(d) : null)
-    }}
-  />
-)
+/** Angka dengan pemisah ribuan; `decimal` mengizinkan koma desimal (2,5). */
+const parseNum = (s: string, decimal: boolean): number | null => {
+  const clean = decimal ? s.replace(/[^\d.,]/g, '').replace(/,/g, '.') : s.replace(/\D/g, '')
+  if (!clean || clean === '.') return null
+  const n = Number(clean)
+  return Number.isFinite(n) ? n : null
+}
+const showNum = (v: number | null, decimal: boolean) =>
+  v === null ? '' : decimal ? String(v).replace('.', ',') : number(v)
+
+export const NumberInput = ({
+  value,
+  onChange,
+  decimal = false,
+  ...rest
+}: Omit<Props, 'value' | 'onChange'> & {
+  value: number | null
+  onChange: (v: number | null) => void
+  /** Izinkan angka desimal (dipakai jumlah stok yang bisa pecahan). */
+  decimal?: boolean
+}) => {
+  const [text, setText] = useState(() => showNum(value, decimal))
+  // Nilai dari luar (mis. modal dibuka dengan isi awal) disalin ke kotak isian,
+  // kecuali bila teks yang sedang diketik sudah mewakili nilai itu. Tanpa ini,
+  // mengetik "2," akan langsung berubah jadi "2".
+  useEffect(() => {
+    if (parseNum(text, decimal) !== value) setText(showNum(value, decimal))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, decimal])
+  return (
+    <CustomInput
+      {...rest}
+      inputMode={decimal ? 'decimal' : 'numeric'}
+      value={text}
+      onChange={(raw) => {
+        const clean = decimal ? raw.replace(/[^\d.,]/g, '').replace(/,/g, '.') : raw.replace(/\D/g, '')
+        setText(decimal ? clean.replace('.', ',') : clean)
+        onChange(parseNum(clean, decimal))
+      }}
+    />
+  )
+}

@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs'
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
-import { ATTENDANCE, date, dateTime, duration, MUTATION, RAB_STATUS, rupiah, SANCTION } from '@/lib/format'
+import { ATTENDANCE, date, dateTime, duration, lookup, MUTATION, RAB_STATUS, rupiah, SANCTION } from '@/lib/format'
 import { saveFile } from './api'
 import type { LicenseStatus, Report } from '@/types'
 
@@ -150,7 +150,7 @@ export async function exportExcel(r: Report, license?: LicenseStatus): Promise<b
     sMut.addRow({
       at: dateTime(m.created_at),
       item: m.item_name,
-      type: MUTATION[m.type][0],
+      type: lookup(MUTATION, m.type)[0],
       qty: m.qty,
       unit: m.unit,
       batch: m.batch_code ?? '-',
@@ -174,7 +174,7 @@ export async function exportExcel(r: Report, license?: LicenseStatus): Promise<b
     sDuty.addRow({
       date: date(a.date),
       name: a.full_name,
-      status: ATTENDANCE[a.status][0],
+      status: lookup(ATTENDANCE, a.status)[0],
       at: a.scanned_at ? dateTime(a.scanned_at) : '-',
       swap: a.swap_with_name ?? '-',
       note: a.note ?? '-',
@@ -198,7 +198,7 @@ export async function exportExcel(r: Report, license?: LicenseStatus): Promise<b
       name: s.full_name,
       period: s.period_key,
       count: s.absence_count,
-      level: SANCTION[s.level][0],
+      level: lookup(SANCTION, s.level)[0],
       text: s.sanction_text,
       resolved: s.resolved ? 'Selesai' : 'Aktif',
     }),
@@ -242,7 +242,7 @@ export async function exportExcel(r: Report, license?: LicenseStatus): Promise<b
     p.items.forEach((it) =>
       sRab.addRow({
         title: p.title,
-        status: RAB_STATUS[p.status][0],
+        status: lookup(RAB_STATUS, p.status)[0],
         item: it.item_name,
         cat: it.category,
         qty: it.qty,

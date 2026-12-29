@@ -64,14 +64,21 @@ impl IntoResponse for AppError {
 }
 
 pub async fn start(core: Arc<Core>, port: u16) -> AppResult<Handle> {
-    let listener = TcpListener::bind(("0.0.0.0", port))
-        .await
-        .map_err(|e| AppError::Business(format!("Nomor jaringan {port} tidak bisa dipakai ({e}). Pilih nomor lain di Pengaturan.")))?;
+    let listener = TcpListener::bind(("0.0.0.0", port)).await.map_err(|e| {
+        AppError::Business(format!(
+            "Nomor jaringan {port} tidak bisa dipakai ({e}). Pilih nomor lain di Pengaturan."
+        ))
+    })?;
     let port = listener.local_addr()?.port();
     let (stop, rx) = watch::channel(false);
     let srv = Srv { core, stop: rx.clone(), failures: Arc::default() };
     let app = Router::new()
-        .route("/api/login", post(login))
+        // Login hanya mengirim username/password/nama perangkat: batas kecil khusus
+        // untuk rute ini supaya payload raksasa tidak pernah diparse.
+        .route(
+            "/api/login",
+            post(login).layer(DefaultBodyLimit::max(8 * 1024)),
+        )
         .route("/api/rpc", post(rpc))
         .route("/api/ws", get(ws))
         .layer(DefaultBodyLimit::max(20 * 1024 * 1024))
@@ -99,11 +106,19 @@ async fn login(State(s): State<Srv>, ConnectInfo(addr): ConnectInfo<SocketAddr>,
     let (user, dev) = (b.text("username").unwrap_or_default(), b.text("device_name").unwrap_or_else(|| "Perangkat".into()));
     let pw = b.get("password").and_then(Value::as_str).unwrap_or("").to_string();
     let core = s.core.clone();
-    let out = tokio::task::spawn_blocking(move || core.open_session(&user, &pw, &dev, &ip.to_string())).await?;
-    if out.is_err() {
+    let out =
+        tokio::task::spawn_blocking(move || core.open_session(&user, &pw, &dev, &ip.to_string()))
+            .await?;
+    {
         let mut f = s.failures.lock().unwrap_or_else(|e| e.into_inner());
-        let e = f.entry(ip).or_insert((0, Instant::now()));
-        *e = (e.0 + 1, Instant::now());
+        if out.is_ok() {
+            // Login berhasil: hitungan gagal IP ini direset supaya percobaan lama
+            // tidak membuat perangkat terkunci pada login berikutnya.
+            f.remove(&ip);
+        } else {
+            let e = f.entry(ip).or_insert((0, Instant::now()));
+            *e = (e.0 + 1, Instant::now());
+        }
     }
     out.map(Json)
 }
@@ -132,12 +147,25 @@ async fn ws(State(s): State<Srv>, h: HeaderMap, up: WebSocketUpgrade) -> AppResu
     Ok(up.on_upgrade(move |sock| ws_loop(s, h, sock)))
 }
 
+/// Batas diam satu koneksi WebSocket: Client mengirim ping tiap 10 detik, jadi
+/// 90 detik tanpa pesan berarti perangkat sudah hilang dari jaringan.
+const WS_IDLE: Duration = Duration::from_secs(90);
+
 async fn ws_loop(s: Srv, h: HeaderMap, mut sock: WebSocket) {
     let mut events = s.core.subscribe();
     let mut stop = s.stop.clone();
+    let mut idle = tokio::time::interval(Duration::from_secs(15));
+    let mut last_seen = Instant::now();
     loop {
         tokio::select! {
             () = async { let _ = stop.wait_for(|x| *x).await; } => break,
+            // Soket yang diam terlalu lama diputus agar koneksi mati tidak
+            // menggantung selamanya di daftar sesi Host.
+            _ = idle.tick() => {
+                if last_seen.elapsed() > WS_IDLE {
+                    break;
+                }
+            }
             ev = events.recv() => match ev {
                 Ok(ev) if ev["type"] == "session_revoked" => {
                     if auth(&s, &h).await.is_err() {
@@ -157,10 +185,11 @@ async fn ws_loop(s: Srv, h: HeaderMap, mut sock: WebSocket) {
             },
             msg = sock.recv() => match msg {
                 Some(Ok(Message::Text(_))) => {
+                    last_seen = Instant::now();
                     if auth(&s, &h).await.is_err() || sock.send(Message::Text("{\"type\":\"pong\"}".into())).await.is_err() { break }
                 }
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break,
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => last_seen = Instant::now(),
             },
         }
     }

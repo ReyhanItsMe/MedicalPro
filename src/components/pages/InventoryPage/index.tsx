@@ -26,11 +26,11 @@ import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { CustomModal } from '@/components/organisms/CustomModal'
 import { InventoryForm } from '@/components/organisms/InventoryForm'
 import { MedicalAssets } from '@/components/organisms/MedicalAssets'
-import { date, dateTime, daysUntil, MUTATION, number, rupiah } from '@/lib/format'
+import { date, dateTime, daysUntil, lookup, MUTATION, number, rupiah } from '@/lib/format'
 import { displayQty, formatQty } from '@/lib/units'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
-import { ask, useUi } from '@/stores/ui'
+import { ask, toast, useUi } from '@/stores/ui'
 import type { Batch, Item, ItemDetail } from '@/types'
 
 type FlagFilter = 'low' | 'expiring' | 'expired' | 'out'
@@ -142,7 +142,12 @@ export function InventoryPage() {
   )
 
   const doStockIn = async () => {
-    if (!stockInItem || !inQty || inQty < 1) return
+    if (!stockInItem) return
+    // Jumlah boleh pecahan (mis. 2,5 botol), tetapi harus angka yang masuk akal.
+    if (inQty === null || !Number.isFinite(inQty) || inQty <= 0) {
+      toast('error', 'Jumlah stok masuk wajib diisi lebih dari 0')
+      return
+    }
     const res = await run(
       'stock.in',
       {
@@ -164,7 +169,22 @@ export function InventoryPage() {
   }
 
   const doAdjust = async () => {
-    if (!adjBatch || adjQty === null) return
+    if (!adjBatch) return
+    if (adjQty === null || !Number.isFinite(adjQty) || adjQty < 0) {
+      toast('error', 'Jumlah wajib diisi angka 0 atau lebih')
+      return
+    }
+    const sisa = Number(adjBatch.batch.qty_remaining)
+    if (adjBatch.mode === 'dispose') {
+      if (adjQty <= 0) {
+        toast('error', 'Jumlah yang dibuang harus lebih dari 0')
+        return
+      }
+      if (Number.isFinite(sisa) && adjQty > sisa) {
+        toast('error', `Jumlah dibuang tidak boleh melebihi sisa batch (${formatQty(sisa, activeDetail?.unit ?? '')})`)
+        return
+      }
+    }
     const payload: Record<string, unknown> = {
       batch_id: adjBatch.batch.id,
       note: adjNote.trim() || null,
@@ -472,7 +492,7 @@ export function InventoryPage() {
               <div className="grid gap-2">
                 {detail.data?.mutations.length ? (
                   detail.data.mutations.map((m) => {
-                    const [label, tone] = MUTATION[m.type]
+                    const [label, tone] = lookup(MUTATION, m.type)
                     return (
                       <div
                         key={m.id}
@@ -516,7 +536,14 @@ export function InventoryPage() {
         }
       >
         <div className="grid gap-4">
-          <NumberInput label={`Jumlah (${stockInItem?.unit ?? ''})`} value={inQty} onChange={setInQty} required />
+          <NumberInput
+            label={`Jumlah (${stockInItem?.unit ?? ''})`}
+            value={inQty}
+            onChange={setInQty}
+            decimal
+            placeholder="Contoh: 2,5"
+            required
+          />
           <CustomInput label="Nomor Batch (opsional)" value={inBatch} onChange={setInBatch} mono />
           <CustomDatePicker label="Tanggal Kedaluwarsa" value={inExp} onChange={setInExp} presets={EXPIRY_PRESETS} clearable />
           <CustomInput label="Catatan (opsional)" value={inNote} onChange={setInNote} placeholder="Contoh: Pembelian apotek" />
@@ -542,8 +569,10 @@ export function InventoryPage() {
         <div className="grid gap-4">
           <NumberInput
             label={adjBatch?.mode === 'dispose' ? 'Jumlah Dibuang' : 'Jumlah Hasil Hitung Fisik'}
+            hint={adjBatch?.mode === 'dispose' ? `Maksimal ${formatQty(adjBatch.batch.qty_remaining, activeDetail?.unit ?? '')}` : undefined}
             value={adjQty}
             onChange={setAdjQty}
+            decimal
             required
           />
           <CustomInput label="Catatan" value={adjNote} onChange={setAdjNote} placeholder="Alasan penyesuaian" />

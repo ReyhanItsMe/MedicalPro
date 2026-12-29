@@ -30,7 +30,7 @@ import { EmptyState } from '@/components/molecules/EmptyState'
 import { StatCard } from '@/components/molecules/StatCard'
 import { VitalsChips } from '@/components/molecules/VitalsChips'
 import { DataTable } from '@/components/organisms/DataTable'
-import { ATTENDANCE, addDays, date, dateTime, duration, number, shortDate, today } from '@/lib/format'
+import { ATTENDANCE, addDays, date, dateTime, duration, lookup, number, shortDate, today } from '@/lib/format'
 import { formatQty } from '@/lib/units'
 import { useWidth } from '@/lib/hooks'
 import { run, useQuery } from '@/services/query'
@@ -56,8 +56,10 @@ const DOW = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
  * jadi bila ruang per titik lebih sempit dari itu, sebagian label dilewati.
  */
 const xInterval = (points: number, width: number) => {
-  if (points <= 1) return 0
+  if (!Number.isFinite(points) || !Number.isFinite(width) || points <= 1 || width <= 0) return 0
   const perPoint = width / points
+  // `perPoint` 0 (lebar belum terukur) akan menghasilkan Infinity → label sumbu hilang.
+  if (!Number.isFinite(perPoint) || perPoint <= 0) return 0
   return Math.max(0, Math.ceil(34 / perPoint) - 1)
 }
 
@@ -90,7 +92,7 @@ function Bars({
   minPerBar?: number
 }) {
   const [boxRef, boxWidth] = useWidth<HTMLDivElement>()
-  const color = tone === 'info' ? 'var(--color-info-500)' : tone === 'warning' ? 'var(--color-warning-500)' : 'var(--color-pmi-600)'
+  const color = tone === 'info' ? 'var(--color-info)' : tone === 'warning' ? 'var(--color-warning)' : 'var(--color-pmi-600)'
 
   // Lebar minimal agar label tidak bertumpuk; sisanya grafik mengisi wadah.
   const minWidth = Math.max(240, data.length * minPerBar)
@@ -408,7 +410,7 @@ export function StatsPage() {
                     onClick={() => go('duty')}
                     className="min-h-11 rounded-md border border-border-subtle bg-bg-subtle px-3 py-2 text-left transition-colors select-none hover:border-border-strong hover:bg-bg-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pmi-600"
                   >
-                    <p className="text-caption text-text-secondary">{ATTENDANCE[d.status][0]}</p>
+                    <p className="text-caption text-text-secondary">{lookup(ATTENDANCE, d.status)[0]}</p>
                     <p className="tnum text-h2">{number(d.count)}</p>
                   </button>
                 ))

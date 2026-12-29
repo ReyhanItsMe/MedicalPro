@@ -43,6 +43,8 @@ import { notifyPermission, requestNotify } from '@/services/notify'
 import { isAndroid } from '@/services/platform'
 import { useSfx } from '@/design-system/sound/useSfx'
 import { dateTime, NETWORK_MODES, SITE_URL } from '@/lib/format'
+import { errorMessage } from '@/lib/error'
+
 import { call, restoreBackup, saveBackup, saveCloudBackup } from '@/services/api'
 import { openExternal } from '@/services/links'
 import { run, useQuery } from '@/services/query'
@@ -55,7 +57,7 @@ import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, Settings
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.11.0'
+const APP_VERSION = '1.15.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 
@@ -156,7 +158,7 @@ export function SettingsPage() {
       play('success')
       toast('success', `Lisensi ${next.tier} aktif`, next.school ?? undefined)
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -180,8 +182,17 @@ export function SettingsPage() {
   }
 
   const changePassword = async () => {
-    if (!oldPw || newPw.length < 4) {
-      toast('error', 'Password lama dan password baru (min 4 karakter) wajib diisi')
+    if (!oldPw) {
+      toast('error', 'Password lama wajib diisi')
+      return
+    }
+    // Sama dengan aturan backend: minimal 6 karakter, maksimal 128.
+    if (newPw.length < 6) {
+      toast('error', 'Password baru minimal 6 karakter')
+      return
+    }
+    if (newPw.length > 128) {
+      toast('error', 'Password baru maksimal 128 karakter')
       return
     }
     const res = await run('account.change_password', { old_password: oldPw, new_password: newPw }, 'Password berhasil diubah')
@@ -246,7 +257,7 @@ export function SettingsPage() {
       await setStatus(next)
       toast(on ? 'success' : 'info', on ? 'Server lokal aktif' : 'Server lokal dimatikan')
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -271,7 +282,7 @@ export function SettingsPage() {
         await useApp.getState().refresh()
       }
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -287,7 +298,7 @@ export function SettingsPage() {
         await useApp.getState().refresh()
       }
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -309,7 +320,7 @@ export function SettingsPage() {
         await useApp.getState().refresh()
       }
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -501,7 +512,7 @@ export function SettingsPage() {
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <CustomInput label="Password Lama" type="password" value={oldPw} onChange={setOldPw} />
-                <CustomInput label="Password Baru" type="password" value={newPw} onChange={setNewPw} />
+                <CustomInput label="Password Baru" type="password" placeholder="Minimal 6 karakter" value={newPw} onChange={setNewPw} />
               </div>
               <div className="flex justify-end">
                 <Button variant="secondary" onClick={() => void changePassword()}>Ubah Password</Button>

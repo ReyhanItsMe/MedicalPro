@@ -45,7 +45,7 @@ export function AdaptiveSidebar({ onQuickScan }: { onQuickScan: () => void }) {
   const boot = useApp((s) => s.boot)
   const status = useApp((s) => s.status)
   // Nama sekolah diambil dari lisensi bila aktif (sumber kebenaran resmi).
-  const school = boot?.license?.school ?? boot?.account.school_name ?? status?.local_account?.school_name ?? 'MedicalPro'
+  const school = boot?.license?.school ?? boot?.account?.school_name ?? status?.local_account?.school_name ?? 'MedicalPro'
   const play = useSfx()
 
   const rowClass = (active: boolean) =>

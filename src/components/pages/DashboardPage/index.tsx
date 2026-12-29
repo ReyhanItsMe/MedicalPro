@@ -18,7 +18,9 @@ import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
 import { StatCard } from '@/components/molecules/StatCard'
-import { addDays, ATTENDANCE, date, daysUntil, number, rupiah, shortDate, today } from '@/lib/format'
+import { addDays, ATTENDANCE, date, daysUntil, lookup, number, rupiah, shortDate, today } from '@/lib/format'
+import { errorMessage } from '@/lib/error'
+
 import { formatQty } from '@/lib/units'
 import { call } from '@/services/api'
 import { exportCsv, exportExcel, exportJson, exportPdf } from '@/services/export'
@@ -37,8 +39,8 @@ export function DashboardPage() {
   const q = useQuery<Stats>('stats.summary', { from: from ?? undefined, to: to ?? undefined })
   const stats = q.data
 
-  const lastBackup = boot?.settings.last_backup_at
-  const backupInterval = boot?.settings.backup_interval_days ?? 7
+  const lastBackup = boot?.settings?.last_backup_at
+  const backupInterval = boot?.settings?.backup_interval_days ?? 7
   const backupDue = status?.mode === 'host' && (!lastBackup || -daysUntil(lastBackup) >= backupInterval)
 
   const chartData = useMemo(
@@ -66,9 +68,9 @@ export function DashboardPage() {
             : kind === 'csv'
               ? await exportCsv(report)
               : await exportJson(report)
-      if (ok) toast('success', `Laporan ${kind.toUpperCase()} berhasil disimpan`)
+      if (ok) toast('success', 'Berkas Data berhasil disimpan')
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     } finally {
       setExporting(null)
     }
@@ -298,7 +300,7 @@ export function DashboardPage() {
           <RankCard title="Obat / Alat Sering Dipakai" rows={stats.top_items.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} />
           <RankCard
             title="Rekap Presensi Jaga"
-            rows={stats.duty.by_status.map((d) => [ATTENDANCE[d.status][0], `${d.count}×`])}
+            rows={stats.duty.by_status.map((d) => [lookup(ATTENDANCE, d.status)[0], `${d.count}×`])}
           />
         </div>
       )}

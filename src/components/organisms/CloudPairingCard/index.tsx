@@ -5,6 +5,8 @@ import { Button } from '@/components/atoms/Button'
 import { QrImage } from '@/components/atoms/QrImage'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { dateTime } from '@/lib/format'
+import { errorMessage } from '@/lib/error'
+
 import { call } from '@/services/api'
 import { ask, toast } from '@/stores/ui'
 
@@ -50,7 +52,7 @@ export function CloudPairingCard() {
       toast('success', rotate ? 'QR cloud dirotasi' : 'QR cloud dibuat', 'Berlaku 24 jam')
       await loadDevices()
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     } finally {
       setBusy(null)
     }
@@ -70,7 +72,7 @@ export function CloudPairingCard() {
       toast('success', 'Perangkat dicabut', d.device_name)
       await loadDevices()
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     } finally {
       setBusy(null)
     }

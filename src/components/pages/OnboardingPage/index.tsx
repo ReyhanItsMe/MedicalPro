@@ -19,6 +19,8 @@ import { AuthTemplate } from '@/components/templates/AuthTemplate'
 import { Shake } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
 import { parseCloudPairing, parsePairing, SITE_URL } from '@/lib/format'
+import { errorMessage } from '@/lib/error'
+
 import { call, restoreBackup } from '@/services/api'
 import { useApp } from '@/stores/app'
 import { scanQr, toast } from '@/stores/ui'
@@ -86,7 +88,7 @@ export function OnboardingPage() {
       play('success')
       toast('success', `Lisensi ${lic.tier} aktif`, lic.school ?? undefined)
     } catch (e) {
-      fail((e as { message: string }).message)
+      fail(errorMessage(e))
     } finally {
       setLicenseBusy(false)
     }
@@ -101,7 +103,7 @@ export function OnboardingPage() {
       play('success')
       await setStatus(next)
     } catch (e) {
-      fail((e as { message: string }).message)
+      fail(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -111,7 +113,9 @@ export function OnboardingPage() {
     if (!status?.license?.active) return fail('Aktivasi kode lisensi MedicalPro terlebih dahulu untuk membuat Akun Pusat (Host).')
     if (!schoolName.trim()) return fail('Nama sekolah wajib diisi')
     if (!regUser.trim()) return fail('Username akun wajib diisi')
-    if (regPw.length < 4) return fail('Password minimal 4 karakter')
+    // Batas minimal disamakan dengan backend (hash_password): 6 karakter.
+    if (regPw.length < 6) return fail('Password minimal 6 karakter')
+    if (regPw.length > 128) return fail('Password maksimal 128 karakter')
     if (!academicYear.trim()) return fail('Tahun ajaran wajib diisi')
     setError(null)
     setBusy(true)
@@ -133,7 +137,7 @@ export function OnboardingPage() {
       toast('success', 'Akun Pusat berhasil dibuat')
       await setStatus(next)
     } catch (e) {
-      fail((e as { message: string }).message)
+      fail(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -155,7 +159,7 @@ export function OnboardingPage() {
       toast('success', 'Terhubung ke Akun Pusat')
       await setStatus(next)
     } catch (e) {
-      fail((e as { message: string }).message)
+      fail(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -197,7 +201,7 @@ export function OnboardingPage() {
       const next = await call<AppStatus>('app.status')
       await setStatus(next)
     } catch (e) {
-      fail((e as { message: string }).message)
+      fail(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -217,7 +221,7 @@ export function OnboardingPage() {
         }
       }
     } catch (e) {
-      fail((e as { message: string }).message)
+      fail(errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -450,7 +454,7 @@ export function OnboardingPage() {
               <CustomInput
                 label="Password Akun"
                 type="password"
-                placeholder="Minimal 4 karakter"
+                placeholder="Minimal 6 karakter"
                 value={regPw}
                 onChange={setRegPw}
                 required

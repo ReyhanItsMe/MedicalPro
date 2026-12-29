@@ -1,6 +1,6 @@
 {
-  "version": "1.9.0",
+  "version": "1.15.0",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
-  "changelog": "Lisensi kini ditegakkan: mode Akun Pusat tanpa lisensi tidak bisa menambah/mengubah data (Client QR Pairing tetap gratis) dengan tautan situs resmi; notifikasi otomatis pasien istirahat >7 jam; editor foto dengan bingkai potong 4 handle + area luar gelap; angka desimal rapi (34.5 bukan 34.5000000004); label grafik tidak lagi bertabrakan; kartu statistik bisa diklik ke halaman terkait; toast maksimal 3; status bar Android gelap dengan ikon terang; halaman Perangkat punya izin Notifikasi & tombol Periksa Update.",
-  "published_at": "2026-12-29"
+  "changelog": "Perbaikan menyeluruh: lisensi tidak lagi menimpa nama sekolah dan username Akun Pusat tetap bisa diubah; pemulihan backup lebih aman (batas ukuran, kunci lisensi perangkat tidak tertimpa); izin Akun Pusat diperluas ke hapus data; sinkronisasi foto Cloud tahan gangguan jaringan dan menarik foto dari perangkat lain; jumlah stok boleh desimal (2,5 botol) dengan pesan galat jelas; pemakaian obat boleh desimal; editor foto lebih rapi (bingkai potong tidak terpotong, foto besar diperkecil, orientasi EXIF diikuti); tanggal dan angka tidak lagi tampil NaN/Infinity; label periode sanksi lebih mudah dibaca; tombol notifikasi uji jujur soal izin perangkat; password minimal 6 karakter; penanda fokus keyboard lebih jelas.",
+  "published_at": "2026-12-28"
 }

@@ -125,7 +125,8 @@ pub fn treatments(c: &Connection, a: &Value) -> AppResult<Vec<Value>> {
 fn use_items(c: &Connection, treatment: i64, items: &[Value]) -> AppResult<()> {
     for it in items {
         let item = it.need_int("item_id", "Barang")?;
-        let qty = it.min_int("qty", "Jumlah pemakaian", 1)?;
+        // Jumlah pemakaian boleh desimal (mis. 0,5 tablet) dengan pesan galat jelas.
+        let qty = it.min_num("qty", "Jumlah pemakaian", 0.01)?;
         inventory::consume(c, item, qty, treatment, "Pemakaian pasien")?;
         c.execute("INSERT INTO treatment_items(treatment_id, item_id, qty_used) VALUES (?1,?2,?3)", params![treatment, item, qty])?;
     }

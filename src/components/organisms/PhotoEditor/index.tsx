@@ -31,14 +31,20 @@ type DragMode = 'move' | Corner
 
 /** Sisi terkecil kotak potong (piksel gambar). */
 const MIN_PX = 48
-const HANDLE = 'absolute size-8 touch-none rounded-sm border-2 border-white bg-pmi-600/70 shadow-sm'
+const HANDLE =
+  'absolute size-7 touch-none rounded-sm border-2 border-white bg-pmi-600/70 shadow-sm transition-colors hover:bg-pmi-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80'
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
-/** Kotak persegi terbesar yang masih muat, terpusat di gambar. */
+/**
+ * Kotak persegi terbesar yang masih muat, terpusat di gambar.
+ * Ukurannya tidak boleh melebihi sisi terpendek gambar: kalau lebih, bingkai akan
+ * keluar batas dan posisinya jadi negatif (foto kecil atau belum termuat).
+ */
 function centeredBox(w: number, h: number): Box {
-  const size = Math.max(MIN_PX, Math.round(Math.min(w, h) * 0.84))
-  return { x: Math.round((w - size) / 2), y: Math.round((h - size) / 2), size }
+  const sisi = Math.max(1, Math.min(Math.floor(w) || 1, Math.floor(h) || 1))
+  const size = Math.max(1, Math.min(sisi, Math.max(MIN_PX, Math.round(sisi * 0.84))))
+  return { x: Math.max(0, Math.round((w - size) / 2)), y: Math.max(0, Math.round((h - size) / 2)), size }
 }
 
 export function PhotoEditor({ src, onCancel, onDone }: Props) {
@@ -47,35 +53,43 @@ export function PhotoEditor({ src, onCancel, onDone }: Props) {
   const [flipV, setFlipV] = useState(false)
   const [box, setBox] = useState<Box>({ x: 0, y: 0, size: MIN_PX })
   const [dims, setDims] = useState({ w: 0, h: 0 })
+  // Ukuran asli foto (sebelum rotasi); dipakai agar `draw` ikut segar saat foto baru.
+  const [nat, setNat] = useState({ w: 0, h: 0 })
   const [drag, setDrag] = useState<{ mode: DragMode; start: Box; ox: number; oy: number } | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
   useEffect(() => {
+    let alive = true
     const img = new Image()
     img.decoding = 'async'
     img.onload = () => {
+      // Komponen bisa sudah ditutup saat foto selesai dibaca: jangan setState lagi.
+      if (!alive) return
       imgRef.current = img
       setRot(0)
       setFlipH(false)
       setFlipV(false)
-      draw()
-      const c = canvasRef.current
-      if (c) setBox(centeredBox(c.width, c.height))
+      // Digambar ulang oleh efek `[draw]` setelah ukuran asli ini tersimpan.
+      setNat({ w: img.naturalWidth, h: img.naturalHeight })
     }
     img.src = src
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      alive = false
+      img.onload = null
+      imgRef.current = null
+    }
   }, [src])
 
   /** Menggambar hasil transformasi (rotasi + flip) ke canvas pratinjau. */
   const draw = useCallback(() => {
     const img = imgRef.current
     const canvas = canvasRef.current
-    if (!img || !canvas) return
+    if (!img || !canvas || !nat.w || !nat.h) return
     const quarter = ((rot % 360) + 360) % 360
     const swap = quarter === 90 || quarter === 270
-    const w = swap ? img.naturalHeight : img.naturalWidth
-    const h = swap ? img.naturalWidth : img.naturalHeight
+    const w = swap ? nat.h : nat.w
+    const h = swap ? nat.w : nat.h
     canvas.width = w
     canvas.height = h
     const g = canvas.getContext('2d')
@@ -85,21 +99,21 @@ export function PhotoEditor({ src, onCancel, onDone }: Props) {
     g.translate(w / 2, h / 2)
     g.rotate((quarter * Math.PI) / 180)
     g.scale(flipH ? -1 : 1, flipV ? -1 : 1)
-    g.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2)
+    g.drawImage(img, -nat.w / 2, -nat.h / 2)
     g.restore()
     setDims({ w, h })
-  }, [rot, flipH, flipV])
+  }, [rot, flipH, flipV, nat.w, nat.h])
 
+  // Pratinjau digambar ulang setiap kali foto, rotasi, atau balik berubah.
   useEffect(() => {
     draw()
   }, [draw])
 
-  // Rotasi 90° menukar lebar/tinggi kanvas: kotak persegi dibuat ulang agar
-  // tetap utuh di dalam gambar (flip tidak mengubah ukuran, jadi tidak direset).
+  // Bingkai persegi dibuat ulang hanya saat ukuran kanvas berubah (foto baru atau
+  // rotasi 90°/270°). Rotasi 180° tidak mengubah ukuran, jadi bingkai dibiarkan.
   useEffect(() => {
-    const c = canvasRef.current
-    if (c && c.width && c.height) setBox(centeredBox(c.width, c.height))
-  }, [rot])
+    if (dims.w && dims.h) setBox(centeredBox(dims.w, dims.h))
+  }, [dims.w, dims.h])
 
   /** Koordinat pointer → piksel gambar. */
   const point = (e: React.PointerEvent) => {
@@ -174,7 +188,10 @@ export function PhotoEditor({ src, onCancel, onDone }: Props) {
     setRot(0)
     setFlipH(false)
     setFlipV(false)
-    setBox(dims.w && dims.h ? centeredBox(dims.w, dims.h) : { x: 0, y: 0, size: MIN_PX })
+    // `dims` masih ukuran rotasi lama (mis. sedang 90°, lebar/tinggi tertukar),
+    // jadi bingkai dihitung dari ukuran asli gambar.
+    const img = imgRef.current
+    setBox(img ? centeredBox(img.naturalWidth, img.naturalHeight) : { x: 0, y: 0, size: MIN_PX })
   }
 
   const cropLabel = dims.w ? `${Math.round(box.size)} × ${Math.round(box.size)} px` : '—'
@@ -206,15 +223,47 @@ export function PhotoEditor({ src, onCancel, onDone }: Props) {
           onPointerMove={move}
           onPointerUp={() => setDrag(null)}
           onPointerCancel={() => setDrag(null)}
-          className="relative mx-auto w-fit max-w-full touch-none select-none overflow-hidden rounded-md border border-border-subtle bg-black/90"
+          className="relative mx-auto w-fit max-w-full touch-none select-none"
         >
-          <canvas ref={canvasRef} className="block max-h-[52vh] w-auto max-w-full" />
+          {/* Gambar saja yang dipotong tepinya; pembungkus luar sengaja tanpa
+              `overflow-hidden` agar handle pojok tetap terlihat utuh. */}
+          <div className="overflow-hidden rounded-md border border-border-subtle bg-black/90">
+            <canvas ref={canvasRef} className="block max-h-[52vh] w-auto max-w-full" />
+          </div>
 
-          {/* Bingkai crop persegi: bisa digeser utuh; overlay gelap di luar bingkai
-              dibuat dengan box-shadow raksasa agar tetap satu elemen ringan. */}
+          {/* Overlay gelap di empat sisi bingkai (bukan box-shadow raksasa, yang
+              membuat tepi harus dipotong dan handle pojok jadi terpangkas). */}
+          <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 bg-black/55" style={{ height: `${(box.y / Math.max(1, dims.h)) * 100}%` }} />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/55"
+            style={{ height: `${(Math.max(0, dims.h - box.y - box.size) / Math.max(1, dims.h)) * 100}%` }}
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute left-0 bg-black/55"
+            style={{
+              top: `${(box.y / Math.max(1, dims.h)) * 100}%`,
+              height: `${(box.size / Math.max(1, dims.h)) * 100}%`,
+              width: `${(box.x / Math.max(1, dims.w)) * 100}%`,
+            }}
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute right-0 bg-black/55"
+            style={{
+              top: `${(box.y / Math.max(1, dims.h)) * 100}%`,
+              height: `${(box.size / Math.max(1, dims.h)) * 100}%`,
+              width: `${(Math.max(0, dims.w - box.x - box.size) / Math.max(1, dims.w)) * 100}%`,
+            }}
+          />
+
+          {/* Bingkai crop persegi: bisa digeser utuh. */}
           <div
             onPointerDown={(e) => begin(e, 'move')}
-            className="absolute cursor-move touch-none border-2 border-white shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]"
+            role="group"
+            aria-label="Area potong foto"
+            className="absolute cursor-move touch-none border-2 border-white"
             style={{
               left: `${(box.x / Math.max(1, dims.w)) * 100}%`,
               top: `${(box.y / Math.max(1, dims.h)) * 100}%`,
@@ -223,15 +272,15 @@ export function PhotoEditor({ src, onCancel, onDone }: Props) {
             }}
           >
             {/* garis bantu sepertiga */}
-            <span className="pointer-events-none absolute inset-y-0 left-1/3 w-px bg-white/25" />
-            <span className="pointer-events-none absolute inset-y-0 left-2/3 w-px bg-white/25" />
-            <span className="pointer-events-none absolute inset-x-0 top-1/3 h-px bg-white/25" />
-            <span className="pointer-events-none absolute inset-x-0 top-2/3 h-px bg-white/25" />
+            <span aria-hidden className="pointer-events-none absolute inset-y-0 left-1/3 w-px bg-white/25" />
+            <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2/3 w-px bg-white/25" />
+            <span aria-hidden className="pointer-events-none absolute inset-x-0 top-1/3 h-px bg-white/25" />
+            <span aria-hidden className="pointer-events-none absolute inset-x-0 top-2/3 h-px bg-white/25" />
 
-            <span role="presentation" aria-label="Perbesar/perkecil dari pojok kiri atas" onPointerDown={(e) => begin(e, 'nw')} className={cx(HANDLE, '-left-4 -top-4 cursor-nwse-resize')} />
-            <span role="presentation" aria-label="Perbesar/perkecil dari pojok kanan atas" onPointerDown={(e) => begin(e, 'ne')} className={cx(HANDLE, '-right-4 -top-4 cursor-nesw-resize')} />
-            <span role="presentation" aria-label="Perbesar/perkecil dari pojok kiri bawah" onPointerDown={(e) => begin(e, 'sw')} className={cx(HANDLE, '-bottom-4 -left-4 cursor-nesw-resize')} />
-            <span role="presentation" aria-label="Perbesar/perkecil dari pojok kanan bawah" onPointerDown={(e) => begin(e, 'se')} className={cx(HANDLE, '-bottom-4 -right-4 cursor-nwse-resize')} />
+            <button type="button" aria-label="Perbesar atau perkecil dari pojok kiri atas" onPointerDown={(e) => begin(e, 'nw')} className={cx(HANDLE, '-left-3.5 -top-3.5 cursor-nwse-resize')} />
+            <button type="button" aria-label="Perbesar atau perkecil dari pojok kanan atas" onPointerDown={(e) => begin(e, 'ne')} className={cx(HANDLE, '-right-3.5 -top-3.5 cursor-nesw-resize')} />
+            <button type="button" aria-label="Perbesar atau perkecil dari pojok kiri bawah" onPointerDown={(e) => begin(e, 'sw')} className={cx(HANDLE, '-bottom-3.5 -left-3.5 cursor-nesw-resize')} />
+            <button type="button" aria-label="Perbesar atau perkecil dari pojok kanan bawah" onPointerDown={(e) => begin(e, 'se')} className={cx(HANDLE, '-bottom-3.5 -right-3.5 cursor-nwse-resize')} />
           </div>
         </div>
 
@@ -253,7 +302,7 @@ export function PhotoEditor({ src, onCancel, onDone }: Props) {
           <Button size="sm" variant="secondary" icon={FlipVertical2} className={cx(flipV && 'border-pmi-600 text-pmi-700')} onClick={() => setFlipV((v) => !v)}>
             Balik Vertikal
           </Button>
-          <Button size="sm" variant="secondary" icon={Square} onClick={() => setBox(centeredBox(dims.w, dims.h))}>
+          <Button size="sm" variant="secondary" icon={Square} disabled={!dims.w || !dims.h} onClick={() => setBox(centeredBox(dims.w, dims.h))}>
             Persegi Terbesar
           </Button>
           <Button size="sm" variant="ghost" icon={Undo2} onClick={reset}>

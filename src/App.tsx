@@ -20,7 +20,9 @@ import { SettingsPage } from '@/components/pages/SettingsPage'
 import { StatsPage } from '@/components/pages/StatsPage'
 import { AppShellTemplate } from '@/components/templates/AppShellTemplate'
 import { ease, ReducedMotion } from '@/design-system/motion'
-import { ATTENDANCE, parsePairing, SITE_URL } from '@/lib/format'
+import { ATTENDANCE, lookup, parsePairing, SITE_URL } from '@/lib/format'
+import { errorMessage } from '@/lib/error'
+
 import { closeTopLayer } from '@/lib/hooks'
 import { call } from '@/services/api'
 import { run } from '@/services/query'
@@ -85,7 +87,7 @@ export function App() {
     }
     if (picked.mode === 'duty') {
       const res = await run<{ full_name: string; status: AttendanceStatus }>('duty.scan', { qr: code })
-      if (res) toast('success', `${res.value.full_name} — ${ATTENDANCE[res.value.status][0]}`)
+      if (res) toast('success', `${res.value.full_name} — ${lookup(ATTENDANCE, res.value.status)[0]}`)
       return
     }
     try {
@@ -96,7 +98,7 @@ export function App() {
         openTreatment({ qr: code })
       }
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     }
   }
 

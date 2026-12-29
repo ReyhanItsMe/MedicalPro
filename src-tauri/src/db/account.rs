@@ -56,12 +56,22 @@ pub fn register(c: &Connection, a: &Value) -> AppResult<Done> {
     valid_username(&user)?;
     let hash = hash_password(a.get("password").and_then(Value::as_str).unwrap_or(""))?;
     // Bila lisensi sudah aktif (diaktivasi sebelum akun dibuat), nama sekolah
-    // WAJIB mengikuti lisensi supaya tidak pernah ada ketidakcocokan.
+    // WAJIB mengikuti lisensi supaya tidak pernah ada ketidakcocokan. Nama yang
+    // diketik pengguna diperiksa dulu: kalau memang sekolah lain, beri tahu dengan
+    // jelas alih-alih menimpanya diam-diam.
     let lic = crate::license::current(c);
-    let name = if lic.active {
-        lic.school.clone().unwrap_or(name)
-    } else {
-        name
+    let name = match lic.school.clone().filter(|_| lic.active) {
+        Some(lic_school) => {
+            if !crate::license::school_matches(&name, &lic_school) {
+                return biz(format!(
+                    "Lisensi yang aktif di perangkat ini terdaftar untuk \"{lic_school}\", bukan \"{name}\". \
+                     Tulis nama sekolah sama seperti di lisensi, atau hubungi penerbit lisensi bila memang perlu diubah."
+                ));
+            }
+            // Ejaan resmi dari lisensi yang dipakai.
+            lic_school
+        }
+        None => name,
     };
     c.execute(
         "INSERT INTO school_account(id, school_name, school_level, username, password_hash, academic_year, advisor_name, created_at)
@@ -77,23 +87,44 @@ pub fn register(c: &Connection, a: &Value) -> AppResult<Done> {
 }
 
 pub fn update(c: &Connection, a: &Value) -> AppResult<Done> {
-    let (name, level) = (a.need_text("school_name", "Nama sekolah")?, a.need_text("school_level", "Tingkat")?);
-    let (user, year) = (a.need_text("username", "Username")?, a.need_text("academic_year", "Tahun ajaran")?);
+    let (mut name, level) = (
+        a.need_text("school_name", "Nama sekolah")?,
+        a.need_text("school_level", "Tingkat")?,
+    );
+    let (user, year) = (
+        a.need_text("username", "Username")?,
+        a.need_text("academic_year", "Tahun ajaran")?,
+    );
     valid_level(&level)?;
     valid_username(&user)?;
     // Nama sekolah terkunci selama lisensi aktif: lisensi mengikat nama sekolah,
     // jadi mengubahnya akan membuat lisensi tidak valid (dan print/ekspor salah).
+    // Perbandingan memakai `license::school_matches` supaya beda huruf besar/kecil,
+    // spasi, atau tanda baca (mis. "Al-Marwah" vs "Almarwah") tidak langsung ditolak.
+    // Username tetap bebas diubah: lisensi tidak terikat ke username.
     let lic = crate::license::current(c);
     if lic.active {
-        let current: String = c.query_row("SELECT school_name FROM school_account", [], |r| r.get(0))?;
-        if name.trim() != current.trim() {
-            return biz(
-                "Nama sekolah terkunci karena lisensi aktif. Hubungi penerbit lisensi bila memang perlu diubah.",
-            );
+        let current: String = c.query_row(
+            "SELECT school_name FROM school_account WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )?;
+        match lic.school.as_deref() {
+            // Ditulis dengan ejaan lisensi → pakai ejaan resmi itu.
+            Some(lic_school) if crate::license::school_matches(&name, lic_school) => name = lic_school.to_string(),
+            // Sama dengan nama tersimpan (walau beda tanda baca) → biarkan apa adanya.
+            _ if crate::license::school_matches(&name, &current) => {}
+            _ => {
+                return biz(format!(
+                    "Nama sekolah terkunci karena lisensi aktif (lisensi terdaftar untuk \"{current}\"). \
+                     Hubungi penerbit lisensi bila memang perlu diubah."
+                ))
+            }
         }
     }
     c.execute(
-        "UPDATE school_account SET school_name = ?1, school_level = ?2, username = ?3, academic_year = ?4, advisor_name = ?5",
+        "UPDATE school_account SET school_name = ?1, school_level = ?2, username = ?3, academic_year = ?4, advisor_name = ?5
+         WHERE id = 1",
         params![name, level, user, year, a.text("advisor_name")],
     )?;
     Done::ok(json!(null), "school_account", Some(1), "Memperbarui profil sekolah")
@@ -101,12 +132,24 @@ pub fn update(c: &Connection, a: &Value) -> AppResult<Done> {
 
 pub fn change_password(c: &Connection, a: &Value) -> AppResult<Done> {
     let old = a.get("old_password").and_then(Value::as_str).unwrap_or("");
-    let hash: String = c.query_row("SELECT password_hash FROM school_account", [], |r| r.get(0))?;
+    let hash: Option<String> = c
+        .query_row(
+            "SELECT password_hash FROM school_account WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(hash) = hash else {
+        return biz("Akun Pusat belum dibuat di perangkat ini");
+    };
     if !verify_password(old, &hash) {
         return biz("Password lama salah");
     }
     let new = hash_password(a.get("new_password").and_then(Value::as_str).unwrap_or(""))?;
-    c.execute("UPDATE school_account SET password_hash = ?1", [new])?;
+    c.execute(
+        "UPDATE school_account SET password_hash = ?1 WHERE id = 1",
+        [new],
+    )?;
     // Password baru berarti semua perangkat harus login ulang.
     c.execute("UPDATE connected_sessions SET is_revoked = 1", [])?;
     Done::ok(json!(null), "school_account", Some(1), "Mengganti password dan memutus semua sesi")

@@ -56,6 +56,24 @@ const HOST_ONLY: &[&str] = &[
     "settings.set",
     "notify.save",
     "notify.sync",
+    // Master data & pembersihan massal: hanya Akun Pusat yang boleh.
+    "class.save",
+    "class.import",
+    "class.delete",
+    "item.delete",
+    "patient.delete",
+    "volunteer.delete",
+    "duty.holiday",
+    "sanction.reset",
+    "cash.delete",
+    "rab.status",
+    "rab.delete",
+    "rab.realize",
+    "asset.delete",
+    "calendar.delete",
+    "contact.delete",
+    "flag.clear",
+    "treatment.delete",
 ];
 
 pub fn is_read(cmd: &str) -> bool {
@@ -67,7 +85,10 @@ pub fn execute(c: &mut Connection, ctx: &Ctx, cmd: &str, a: &Value) -> AppResult
     if ctx.remote && HOST_ONLY.contains(&cmd) {
         return biz("Tindakan ini hanya bisa dilakukan di Akun Pusat");
     }
-    if ["duty.", "sanction.", "stats."].iter().any(|p| cmd.starts_with(p)) {
+    // Evaluasi presensi jaga hanya relevan untuk aksi tulis di area jaga/sanksi:
+    // operasi BACA (`stats.summary`, `stats.full`, `duty.day`, ...) tidak boleh
+    // menulis apa pun, termasuk menandai alpha otomatis.
+    if !is_read(cmd) && ["duty.", "sanction."].iter().any(|p| cmd.starts_with(p)) {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         duty::evaluate(&tx, utils::now())?;
         tx.commit()?;

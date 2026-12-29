@@ -6,7 +6,7 @@ import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
-import { date } from '@/lib/format'
+import { date, lookup } from '@/lib/format'
 import { convertQty, displayQty, formatNum, formatQty, parseQty, unitById, unitLabel, unitOptions, unitStep } from '@/lib/units'
 import { run, useQuery } from '@/services/query'
 import { ask, toast } from '@/stores/ui'
@@ -167,7 +167,7 @@ export function MedicalAssets() {
                     <div className="min-w-0">
                       <p className="truncate font-semibold">{a.name}</p>
                       <p className="truncate text-caption font-normal text-text-secondary">
-                        {KIND[a.kind]}
+                        {lookup(KIND, a.kind, 'Lainnya')}
                         {a.location ? ` · ${a.location}` : ''}
                         {a.capacity_note ? ` · ${a.capacity_note}` : ''}
                       </p>

@@ -10,6 +10,23 @@ use crate::{
     utils::{args::Args, image, now, now_str, parse_date, today_str},
 };
 
+/// Membaca kolom jumlah (INTEGER dari data lama maupun REAL untuk stok desimal).
+pub fn qty_of(v: &Value) -> f64 {
+    v.as_f64().unwrap_or(0.0)
+}
+
+/// Jumlah untuk teks: `3` → "3", `2.5` → "2,5" (gaya Indonesia).
+pub fn qty_text(n: f64) -> String {
+    if (n - n.round()).abs() < 0.000_5 {
+        (n.round() as i64).to_string()
+    } else {
+        format!("{n:.3}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .replace('.', ",")
+    }
+}
+
 /// `usable` = stok yang belum kedaluwarsa; hanya stok ini yang boleh dipakai pasien.
 /// Parameter: ?1 = hari ini, ?2 = batas tanggal peringatan kedaluwarsa.
 const OVERVIEW: &str = "
@@ -30,7 +47,7 @@ pub fn list(c: &Connection) -> AppResult<Vec<Value>> {
         params![today_str(), warn.to_string()],
     )?;
     for i in &mut items {
-        i["is_low"] = json!(i["usable"].as_i64() <= i["min_stock"].as_i64());
+        i["is_low"] = json!(qty_of(&i["usable"]) <= qty_of(&i["min_stock"]));
     }
     Ok(items)
 }
@@ -45,7 +62,15 @@ pub fn detail(c: &Connection, a: &Value) -> AppResult<Value> {
     }))
 }
 
-pub fn mutate(c: &Connection, item: i64, batch: Option<i64>, kind: &str, qty: i64, r: Option<i64>, note: Option<&str>) -> AppResult<()> {
+pub fn mutate(
+    c: &Connection,
+    item: i64,
+    batch: Option<i64>,
+    kind: &str,
+    qty: f64,
+    r: Option<i64>,
+    note: Option<&str>,
+) -> AppResult<()> {
     c.execute(
         "INSERT INTO stock_mutations(item_id, batch_id, type, qty, ref_id, note, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![item, batch, kind, qty, r, note, now_str()],
@@ -55,7 +80,8 @@ pub fn mutate(c: &Connection, item: i64, batch: Option<i64>, kind: &str, qty: i6
 
 pub struct Incoming<'a> {
     pub item: i64,
-    pub qty: i64,
+    /// Jumlah boleh desimal (mis. 2,5 botol sirup).
+    pub qty: f64,
     pub batch_code: Option<String>,
     pub expired: Option<String>,
     pub kind: &'a str,
@@ -78,8 +104,13 @@ pub fn receive(c: &Connection, i: Incoming) -> AppResult<i64> {
 
 /// Memotong stok FEFO: batch yang paling cepat kedaluwarsa dipakai dulu, batch yang
 /// sudah kedaluwarsa dilewati. Pemanggil wajib berada di dalam transaksi.
-pub fn consume(c: &Connection, item: i64, qty: i64, ref_id: i64, note: &str) -> AppResult<()> {
-    let it = need_row(c, "SELECT name, unit FROM inventory_items WHERE id = ?1 AND is_deleted = 0", [item], "Barang")?;
+pub fn consume(c: &Connection, item: i64, qty: f64, ref_id: i64, note: &str) -> AppResult<()> {
+    let it = need_row(
+        c,
+        "SELECT name, unit FROM inventory_items WHERE id = ?1 AND is_deleted = 0",
+        [item],
+        "Barang",
+    )?;
     let batches = rows(
         c,
         "SELECT id, qty_remaining FROM inventory_batches
@@ -87,22 +118,27 @@ pub fn consume(c: &Connection, item: i64, qty: i64, ref_id: i64, note: &str) -> 
          ORDER BY expired_date IS NULL, expired_date, id",
         params![item, today_str()],
     )?;
-    let have: i64 = batches.iter().filter_map(|b| b["qty_remaining"].as_i64()).sum();
-    if have < qty {
+    let have: f64 = batches.iter().map(|b| qty_of(&b["qty_remaining"])).sum();
+    if have + 0.000_5 < qty {
         return biz(format!(
-            "Stok {} tidak cukup: diminta {qty}, tersedia {have} {} yang belum kedaluwarsa",
+            "Stok {} tidak cukup: diminta {}, tersedia {} {} yang belum kedaluwarsa",
             it["name"].as_str().unwrap_or("barang"),
+            qty_text(qty),
+            qty_text(have),
             it["unit"].as_str().unwrap_or("")
         ));
     }
     let mut left = qty;
     for b in batches {
-        let (id, rem) = (b["id"].as_i64().unwrap_or(0), b["qty_remaining"].as_i64().unwrap_or(0));
-        let take = left.min(rem);
-        c.execute("UPDATE inventory_batches SET qty_remaining = qty_remaining - ?1 WHERE id = ?2", params![take, id])?;
+        let (id, rem) = (b["id"].as_i64().unwrap_or(0), qty_of(&b["qty_remaining"]));
+        let take = if left < rem { left } else { rem };
+        c.execute(
+            "UPDATE inventory_batches SET qty_remaining = qty_remaining - ?1 WHERE id = ?2",
+            params![take, id],
+        )?;
         mutate(c, item, Some(id), "OUT", -take, Some(ref_id), Some(note))?;
         left -= take;
-        if left == 0 {
+        if left.abs() < 0.000_5 {
             break;
         }
     }
@@ -133,12 +169,20 @@ pub fn save(c: &Connection, photos: &Path, a: &Value) -> AppResult<Done> {
             params![name, category, unit, price, min, conv, notes, photo, now_str()],
         )?;
         let id = c.last_insert_rowid();
-        let qty = a.int("initial_stock").unwrap_or(0);
-        if qty > 0 {
-            receive(c, Incoming {
-                item: id, qty, batch_code: a.text("batch_code"), expired: a.text("expired_date"),
-                kind: "IN", ref_id: None, note: Some("Stok awal"),
-            })?;
+        let qty = a.num("initial_stock").unwrap_or(0.0);
+        if qty > 0.0 {
+            receive(
+                c,
+                Incoming {
+                    item: id,
+                    qty,
+                    batch_code: a.text("batch_code"),
+                    expired: a.text("expired_date"),
+                    kind: "IN",
+                    ref_id: None,
+                    note: Some("Stok awal"),
+                },
+            )?;
         }
         id
     };
@@ -155,14 +199,37 @@ pub fn delete(c: &Connection, a: &Value) -> AppResult<Done> {
 
 pub fn stock_in(c: &Connection, a: &Value) -> AppResult<Done> {
     let id = a.need_int("item_id", "Barang")?;
-    let qty = a.min_int("qty", "Jumlah", 1)?;
-    let i = need_row(c, "SELECT name FROM inventory_items WHERE id = ?1 AND is_deleted = 0", [id], "Barang")?;
+    // Jumlah boleh desimal (2,5 botol); batas bawah 0,001 supaya tidak nol.
+    let qty = a.min_num("qty", "Jumlah", 0.001)?;
+    let i = need_row(
+        c,
+        "SELECT name FROM inventory_items WHERE id = ?1 AND is_deleted = 0",
+        [id],
+        "Barang",
+    )?;
     let note = a.text("note");
-    receive(c, Incoming {
-        item: id, qty, batch_code: a.text("batch_code"), expired: a.text("expired_date"),
-        kind: "IN", ref_id: None, note: note.as_deref(),
-    })?;
-    Done::ok(json!(null), "inventory_batches", Some(id), format!("Stok masuk {qty} {}", i["name"].as_str().unwrap_or("")))
+    receive(
+        c,
+        Incoming {
+            item: id,
+            qty,
+            batch_code: a.text("batch_code"),
+            expired: a.text("expired_date"),
+            kind: "IN",
+            ref_id: None,
+            note: note.as_deref(),
+        },
+    )?;
+    Done::ok(
+        json!(null),
+        "inventory_batches",
+        Some(id),
+        format!(
+            "Stok masuk {} {}",
+            qty_text(qty),
+            i["name"].as_str().unwrap_or("")
+        ),
+    )
 }
 
 /// Opname (`new_qty`) atau pembuangan (`dispose_qty`) pada satu batch.
@@ -174,20 +241,53 @@ pub fn adjust(c: &Connection, a: &Value) -> AppResult<Done> {
         [id],
         "Batch",
     )?;
-    let have = b["qty_remaining"].as_i64().unwrap_or(0);
-    let (kind, next) = match a.int("dispose_qty") {
-        Some(q) if (1..=have).contains(&q) => ("DISPOSE", have - q),
-        Some(_) => return biz(format!("Jumlah dibuang harus 1 sampai {have}")),
-        None => ("ADJUST", a.min_int("new_qty", "Jumlah hasil opname", 0)?),
+    let have = qty_of(&b["qty_remaining"]);
+    let (kind, next) = match a.num("dispose_qty") {
+        // Tidak boleh negatif/nol dan tidak boleh melebihi stok batch.
+        Some(q) if q > 0.0 && q <= have + 0.000_5 => ("DISPOSE", (have - q).max(0.0)),
+        Some(q) if q <= 0.0 => return biz("Jumlah dibuang harus lebih dari 0"),
+        Some(_) => {
+            return biz(format!(
+                "Jumlah dibuang tidak boleh melebihi stok batch ({})",
+                qty_text(have)
+            ))
+        }
+        // Opname: hitungan fisik tidak boleh negatif.
+        None => ("ADJUST", a.min_num("new_qty", "Jumlah hasil opname", 0.0)?),
     };
-    if next == have {
-        return biz("Jumlah stok tidak berubah");
+    if (next - have).abs() < 0.000_5 {
+        return biz(format!(
+            "Jumlah stok tidak berubah (masih {})",
+            qty_text(have)
+        ));
     }
     c.execute("UPDATE inventory_batches SET qty_remaining = ?1 WHERE id = ?2", params![next, id])?;
     let note = a.text("note");
-    mutate(c, b["item_id"].as_i64().unwrap_or(0), Some(id), kind, next - have, None, note.as_deref())?;
-    let verb = if kind == "DISPOSE" { "Membuang" } else { "Opname" };
-    Done::ok(json!(null), "inventory_batches", Some(id), format!("{verb} {}: {have} menjadi {next}", b["name"].as_str().unwrap_or("")))
+    mutate(
+        c,
+        b["item_id"].as_i64().unwrap_or(0),
+        Some(id),
+        kind,
+        next - have,
+        None,
+        note.as_deref(),
+    )?;
+    let verb = if kind == "DISPOSE" {
+        "Membuang"
+    } else {
+        "Opname"
+    };
+    Done::ok(
+        json!(null),
+        "inventory_batches",
+        Some(id),
+        format!(
+            "{verb} {}: {} menjadi {}",
+            b["name"].as_str().unwrap_or(""),
+            qty_text(have),
+            qty_text(next)
+        ),
+    )
 }
 
 /// Mengembalikan stok ke batch asal saat kunjungan dihapus.
@@ -199,9 +299,24 @@ pub fn restore_for_treatment(c: &Connection, treatment: i64) -> AppResult<()> {
         [treatment],
     )?;
     for m in used {
-        let (item, batch, qty) = (m["item_id"].as_i64().unwrap_or(0), m["batch_id"].as_i64(), -m["qty"].as_i64().unwrap_or(0));
-        c.execute("UPDATE inventory_batches SET qty_remaining = qty_remaining + ?1 WHERE id = ?2", params![qty, batch])?;
-        mutate(c, item, batch, "ADJUST", qty, Some(treatment), Some("Kunjungan dihapus, stok dikembalikan"))?;
+        let (item, batch, qty) = (
+            m["item_id"].as_i64().unwrap_or(0),
+            m["batch_id"].as_i64(),
+            -qty_of(&m["qty"]),
+        );
+        c.execute(
+            "UPDATE inventory_batches SET qty_remaining = qty_remaining + ?1 WHERE id = ?2",
+            params![qty, batch],
+        )?;
+        mutate(
+            c,
+            item,
+            batch,
+            "ADJUST",
+            qty,
+            Some(treatment),
+            Some("Kunjungan dihapus, stok dikembalikan"),
+        )?;
     }
     Ok(())
 }

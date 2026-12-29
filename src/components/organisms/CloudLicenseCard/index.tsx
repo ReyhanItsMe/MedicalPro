@@ -4,6 +4,7 @@ import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput } from '@/components/atoms/CustomInput'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
+import { errorMessage } from '@/lib/error'
 import { date } from '@/lib/format'
 import { call } from '@/services/api'
 import { useApp } from '@/stores/app'
@@ -47,7 +48,7 @@ export function CloudLicenseCard() {
     } catch (e) {
       // Aman untuk galat apa pun: Rust mengirim `{ kind, message }`, tapi kegagalan
       // jaringan di sisi web bisa berupa Error/string biasa.
-      toast('error', (e as { message?: string })?.message ?? String(e))
+      toast('error', errorMessage(e))
     } finally {
       setBusy(null)
     }

@@ -1,10 +1,10 @@
-import { AlertTriangle, Bell, BellRing, CheckCheck, Info, PackageX, Sparkles } from 'lucide-react'
+import { AlertTriangle, Bell, BellRing, CheckCheck, CheckCircle2, Info, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { EmptyState } from '@/components/molecules/EmptyState'
-import { cx, dateTime } from '@/lib/format'
+import { cx, dateTime, lookup } from '@/lib/format'
 import { pushNative } from '@/services/notify'
 import { run, useQuery } from '@/services/query'
 import { go, openCalendar, toast } from '@/stores/ui'
@@ -13,7 +13,7 @@ import type { AppNotification, NotifyInbox } from '@/types'
 const KIND: Record<AppNotification['kind'], { label: string; tone: 'danger' | 'info' | 'success'; icon: typeof Bell }> = {
   WARNING: { label: 'Peringatan', tone: 'danger', icon: AlertTriangle },
   INFO: { label: 'Info', tone: 'info', icon: Info },
-  SUCCESS: { label: 'Selesai', tone: 'success', icon: PackageX },
+  SUCCESS: { label: 'Selesai', tone: 'success', icon: CheckCircle2 },
 }
 
 const PAGES = ['dashboard', 'patients', 'inventory', 'duty', 'cash', 'stats', 'notify', 'settings'] as const
@@ -83,8 +83,13 @@ export function NotificationsPage() {
             variant="secondary"
             icon={BellRing}
             onClick={async () => {
-              await pushNative('Notifikasi MedicalPro aktif', 'Peringatan kapasitas, stok, dan pengingat UKS akan tampil di sini.')
-              toast('success', 'Notifikasi uji dikirim', 'Cek laci notifikasi perangkat.')
+              const sent = await pushNative(
+                'Notifikasi MedicalPro aktif',
+                'Peringatan kapasitas, stok, dan pengingat UKS akan tampil di sini.',
+              )
+              // Jangan bilang "berhasil" kalau izin notifikasi ditolak perangkat.
+              if (sent) toast('success', 'Notifikasi uji dikirim', 'Cek laci notifikasi perangkat.')
+              else toast('error', 'Notifikasi tidak bisa ditampilkan', 'Izinkan notifikasi MedicalPro di pengaturan perangkat.')
             }}
           >
             Uji Notifikasi
@@ -100,7 +105,8 @@ export function NotificationsPage() {
       ) : shown.length ? (
         <ul className="grid gap-2">
           {shown.map((n) => {
-            const meta = KIND[n.kind]
+            // Nilai `kind` tak dikenal tetap tampil rapi, bukan membuat halaman blank.
+            const meta = lookup(KIND, n.kind, { label: 'Info', tone: 'info' as const, icon: Info })
             return (
               <li
                 key={n.id}
@@ -125,7 +131,8 @@ export function NotificationsPage() {
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
-                    {n.page && (
+                    {/* Hanya tampilkan tombol bila halamannya memang dikenal. */}
+                    {n.page && (n.page === 'calendar' || (PAGES as readonly string[]).includes(n.page)) && (
                       <Button size="sm" variant="secondary" onClick={() => void openTarget(n)}>
                         Buka
                       </Button>
@@ -152,6 +159,6 @@ export function NotificationsPage() {
 
 /** Ikon per jenis tanpa membuat tabel komponen dinamis yang berat. */
 function IconLike({ kind }: { kind: AppNotification['kind'] }) {
-  const Icon = KIND[kind].icon
+  const Icon = lookup(KIND, kind, { label: 'Info', tone: 'info' as const, icon: Info }).icon
   return <Icon size={18} />
 }

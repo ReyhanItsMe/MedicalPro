@@ -10,7 +10,22 @@ export const isoTime = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}
 /** Waktu lokal tanpa zona, format yang sama dengan database. */
 export const isoNow = (d = new Date()) => `${isoDate(d)}T${isoTime(d)}:${pad(d.getSeconds())}`
 export const today = () => isoDate(new Date())
-export const parseDate = (s: string) => new Date(s.length === 10 ? `${s}T00:00:00` : s)
+/**
+ * Membaca tanggal/jam dari database atau Cloud tanpa bergantung pada parser bawaan
+ * WebKit: `"2026-12-29 08:00:00"` (spasi) tidak sah menurut spesifikasi, jadi
+ * spasinya diganti `T` lebih dulu. Offset `Z`/`+07:00` dibiarkan apa adanya.
+ */
+export const parseDate = (s: string) => {
+  const t = String(s ?? '').trim()
+  if (!t) return new Date(NaN)
+  if (t.length === 10) return new Date(`${t}T00:00:00`)
+  // "YYYY-MM-DD HH:MM(:SS)" → "YYYY-MM-DDTHH:MM(:SS)"
+  const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(t) ? t.replace(' ', 'T') : t
+  return new Date(iso)
+}
+
+/** Tanggal sah? Dipakai semua formatter agar tidak menampilkan "NaN". */
+const valid = (d: Date) => !Number.isNaN(d.getTime())
 export const addDays = (s: string, n: number) => {
   const d = parseDate(s)
   d.setDate(d.getDate() + n)
@@ -25,40 +40,78 @@ export const addMonths = (s: string, n: number) => {
   d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()))
   return isoDate(d)
 }
-export const daysUntil = (s: string) => Math.round((parseDate(s.slice(0, 10)).getTime() - parseDate(today()).getTime()) / 86_400_000)
+export const daysUntil = (s: string) => {
+  const d = parseDate(s.slice(0, 10))
+  if (!valid(d)) return 0
+  return Math.round((d.getTime() - parseDate(today()).getTime()) / 86_400_000)
+}
 
 const num = new Intl.NumberFormat('id-ID')
-export const number = (n: number) => num.format(n)
+export const number = (n: number) => (Number.isFinite(n) ? num.format(n) : '–')
 
 /**
  * Angka desimal bersih tanpa artefak floating-point.
  *
- * `decimal(34.5000000004)` → `"34.5"` (bukan `"34.5000000004"`), `decimal(1.005, 2)`
- * → `"1.01"`. Dipakai untuk suhu, jumlah stok, persentase, dan rata-rata statistik.
+ * `decimal(34.5000000004)` → `"34,5"` (gaya Indonesia, bukan `"34.5000000004"`),
+ * `decimal(1.005, 2)` → `"1,01"`. Dipakai untuk suhu, jumlah stok, persentase, dan
+ * rata-rata statistik.
  */
 export const decimal = (n: number | null | undefined, digits = 2): string => {
   if (n == null || !Number.isFinite(n)) return '–'
-  const factor = 10 ** Math.max(0, Math.min(6, digits))
-  const rounded = Math.round((n + Number.EPSILON) * factor) / factor
-  // Buang nol di belakang koma: 34.50 -> 34.5, 36.00 -> 36
-  return String(Number(rounded.toFixed(Math.max(0, Math.min(6, digits)))))
+  const d = Math.max(0, Math.min(6, digits))
+  const factor = 10 ** d
+  // Pembulatan simetris: -1.5 dengan 0 desimal menjadi -2 (Math.round(-1.5) = -1).
+  const rounded = (Math.sign(n) * Math.round(Math.abs(n) * factor + Number.EPSILON)) / factor
+  // Selalu gaya Indonesia: koma desimal, titik ribuan, nol di belakang dibuang.
+  return new Intl.NumberFormat('id-ID', { maximumFractionDigits: d }).format(rounded)
 }
-export const rupiah = (n: number) => `${n < 0 ? '-' : ''}Rp${num.format(Math.abs(n))}`
+export const rupiah = (n: number) => {
+  if (!Number.isFinite(n)) return 'Rp0'
+  return `${n < 0 ? '-' : ''}Rp${num.format(Math.abs(Math.round(n)))}`
+}
+/** Label periode sanksi: `2026-12` → "Desember 2026", `2026-ganjil` → "Semester Ganjil 2026". */
+export const periodLabel = (key: string | null | undefined): string => {
+  const k = String(key ?? '').trim()
+  if (!k) return '–'
+  const bulan = /^(\d{4})-(\d{2})$/.exec(k)
+  if (bulan) return `${MONTHS[Number(bulan[2]) - 1] ?? bulan[2]} ${bulan[1]}`
+  const semester = /^(\d{4})-(ganjil|genap)$/i.exec(k)
+  if (semester) return `Semester ${semester[2] === 'ganjil' ? 'Ganjil' : 'Genap'} ${semester[1]}`
+  if (k.toLowerCase() === 'manual') return 'Periode Manual'
+  return k
+}
 export const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
 export const DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu']
 export const date = (s: string) => {
   const d = parseDate(s)
+  if (!valid(d)) return '–'
   return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`
 }
-export const time = (s: string) => s.slice(11, 16)
+export const time = (s: string) => {
+  const t = parseDate(s)
+  return valid(t) ? `${pad(t.getHours())}:${pad(t.getMinutes())}` : String(s ?? '').slice(11, 16)
+}
 /** Tanggal ringkas `29/12` — untuk label sumbu grafik agar tidak bertumpuk. */
 export const shortDate = (iso: string) => {
   const d = parseDate(iso)
+  if (!valid(d)) return '–'
   return `${d.getDate()}/${d.getMonth() + 1}`
 }
-export const dateTime = (s: string) => `${date(s)}, ${time(s)}`
-export const duration = (m: number) => (m < 60 ? `${m} mnt` : `${Math.floor(m / 60)} jam${m % 60 ? ` ${m % 60} mnt` : ''}`)
-export const clock = (sec: number) => `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}`
+export const dateTime = (s: string) => {
+  const d = parseDate(s)
+  if (!valid(d)) return '–'
+  return `${date(s)}, ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+export const duration = (m: number) => {
+  if (!Number.isFinite(m) || m < 0) return '–'
+  const menit = Math.round(m)
+  return menit < 60 ? `${menit} mnt` : `${Math.floor(menit / 60)} jam${menit % 60 ? ` ${menit % 60} mnt` : ''}`
+}
+export const clock = (sec: number) => {
+  if (!Number.isFinite(sec) || sec < 0) return '--:--:--'
+  const s = Math.floor(sec)
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`
+}
 
 export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'pmi' | 'neutral'
 export const ATTENDANCE: Record<AttendanceStatus, [string, Tone]> = {
@@ -85,6 +138,16 @@ export const RAB_STATUS: Record<RabStatus, [string, Tone]> = {
   APPROVED: ['Disetujui', 'warning'],
   REALIZED: ['Direalisasi', 'success'],
 }
+/**
+ * Membaca kamus label dengan aman. Nilai yang tidak dikenal (mis. data dari versi
+ * lebih baru atau hasil sinkronisasi Cloud) tidak boleh membuat halaman blank:
+ * tampilkan teks apa adanya dengan warna netral.
+ */
+export const lookup = <K extends string, V>(map: Record<K, V>, key: string | null | undefined, fallback?: V): V => {
+  const found = key && Object.prototype.hasOwnProperty.call(map, key) ? map[key as K] : undefined
+  return (found ?? fallback ?? ([key ? String(key) : '–', 'neutral'] as unknown as V)) as V
+}
+
 export const NETWORK_MODES = { LAN: 'LAN', HOTSPOT: 'Hotspot', WIFI: 'WiFi Router', CLOUD: 'Cloud' } as const
 
 export const pairingUri = (ip: string, port: number, user: string) => `medpro://pair?h=${ip}&p=${port}&u=${encodeURIComponent(user)}`
@@ -101,6 +164,14 @@ export const parseCloudPairing = (s: string): string | null => {
 }
 /** Mengubah isi QR pairing menjadi alamat manual `IP:PORT@username`. */
 export const parsePairing = (raw: string) => {
-  const m = /^medpro:\/\/pair\?h=([\d.]+)&p=(\d+)&u=(.+)$/.exec(raw.trim())
-  return m ? `${m[1]}:${m[2]}@${decodeURIComponent(m[3])}` : null
+  const m = /^medpro:\/\/pair\?h=([\d.]+)&p=(\d+)&u=(.+)$/.exec(String(raw ?? '').trim())
+  if (!m) return null
+  let user = m[3]
+  try {
+    user = decodeURIComponent(m[3])
+  } catch {
+    // QR lama/rusak bisa memuat escape tidak lengkap ("%", "%zz"): pakai apa adanya
+    // daripada membuat seluruh halaman gagal.
+  }
+  return `${m[1]}:${m[2]}@${user}`
 }

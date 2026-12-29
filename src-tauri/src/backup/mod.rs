@@ -16,7 +16,22 @@ use crate::{
 };
 
 pub const DB_NAME: &str = "medicalpro.db";
-const MAX_ENTRY: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Batas keras saat mengekstrak arsip (anti "zip bomb"): satu entry maksimal 512 MB,
+/// total hasil ekstraksi maksimal 2 GB, dan jumlah entry maksimal 20.000. Arsip
+/// sekolah normal jauh di bawah angka ini (database + foto ≤1 MB per file).
+const MAX_ENTRY: u64 = 512 * 1024 * 1024;
+const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_ENTRIES: usize = 20_000;
+/// `manifest.json` hanya berisi beberapa field; file besar berarti arsip aneh.
+const MAX_MANIFEST: u64 = 16 * 1024;
+
+/// Isi `manifest.json` yang wajib ada di setiap arsip MedicalPro.
+#[derive(serde::Deserialize)]
+struct Manifest {
+    app: String,
+    format: u32,
+}
 
 pub fn create(c: &Connection, photos: &Path, tmp: &Path) -> AppResult<Vec<u8>> {
     // VACUUM INTO menghasilkan snapshot konsisten walau WAL masih aktif.
@@ -50,11 +65,26 @@ pub fn unpack(archive: &Path, stage: &Path) -> AppResult<()> {
     fs::create_dir_all(stage.join("photos"))?;
     let bad = || AppError::Business("File bukan backup MedicalPro yang valid".into());
     let mut z = ZipArchive::new(fs::File::open(archive)?).map_err(|_| bad())?;
-    let mut manifest = String::new();
-    z.by_name("manifest.json").map_err(|_| bad())?.take(10_000).read_to_string(&mut manifest).map_err(|_| bad())?;
-    if !manifest.contains("\"MedicalPro\"") {
+    if z.len() > MAX_ENTRIES {
         return Err(bad());
     }
+    let mut raw = String::new();
+    {
+        let mut f = z.by_name("manifest.json").map_err(|_| bad())?;
+        if f.size() > MAX_MANIFEST {
+            return Err(bad());
+        }
+        f.take(MAX_MANIFEST)
+            .read_to_string(&mut raw)
+            .map_err(|_| bad())?;
+    }
+    // Validasi manifest dengan parsing JSON sungguhan: `contains("MedicalPro")`
+    // bisa lolos hanya karena teks itu muncul di tempat lain.
+    let manifest: Manifest = serde_json::from_str(&raw).map_err(|_| bad())?;
+    if manifest.app != "MedicalPro" || manifest.format != 1 {
+        return Err(bad());
+    }
+    let mut total: u64 = 0;
     for i in 0..z.len() {
         let mut f = z.by_index(i)?;
         // zip 9: `name()` mengembalikan Result<Cow<str>, ZipError>.
@@ -64,21 +94,44 @@ pub fn unpack(archive: &Path, stage: &Path) -> AppResult<()> {
             None if name == DB_NAME => stage.join(DB_NAME),
             _ => continue,
         };
+        // Batas per entry DAN batas total: banyak entry kecil pun bisa menghabiskan
+        // penyimpanan perangkat.
         if f.size() > MAX_ENTRY {
             return Err(bad());
         }
-        std::io::copy(&mut f.by_ref().take(MAX_ENTRY), &mut fs::File::create(dest)?)?;
+        total = total.saturating_add(f.size());
+        if total > MAX_TOTAL {
+            return Err(AppError::Business(
+                "Isi backup terlalu besar untuk dipulihkan di perangkat ini".into(),
+            ));
+        }
+        std::io::copy(
+            &mut f.by_ref().take(MAX_ENTRY),
+            &mut fs::File::create(dest)?,
+        )?;
     }
     let path = stage.join(DB_NAME);
     if !path.is_file() {
         return Err(bad());
     }
-    let c = db::open(&path).map_err(|e| if matches!(e, AppError::Business(_)) { e } else { bad() })?;
+    let c = db::open(&path).map_err(|e| {
+        if matches!(e, AppError::Business(_)) {
+            e
+        } else {
+            bad()
+        }
+    })?;
     let check: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if check != "ok" || db::account::get(&c)?.is_none() {
         return biz("Backup rusak atau tidak berisi Akun Pusat");
     }
     c.execute("UPDATE connected_sessions SET is_revoked = 1", [])?;
+    // Kunci lisensi di dalam backup TIDAK pernah dipakai: lisensi terikat perangkat
+    // ini, dan `core::restore` memasang kembali kunci perangkat setelah penukaran.
+    c.execute(
+        "DELETE FROM app_settings WHERE key = ?1",
+        [crate::license::LICENSE_SETTING_KEY],
+    )?;
     // Kembali ke satu file agar bisa dipindah tanpa -wal/-shm.
     c.pragma_update(None, "journal_mode", "DELETE")?;
     Ok(())

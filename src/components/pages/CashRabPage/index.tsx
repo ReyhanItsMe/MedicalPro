@@ -22,7 +22,7 @@ import { StatCard } from '@/components/molecules/StatCard'
 import { CustomModal } from '@/components/organisms/CustomModal'
 import { DataTable } from '@/components/organisms/DataTable'
 import { RabBuilderList } from '@/components/organisms/RabBuilderList'
-import { date, RAB_STATUS, rupiah, today } from '@/lib/format'
+import { date, lookup, RAB_STATUS, rupiah, today } from '@/lib/format'
 import { run, useQuery } from '@/services/query'
 import { ask, toast } from '@/stores/ui'
 import type { CashBook, CashTx, Item, Rab, RabItem } from '@/types'
@@ -65,8 +65,13 @@ export function CashRabPage() {
     })
 
   const saveTx = async () => {
-    if (!txModal || !txModal.category.trim() || !txModal.amount || txModal.amount < 1) {
+    if (!txModal || !txModal.category.trim() || txModal.amount === null) {
       toast('error', 'Kategori dan nominal wajib diisi')
+      return
+    }
+    // Nominal harus angka nyata: Infinity/NaN dari kotak isian tidak boleh masuk kas.
+    if (!Number.isFinite(txModal.amount) || txModal.amount < 1) {
+      toast('error', 'Nominal wajib berupa angka lebih dari 0')
       return
     }
     const res = await run(
@@ -284,7 +289,7 @@ export function CashRabPage() {
           {rabs.data?.length ? (
             <div className="grid gap-4">
               {rabs.data.map((r) => {
-                const [label, tone] = RAB_STATUS[r.status]
+                const [label, tone] = lookup(RAB_STATUS, r.status)
                 return (
                   <div
                     key={r.id}

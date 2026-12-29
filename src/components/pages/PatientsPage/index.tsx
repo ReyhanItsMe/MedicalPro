@@ -26,6 +26,8 @@ import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { CustomModal } from '@/components/organisms/CustomModal'
 import { DataTable } from '@/components/organisms/DataTable'
 import { clock, dateTime, duration, isoTime, parseDate } from '@/lib/format'
+import { errorMessage } from '@/lib/error'
+
 import { useDebounced, useNow } from '@/lib/hooks'
 import { call } from '@/services/api'
 import { run, useQuery } from '@/services/query'
@@ -80,7 +82,7 @@ export function PatientsPage() {
         openTreatment({ qr: code })
       }
     } catch (e) {
-      toast('error', (e as { message: string }).message)
+      toast('error', errorMessage(e))
     }
   }
 
@@ -231,8 +233,11 @@ export function PatientsPage() {
           ) : resting.data && resting.data.length > 0 ? (
             <div className="grid gap-4 md:grid-cols-2">
               {resting.data.map((t) => {
-                const sec = Math.max(0, Math.floor((now - parseDate(t.check_in_at).getTime()) / 1000))
-                const over = sec / 60 > restLimit
+                // Jam masuk bisa saja tidak terbaca (data lama/Cloud): jangan sampai
+                // timer menampilkan NaN dan peringatan durasi menyala palsu.
+                const masuk = parseDate(t.check_in_at).getTime()
+                const sec = Number.isFinite(masuk) ? Math.max(0, Math.floor((now - masuk) / 1000)) : 0
+                const over = Number.isFinite(masuk) && sec / 60 > restLimit
                 return (
                   <div
                     key={t.id}

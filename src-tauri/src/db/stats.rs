@@ -56,8 +56,8 @@ pub fn summary(c: &Connection, a: &Value) -> AppResult<Value> {
         "inventory": {
             "total": inventory::count_active(c)?, "asset_value": value,
             "low": pick(&|i| i["is_low"] == true),
-            "expiring": pick(&|i| i["expiring_qty"].as_i64() > Some(0)),
-            "expired": pick(&|i| i["expired_qty"].as_i64() > Some(0)),
+            "expiring": pick(&|i| i["expiring_qty"].as_f64().is_some_and(|v| v > 0.0)),
+            "expired": pick(&|i| i["expired_qty"].as_f64().is_some_and(|v| v > 0.0)),
         },
         "duty": {
             "by_status": rows(c, "SELECT status, COUNT(*) AS count FROM duty_attendances WHERE date >= ?1 AND date < ?2 GROUP BY status", p)?,

@@ -91,7 +91,9 @@ fn api_error(status: reqwest::StatusCode, body: &Value) -> AppError {
     let text = format!("{msg}{}", if code.is_empty() { String::new() } else { format!(" ({code})") });
     match status.as_u16() {
         401 | 403 => AppError::Unauthorized(text),
-        413 => AppError::Business("Foto melebihi batas 1 MB. Kompres ulang sebelum mengunggah.".into()),
+        413 => {
+            AppError::Business("Foto melebihi batas 1 MB. Kompres ulang sebelum mengunggah.".into())
+        }
         _ => AppError::Business(text),
     }
 }
@@ -400,6 +402,54 @@ impl Cloud {
         .map(|_| ())
     }
 
+    /// Daftar nama foto milik sekolah di bucket Storage (maksimal 1000 per panggilan).
+    pub async fn storage_list(&self, prefix: &str) -> AppResult<Vec<String>> {
+        let token = self.token().await?;
+        let body = json!({ "prefix": format!("{prefix}/"), "limit": 1000 });
+        let v = self
+            .send_h(
+                reqwest::Method::POST,
+                "/storage/v1/object/list/medicalpro-photos",
+                Some(&body),
+                Some(&token),
+                &[],
+                TIMEOUT_NORMAL,
+            )
+            .await?;
+        Ok(v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|o| o["name"].as_str())
+                    // Objek bertingkat (folder) tidak dipakai: foto selalu satu tingkat.
+                    .filter(|n| !n.is_empty() && !n.contains('/'))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Mengunduh satu foto dari Storage. Dipakai agar perangkat lain bisa menampilkan
+    /// foto yang diunggah Host.
+    pub async fn storage_get(&self, path: &str) -> AppResult<Vec<u8>> {
+        let token = self.token().await?;
+        let rs = self
+            .http
+            .get(format!(
+                "{SUPABASE_URL}/storage/v1/object/medicalpro-photos/{path}"
+            ))
+            .timeout(TIMEOUT_NORMAL)
+            .header("apikey", SUPABASE_KEY)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(net)?;
+        let status = rs.status();
+        if !status.is_success() {
+            return Err(api_error(status, &Value::Null));
+        }
+        Ok(rs.bytes().await.map_err(net)?.to_vec())
+    }
+
     /// Mengunggah foto ke bucket `<school_id>/...` (maksimal 1 MB, ditegakkan bucket).
     pub async fn storage_put(&self, path: &str, bytes: Vec<u8>) -> AppResult<()> {
         if bytes.len() > 1_000_000 {
@@ -413,6 +463,9 @@ impl Cloud {
             .header("x-upsert", "true")
             .header("content-type", "image/jpeg")
             .bearer_auth(token)
+            // Unggahan foto bisa menggantung lama di sinyal buruk; batasi waktunya
+            // seperti request Cloud lain (30 detik).
+            .timeout(TIMEOUT_NORMAL)
             .body(bytes)
             .send()
             .await
@@ -427,7 +480,6 @@ impl Cloud {
     }
 
     // ---- Identitas cloud tanpa login email --------------------------------
-
 
     /// Menurunkan kredensial cloud secara **deterministik** dari kode lisensi
     /// cloud (Host) atau token QR Pairing (Client).
