@@ -12,7 +12,14 @@ payload = {"school":"SMA Negeri 1 Bandung","tier":"SCHOOL","issued_at":"2026-12-
 
 Tier: `SCHOOL` (sekolah/instansi, ekspor bersih) atau `PMR` (label **Edisi Komunitas — MedicalPro**).
 
-## 1. Sekali saja: siapkan kunci
+## 0. Status kunci saat ini (v1.5)
+
+- Keypair Ed25519 sudah dibuat; **public key** sudah tertanam di `src-tauri/src/license.rs`.
+- **Private key** sudah dipasang sebagai secret `LICENSE_PRIVATE_KEY` (Actions), tidak ada di repo.
+- Kunci lama (sebelum v1.5) **tidak dipakai lagi**: kode yang dibuat dengan kunci lama akan ditolak.
+  Jangan jalankan `keygen sign --key tools/keygen/private.key` dengan berkas lama di komputer.
+
+## 1. Bila perlu membuat kunci baru (keypair baru)
 
 ```bash
 cd tools/keygen
