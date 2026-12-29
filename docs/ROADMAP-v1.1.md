@@ -27,3 +27,11 @@ Status: ✅ selesai · 🚧 sebagian · ⏳ berikutnya
 Migrasi v3 (`src-tauri/src/db/schema_v3.sql`) menambahkan:
 tanda vital & rujukan pada `treatments`, `treatment_handlers`, kolom profil `volunteers`,
 `emergency_contacts`, `patient_flags`, `calendar_events`, `notifications`.
+
+## Tambahan v1.4.0
+
+| # | Permintaan | Status | Catatan |
+|---|------------|--------|---------|
+| 18 | Satuan jadi pilihan (ml, L, g, kg, pcs, tablet, …) dengan sistem perhitungan berbeda | ✅ | `src/lib/units.ts`: keluarga VOLUME/MASS/COUNT + faktor konversi. Dipakai di alat medis (oksigen) dan satuan inventaris. Ganti satuan otomatis mengonversi angka. |
+| 19 | Angka bisa diketuk untuk input langsung (2000 ml tanpa klik 2000×) | ✅ | Ketuk angka pada kartu alat medis → kolom isian; tombol +/− memakai langkah wajar per satuan (ml: 100, L: 0,5). |
+| 20 | Statistik tidak dipaksa satu layar | ✅ | Grafik batang & area memakai lebar tetap per titik dan wadah `overflow-x-auto` (geser horizontal), chip triage juga bisa digeser. |

@@ -1,12 +1,13 @@
-import { AlertTriangle, Minus, Plus, Stethoscope, Trash2, Wind } from 'lucide-react'
+import { AlertTriangle, Check, Minus, Pencil, Plus, Stethoscope, Trash2, Wind } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
-import { CustomInput, CustomTextarea, NumberInput } from '@/components/atoms/CustomInput'
+import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { date } from '@/lib/format'
+import { convertQty, displayQty, formatNum, formatQty, parseQty, unitById, unitLabel, unitOptions, unitStep } from '@/lib/units'
 import { run, useQuery } from '@/services/query'
 import { ask, toast } from '@/stores/ui'
 import type { MedicalAsset } from '@/types'
@@ -18,23 +19,53 @@ interface Draft {
   id?: number
   name: string
   kind: MedicalAsset['kind']
-  qty: number | null
+  qtyText: string
   unit: string
-  min_qty: number | null
+  minText: string
   capacity_note: string
   location: string
   note: string
 }
 
 /**
- * Ketersediaan alat medis & isi tabung oksigen. Berbeda dari inventaris obat:
- * angkanya adalah stok alat yang bisa dipakai berulang (isi oksigen, jumlah oksimeter).
+ * Ketersediaan alat medis & isi tabung oksigen.
+ *
+ * Satuan bisa dipilih (ml/L/g/kg/pcs/tablet/…) sehingga perhitungannya benar:
+ * 1.600 ml ditampilkan "1,6 L". Angka bisa diketuk untuk mengetik jumlah persis
+ * (mis. 2000 ml) tanpa harus menekan tombol + ratusan kali.
  */
 export function MedicalAssets() {
   const list = useQuery<MedicalAsset[]>('asset.list')
   const [form, setForm] = useState<Draft | null>(null)
+  const [editing, setEditing] = useState<{ id: number; text: string; unit: string } | null>(null)
 
   const low = (list.data ?? []).filter((a) => a.status > 0)
+
+  const openForm = (a?: MedicalAsset) =>
+    setForm(
+      a
+        ? {
+            id: a.id,
+            name: a.name,
+            kind: a.kind,
+            qtyText: formatNum(a.qty),
+            unit: unitById(a.unit)?.id ?? a.unit,
+            minText: formatNum(a.min_qty),
+            capacity_note: a.capacity_note ?? '',
+            location: a.location ?? '',
+            note: a.note ?? '',
+          }
+        : {
+            name: '',
+            kind: 'OKSIGEN',
+            qtyText: '',
+            unit: 'ml',
+            minText: '500',
+            capacity_note: '',
+            location: '',
+            note: '',
+          },
+    )
 
   const save = async () => {
     if (!form) return
@@ -42,15 +73,17 @@ export function MedicalAssets() {
       toast('error', 'Nama alat wajib diisi')
       return
     }
+    const qty = parseQty(form.qtyText) ?? 0
+    const min = parseQty(form.minText) ?? 0
     const res = await run(
       'asset.save',
       {
         id: form.id ?? null,
         name: form.name.trim(),
         kind: form.kind,
-        qty: form.qty ?? 0,
+        qty,
         unit: form.unit.trim() || 'unit',
-        min_qty: form.min_qty ?? 1,
+        min_qty: min,
         capacity_note: form.capacity_note.trim() || null,
         location: form.location.trim() || null,
         note: form.note.trim() || null,
@@ -60,8 +93,35 @@ export function MedicalAssets() {
     if (res) setForm(null)
   }
 
+  /** Mengubah satuan pada form; angka ikut dikonversi bila keluarganya sama. */
+  const changeUnit = (next: string) => {
+    if (!form) return
+    const qty = parseQty(form.qtyText)
+    const min = parseQty(form.minText)
+    const newQty = qty === null ? null : convertQty(qty, form.unit, next)
+    const newMin = min === null ? null : convertQty(min, form.unit, next)
+    setForm({
+      ...form,
+      unit: next,
+      qtyText: newQty === null ? form.qtyText : formatNum(newQty),
+      minText: newMin === null ? form.minText : formatNum(newMin),
+    })
+  }
+
   const adjust = async (a: MedicalAsset, delta: number) => {
-    await run('asset.adjust', { id: a.id, delta }, delta > 0 ? `Isi ${a.name} ditambah` : `Pemakaian ${a.name} dicatat`)
+    const next = Math.max(0, Math.round((a.qty + delta) * 1000) / 1000)
+    await run('asset.adjust', { id: a.id, qty: next }, delta > 0 ? `Isi ${a.name} ditambah` : `Pemakaian ${a.name} dicatat`)
+  }
+
+  const saveTyped = async () => {
+    if (!editing) return
+    const value = parseQty(editing.text)
+    if (value === null || value < 0) {
+      toast('error', 'Jumlah belum valid', 'Contoh yang benar: 2000, 1,6, atau 1.600')
+      return
+    }
+    await run('asset.adjust', { id: editing.id, qty: value }, `Jumlah diperbarui: ${formatQty(value, editing.unit)}`)
+    setEditing(null)
   }
 
   const remove = async (a: MedicalAsset) => {
@@ -75,89 +135,104 @@ export function MedicalAssets() {
         <div className="min-w-0">
           <p className="text-h3">Alat Medis &amp; Oksigen</p>
           <p className="text-caption font-normal text-text-secondary">
-            Pantau sisa isi tabung oksigen, jumlah oksimeter, dan alat lain. Angka masuk peringatan stok.
+            Satuan bisa dipilih (ml, L, g, kg, pcs, tablet, …). Ketuk angka untuk mengetik jumlah persis — tidak perlu menekan + ratusan kali.
           </p>
         </div>
-        <Button
-          size="sm"
-          variant="primary"
-          icon={Plus}
-          onClick={() => setForm({ name: '', kind: 'OKSIGEN', qty: 0, unit: 'liter', min_qty: 1, capacity_note: '', location: '', note: '' })}
-        >
+        <Button size="sm" variant="primary" icon={Plus} onClick={() => openForm()}>
           Tambah Alat
         </Button>
       </div>
 
       {low.length > 0 && (
         <AlertBanner tone={low.some((a) => a.status === 2) ? 'danger' : 'warning'} icon={AlertTriangle} title={`${low.length} alat perlu diisi / diperiksa`}>
-          {low.map((a) => a.name).join(', ')}
+          {low.map((a) => `${a.name} (${formatQty(a.qty, a.unit)})`).join(', ')}
         </AlertBanner>
       )}
 
       {list.loading ? (
         <SkeletonList rows={2} />
       ) : list.data?.length ? (
-        <div className="grid gap-2 md:grid-cols-2">
-          {list.data.map((a) => (
-            <div key={a.id} className="grid gap-2 rounded-md border border-border-subtle bg-bg-subtle p-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-sm bg-pmi-50 text-pmi-700">
-                    {a.kind === 'OKSIGEN' ? <Wind size={18} /> : <Stethoscope size={18} />}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold">{a.name}</p>
-                    <p className="truncate text-caption font-normal text-text-secondary">
-                      {KIND[a.kind]}
-                      {a.location ? ` · ${a.location}` : ''}
-                      {a.capacity_note ? ` · ${a.capacity_note}` : ''}
+        <div className="grid gap-2 md:grid-cols-2 2xl:grid-cols-3">
+          {list.data.map((a) => {
+            const shown = displayQty(a.qty, a.unit)
+            const step = unitStep(a.unit)
+            const typing = editing?.id === a.id
+            return (
+              <div key={a.id} className="grid gap-2 rounded-md border border-border-subtle bg-bg-subtle p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-sm bg-pmi-50 text-pmi-700">
+                      {a.kind === 'OKSIGEN' ? <Wind size={18} /> : <Stethoscope size={18} />}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold">{a.name}</p>
+                      <p className="truncate text-caption font-normal text-text-secondary">
+                        {KIND[a.kind]}
+                        {a.location ? ` · ${a.location}` : ''}
+                        {a.capacity_note ? ` · ${a.capacity_note}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <Badge tone={a.status === 2 ? 'danger' : a.status === 1 ? 'warning' : 'success'}>
+                    {a.status === 2 ? 'Habis' : a.status === 1 ? 'Menipis' : 'Aman'}
+                  </Badge>
+                </div>
+
+                {typing ? (
+                  <div className="grid gap-2">
+                    <div className="flex items-end gap-2">
+                      <CustomInput
+                        label={`Jumlah (${unitLabel(a.unit)})`}
+                        inputMode="decimal"
+                        value={editing.text}
+                        onChange={(v) => setEditing({ ...editing, text: v })}
+                        placeholder="Contoh: 2000 atau 1,6"
+                        className="flex-1"
+                      />
+                      <Button size="sm" variant="primary" icon={Check} label="Simpan jumlah" onClick={() => void saveTyped()} />
+                      <Button size="sm" variant="ghost" label="Batal" onClick={() => setEditing(null)}>
+                        Batal
+                      </Button>
+                    </div>
+                    <p className="text-caption text-text-secondary">
+                      Ketik angka dalam {unitLabel(a.unit)}. Contoh:{' '}
+                      {unitById(a.unit)?.family === 'VOLUME' ? '2000 ml = 2 L' : unitById(a.unit)?.family === 'MASS' ? '2500 g = 2,5 kg' : '12 strip'}
                     </p>
                   </div>
-                </div>
-                <Badge tone={a.status === 2 ? 'danger' : a.status === 1 ? 'warning' : 'success'}>
-                  {a.status === 2 ? 'Habis' : a.status === 1 ? 'Menipis' : 'Aman'}
-                </Badge>
-              </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditing({ id: a.id, text: formatNum(a.qty), unit: a.unit })}
+                      aria-label={`Ubah jumlah ${a.name}`}
+                      className="tnum -mx-1 flex items-baseline gap-1 rounded-md px-1 text-left transition-colors hover:bg-bg-elevated"
+                    >
+                      <span className="text-h1 font-bold">{formatNum(shown.value)}</span>
+                      <span className="text-caption font-normal text-text-secondary">{shown.unit}</span>
+                      <Pencil size={13} className="mb-0.5 shrink-0 text-text-muted" />
+                      {shown.unit !== unitLabel(a.unit) && (
+                        <span className="text-caption font-normal text-text-muted">
+                          = {formatNum(a.qty)} {unitLabel(a.unit)}
+                        </span>
+                      )}
+                    </button>
+                    <div className="flex gap-1">
+                      <Button size="sm" variant="secondary" icon={Minus} label={`Kurangi ${formatQty(step, a.unit)}`} onClick={() => void adjust(a, -step)} />
+                      <Button size="sm" variant="soft" icon={Plus} label={`Tambah ${formatQty(step, a.unit)}`} onClick={() => void adjust(a, step)} />
+                      <Button size="sm" variant="ghost" icon={Pencil} label={`Ubah ${a.name}`} onClick={() => openForm(a)} />
+                      <Button size="sm" variant="ghost" icon={Trash2} label={`Hapus ${a.name}`} onClick={() => void remove(a)} />
+                    </div>
+                  </div>
+                )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="tnum text-h2">
-                  {a.qty} <span className="text-caption font-normal text-text-secondary">{a.unit}</span>
-                  <span className="ml-2 text-caption font-normal text-text-muted">min {a.min_qty}</span>
-                </p>
-                <div className="flex gap-1">
-                  <Button size="sm" variant="secondary" icon={Minus} label={`Catat pemakaian ${a.name}`} onClick={() => void adjust(a, -1)} />
-                  <Button size="sm" variant="soft" icon={Plus} label={`Tambah isi ${a.name}`} onClick={() => void adjust(a, 1)} />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    icon={Stethoscope}
-                    label={`Ubah ${a.name}`}
-                    onClick={() =>
-                      setForm({
-                        id: a.id,
-                        name: a.name,
-                        kind: a.kind,
-                        qty: a.qty,
-                        unit: a.unit,
-                        min_qty: a.min_qty,
-                        capacity_note: a.capacity_note ?? '',
-                        location: a.location ?? '',
-                        note: a.note ?? '',
-                      })
-                    }
-                  />
-                  <Button size="sm" variant="ghost" icon={Trash2} label={`Hapus ${a.name}`} onClick={() => void remove(a)} />
-                </div>
-              </div>
-
-              {(a.note || a.last_checked_at) && (
                 <p className="text-caption font-normal text-text-secondary">
-                  {a.last_checked_at ? `Diperiksa ${date(a.last_checked_at)}` : ''}
+                  Minimal {formatQty(a.min_qty, a.unit)}
+                  {a.last_checked_at ? ` · diperiksa ${date(a.last_checked_at)}` : ''}
                   {a.note ? ` · ${a.note}` : ''}
                 </p>
-              )}
-            </div>
-          ))}
+              </div>
+            )
+          })}
         </div>
       ) : (
         <p className="text-caption text-text-muted">
@@ -169,7 +244,7 @@ export function MedicalAssets() {
         open={!!form}
         onClose={() => setForm(null)}
         title={form?.id ? 'Ubah Alat Medis' : 'Tambah Alat Medis'}
-        description="Isi jumlah yang tersedia sekarang; perubahan bisa dicatat bertahap dengan tombol + / −."
+        description="Pilih satuan yang dipakai di lapangan; angka otomatis dikonversi bila satuan diganti."
         size="sm"
         footer={
           <>
@@ -196,11 +271,37 @@ export function MedicalAssets() {
               ]}
             />
             <div className="grid grid-cols-2 gap-3">
-              <NumberInput label="Jumlah Tersedia" value={form.qty} onChange={(v) => setForm({ ...form, qty: v })} />
-              <CustomInput label="Satuan" value={form.unit} onChange={(v) => setForm({ ...form, unit: v })} placeholder="liter / unit / %" />
-              <NumberInput label="Batas Minimal" value={form.min_qty} onChange={(v) => setForm({ ...form, min_qty: v })} />
+              <CustomInput
+                label="Jumlah Tersedia"
+                inputMode="decimal"
+                value={form.qtyText}
+                onChange={(v) => setForm({ ...form, qtyText: v })}
+                placeholder="2000"
+                hint="Boleh ketik 2000 atau 1,6"
+              />
+              <CustomSelect<string>
+                label="Satuan"
+                search
+                value={unitById(form.unit)?.id ?? form.unit}
+                onChange={changeUnit}
+                options={unitOptions()}
+              />
+              <CustomInput
+                label="Batas Minimal"
+                inputMode="decimal"
+                value={form.minText}
+                onChange={(v) => setForm({ ...form, minText: v })}
+              />
               <CustomInput label="Kapasitas / Keterangan" value={form.capacity_note} onChange={(v) => setForm({ ...form, capacity_note: v })} placeholder="2 liter, 680L, dll" />
             </div>
+            {parseQty(form.qtyText) !== null && (
+              <p className="rounded-md bg-bg-subtle px-3 py-2 text-caption text-text-secondary">
+                Setara <strong>{formatQty(parseQty(form.qtyText) ?? 0, form.unit)}</strong>
+                {unitById(form.unit)?.family === 'VOLUME' && (
+                  <> · dalam mililiter: {formatNum((parseQty(form.qtyText) ?? 0) * (unitById(form.unit)?.factor ?? 1))} ml</>
+                )}
+              </p>
+            )}
             <CustomInput label="Lokasi Penyimpanan" value={form.location} onChange={(v) => setForm({ ...form, location: v })} placeholder="Contoh: Lemari UKS rak 2" />
             <CustomTextarea label="Catatan (opsional)" value={form.note} onChange={(v) => setForm({ ...form, note: v })} rows={2} />
           </div>

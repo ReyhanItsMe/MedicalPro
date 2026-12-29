@@ -3,6 +3,7 @@ import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea, NumberInput } from '@/components/atoms/CustomInput'
 import { CustomDatePicker, EXPIRY_PRESETS } from '@/components/molecules/CustomDatePicker'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
+import { unitOptions } from '@/lib/units'
 import { loadPhoto } from '@/components/molecules/ItemPhoto'
 import { PhotoUpload } from '@/components/molecules/PhotoUpload'
 import { Shake } from '@/design-system/motion'
@@ -28,6 +29,7 @@ export function InventoryForm({ open, item, onClose, onSaved }: Props) {
   const [category, setCategory] = useState('Obat Minum')
   const [customCats, setCustomCats] = useState<string[]>([])
   const [unit, setUnit] = useState('strip')
+  const [extraUnits, setExtraUnits] = useState<string[]>([])
   const [conversion, setConversion] = useState('')
   const [price, setPrice] = useState<number | null>(0)
   const [minStock, setMinStock] = useState<number | null>(5)
@@ -170,13 +172,22 @@ export function InventoryForm({ open, item, onClose, onSaved }: Props) {
             }}
             error={errors.category}
           />
-          <CustomInput
+          <CustomSelect<string>
             label="Satuan Dasar"
             required
-            placeholder="Contoh: tablet, strip, botol, pcs"
+            search
+            placeholder="Pilih satuan"
             value={unit}
             onChange={setUnit}
             error={errors.unit}
+            options={[
+              ...unitOptions(),
+              ...extraUnits.map((u) => ({ value: u, label: u, hint: 'Satuan khusus' })),
+            ]}
+            onCreate={(label) => {
+              setExtraUnits((prev) => [...prev, label])
+              setUnit(label)
+            }}
           />
         </div>
 

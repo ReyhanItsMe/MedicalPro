@@ -17,7 +17,6 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
@@ -32,6 +31,7 @@ import { StatCard } from '@/components/molecules/StatCard'
 import { VitalsChips } from '@/components/molecules/VitalsChips'
 import { DataTable } from '@/components/organisms/DataTable'
 import { ATTENDANCE, addDays, date, dateTime, duration, number, today } from '@/lib/format'
+import { formatQty } from '@/lib/units'
 import { run, useQuery } from '@/services/query'
 import { toast } from '@/stores/ui'
 import type { StatsFull, Treatment, Triage } from '@/types'
@@ -50,29 +50,55 @@ const TRIAGE_LABEL: Record<Triage | 'BELUM', string> = {
 }
 const DOW = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
 
-/** Grafik batang sederhana dengan warna token, tanpa garis tepi/fokus bawaan. */
+/** Wadah grafik yang bisa digeser ke samping bila datanya banyak. */
+function HScroll({ children, hint }: { children: React.ReactNode; hint: string }) {
+  return (
+    <div className="grid gap-1">
+      <div className="overflow-x-auto pb-1">{children}</div>
+      <p className="text-caption text-text-muted">{hint}</p>
+    </div>
+  )
+}
+
+/** Grafik batang dengan lebar tetap per batang agar label tidak dipaksa sempit. */
 function Bars({
   data,
   tone = 'pmi',
-  height = 190,
+  height = 200,
+  perBar = 46,
 }: {
   data: { label: string; count: number }[]
   tone?: 'pmi' | 'info' | 'warning'
   height?: number
+  perBar?: number
 }) {
   const color = tone === 'info' ? 'var(--color-info-500)' : tone === 'warning' ? 'var(--color-warning-500)' : 'var(--color-pmi-600)'
+  const width = Math.max(320, data.length * perBar)
+  const angled = data.length > 7
   return (
-    <div style={{ height }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
+    <HScroll hint={data.length * perBar > 320 ? 'Geser grafik ke samping untuk melihat semua' : 'Semua data sudah tampil'}>
+      <div style={{ width }}>
+        <BarChart width={width} height={height} data={data} margin={{ top: 6, right: 10, bottom: 0, left: -16 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-subtle)" vertical={false} />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} interval={0} angle={data.length > 8 ? -35 : 0} height={data.length > 8 ? 48 : 24} textAnchor={data.length > 8 ? 'end' : 'middle'} />
+          <XAxis
+            dataKey="label"
+            tickLine={false}
+            axisLine={false}
+            fontSize={11}
+            interval={0}
+            angle={angled ? -35 : 0}
+            height={angled ? 54 : 24}
+            textAnchor={angled ? 'end' : 'middle'}
+          />
           <YAxis tickLine={false} axisLine={false} fontSize={11} allowDecimals={false} />
-          <Tooltip cursor={{ fill: 'var(--color-bg-subtle)' }} contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }} />
+          <Tooltip
+            cursor={{ fill: 'var(--color-bg-subtle)' }}
+            contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }}
+          />
           <Bar dataKey="count" name="Kunjungan" radius={[4, 4, 0, 0]} fill={color} />
         </BarChart>
-      </ResponsiveContainer>
-    </div>
+      </div>
+    </HScroll>
   )
 }
 
@@ -155,13 +181,13 @@ export function StatsPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
         {([
           ['ringkasan', 'Ringkasan & Grafik'],
           ['tindak', 'Tanda Vital & Tindak Lanjut'],
           ['transparan', 'Data Transparan'],
         ] as const).map(([id, label]) => (
-          <Button key={id} size="sm" variant={tab === id ? 'soft' : 'secondary'} onClick={() => setTab(id)}>
+          <Button key={id} size="sm" variant={tab === id ? 'soft' : 'secondary'} onClick={() => setTab(id)} className="shrink-0">
             {label}
           </Button>
         ))}
@@ -173,9 +199,9 @@ export function StatsPage() {
         <div className="grid gap-5">
           <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
             <p className="mb-2 text-h3">Kunjungan per Hari</p>
-            <div style={{ height: 220 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={daySeries} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
+            <HScroll hint={daySeries.length * 34 > 320 ? 'Geser ke samping untuk melihat hari lain' : 'Seluruh rentang tampil'}>
+              <div style={{ width: Math.max(320, daySeries.length * 34) }}>
+                <AreaChart width={Math.max(320, daySeries.length * 34)} height={220} data={daySeries} margin={{ top: 6, right: 10, bottom: 0, left: -16 }}>
                   <defs>
                     <linearGradient id="visitFill" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="var(--color-pmi-600)" stopOpacity={0.35} />
@@ -188,14 +214,14 @@ export function StatsPage() {
                   <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }} />
                   <Area type="monotone" dataKey="count" name="Kunjungan" stroke="var(--color-pmi-600)" strokeWidth={2} fill="url(#visitFill)" />
                 </AreaChart>
-              </ResponsiveContainer>
-            </div>
+              </div>
+            </HScroll>
           </section>
 
           <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
             <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
               <p className="mb-2 text-h3">Kunjungan per Kelas</p>
-              <Bars data={s.by_class.slice(0, 12).map((c) => ({ label: c.name, count: c.count }))} />
+              <Bars data={s.by_class.map((c) => ({ label: c.name, count: c.count }))} />
             </section>
             <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
               <p className="mb-2 text-h3">Kunjungan per Jam</p>
@@ -207,9 +233,9 @@ export function StatsPage() {
             </section>
             <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
               <p className="mb-2 text-h3">Tingkat Kegawatan</p>
-              <div className="grid gap-2">
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
                 {s.by_triage.map((t) => (
-                  <div key={t.triage} className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-bg-subtle px-3 py-2">
+                  <div key={t.triage} className="flex shrink-0 items-center gap-2 rounded-md border border-border-subtle bg-bg-subtle px-3 py-2">
                     <Badge tone={TRIAGE_TONE[t.triage]}>{TRIAGE_LABEL[t.triage]}</Badge>
                     <span className="tnum font-semibold">{number(t.count)}</span>
                   </div>
@@ -256,7 +282,7 @@ export function StatsPage() {
                       <li key={m.name} className="flex items-center justify-between gap-3 border-b border-border-subtle/60 py-1.5 last:border-b-0">
                         <span className="min-w-0 truncate text-body">{m.name}</span>
                         <span className="tnum shrink-0 text-caption font-semibold text-text-secondary">
-                          {number(m.count)} {m.unit ?? ''}
+                          {m.unit ? formatQty(m.count, m.unit) : number(m.count)}
                         </span>
                       </li>
                     ))}

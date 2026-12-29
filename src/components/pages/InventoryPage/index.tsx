@@ -27,6 +27,7 @@ import { CustomModal } from '@/components/organisms/CustomModal'
 import { InventoryForm } from '@/components/organisms/InventoryForm'
 import { MedicalAssets } from '@/components/organisms/MedicalAssets'
 import { date, dateTime, daysUntil, MUTATION, number, rupiah } from '@/lib/format'
+import { displayQty, formatQty } from '@/lib/units'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { ask, useUi } from '@/stores/ui'
@@ -299,8 +300,8 @@ export function InventoryPage() {
 
                 <div className="mt-auto flex items-baseline justify-between gap-2 pt-1">
                   <p className="tnum text-h2 text-text-primary">
-                    {number(item.usable)}{' '}
-                    <span className="text-caption font-normal text-text-secondary">{item.unit}</span>
+                    {displayQty(item.usable, item.unit).value.toLocaleString('id-ID')}{' '}
+                    <span className="text-caption font-normal text-text-secondary">{displayQty(item.usable, item.unit).unit}</span>
                   </p>
                   <p className="tnum text-caption text-text-secondary">{rupiah(item.unit_price)}</p>
                 </div>
@@ -377,13 +378,13 @@ export function InventoryPage() {
               <ItemPhoto name={activeDetail.photo_path} className="size-24 rounded-lg" />
               <div className="grid flex-1 content-start gap-1 text-body">
                 <p className="tnum">
-                  Stok siap pakai: <strong>{number(activeDetail.usable)} {activeDetail.unit}</strong>
+                  Stok siap pakai: <strong>{formatQty(activeDetail.usable, activeDetail.unit)}</strong>
                   {activeDetail.expired_qty > 0 && (
                     <span className="text-danger"> ({activeDetail.expired_qty} kedaluwarsa)</span>
                   )}
                 </p>
                 <p className="tnum text-caption text-text-secondary">
-                  Stok minimum: {activeDetail.min_stock} {activeDetail.unit}
+                  Stok minimum: {formatQty(activeDetail.min_stock, activeDetail.unit)}
                   {activeDetail.conversion_note ? ` · ${activeDetail.conversion_note}` : ''}
                 </p>
                 {activeDetail.notes && (
@@ -429,7 +430,7 @@ export function InventoryPage() {
                             )}
                           </div>
                           <p className="tnum mt-1 text-caption text-text-secondary">
-                            Sisa <strong>{number(b.qty_remaining)} {activeDetail.unit}</strong> · Masuk {dateTime(b.received_at)}
+                            Sisa <strong>{formatQty(b.qty_remaining, activeDetail.unit)}</strong> · Masuk {dateTime(b.received_at)}
                           </p>
                         </div>
                         <div className="flex gap-1">
@@ -486,7 +487,8 @@ export function InventoryPage() {
                           <p className="tnum text-caption text-text-muted">{dateTime(m.created_at)}</p>
                         </div>
                         <span className="tnum text-h3 text-text-primary">
-                          {m.qty > 0 ? `+${m.qty}` : m.qty} {activeDetail.unit}
+                          {m.qty > 0 ? '+' : '−'}
+                          {formatQty(Math.abs(m.qty), activeDetail.unit)}
                         </span>
                       </div>
                     )

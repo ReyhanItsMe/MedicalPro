@@ -57,19 +57,26 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
     Done::ok(json!({ "id": id }), "medical_assets", Some(id), format!("Menyimpan alat medis {name}"))
 }
 
-/// Menambah atau mengurangi isi alat (mis. oksigen dipakai 2 liter).
+/// Menambah/mengurangi isi alat, atau menetapkan angkanya langsung (`qty`),
+/// sehingga pengguna bisa mengetik 2000 ml tanpa menekan tombol 2000 kali.
 pub fn adjust(c: &Connection, a: &Value) -> AppResult<Done> {
     let id = a.need_int("id", "Alat medis")?;
     let row = need_row(c, "SELECT name, qty FROM medical_assets WHERE id = ?1", [id], "Alat medis")?;
-    let delta = a.get("delta").and_then(Value::as_f64).unwrap_or(0.0);
-    if delta == 0.0 {
-        return biz("Jumlah perubahan tidak boleh nol");
-    }
     let before = row["qty"].as_f64().unwrap_or(0.0);
-    let after = before + delta;
+    let after = match a.get("qty").and_then(Value::as_f64) {
+        Some(v) => v,
+        None => {
+            let delta = a.get("delta").and_then(Value::as_f64).unwrap_or(0.0);
+            if delta == 0.0 {
+                return biz("Jumlah perubahan tidak boleh nol");
+            }
+            before + delta
+        }
+    };
     if after < 0.0 {
         return biz("Jumlah tidak boleh negatif");
     }
+    let after = (after * 1000.0).round() / 1000.0;
     c.execute(
         "UPDATE medical_assets SET qty=?1, last_checked_at=?2, updated_at=?2 WHERE id=?3",
         params![after, now_str(), id],

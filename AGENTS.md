@@ -171,3 +171,13 @@ Saat menerima tugas pengembangan fitur atau perbaikan bug:
   kondisi nyata: kapasitas, stok menipis, kedaluwarsa, tanda dokter, agenda hari ini).
 - Notifikasi native memakai `@tauri-apps/plugin-notification` lewat `src/services/notify.ts`;
   jangan memanggil plugin langsung dari komponen agar izin & kegagalan ditangani satu tempat.
+
+## Satuan & angka (v1.4)
+
+- Semua tampilan jumlah wajib lewat `src/lib/units.ts` (`formatQty`, `displayQty`, `parseQty`),
+  jangan menulis `${qty} ${unit}` manual — supaya 1.600 ml tampil "1,6 L".
+- Satuan baru cukup ditambahkan ke `UNITS` (id, label, short, family, factor, step); konversi
+  antar satuan hanya berlaku di dalam keluarga yang sama (volume / massa / jumlah).
+- Input angka memakai `parseQty` agar "1,6", "1.6", "2.000", dan "2000 ml" dibaca benar.
+- Grafik/daftar panjang tidak boleh dipaksa satu layar: gunakan wadah `overflow-x-auto` dengan
+  lebar tetap per titik data.

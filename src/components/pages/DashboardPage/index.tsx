@@ -19,6 +19,7 @@ import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
 import { StatCard } from '@/components/molecules/StatCard'
 import { addDays, ATTENDANCE, date, daysUntil, number, rupiah, today } from '@/lib/format'
+import { formatQty } from '@/lib/units'
 import { call } from '@/services/api'
 import { exportCsv, exportExcel, exportJson, exportPdf } from '@/services/export'
 import { useQuery } from '@/services/query'
@@ -275,7 +276,7 @@ export function DashboardPage() {
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           <RankCard title="Keluhan Terbanyak" rows={stats.top_complaints.map((c) => [c.name, `${c.count}×`])} />
           <RankCard title="Kelas Terbanyak" rows={stats.top_classes.map((c) => [c.name, `${c.count}×`])} />
-          <RankCard title="Obat / Alat Sering Dipakai" rows={stats.top_items.map((c) => [c.name, `${c.count} ${c.unit ?? ''}`])} />
+          <RankCard title="Obat / Alat Sering Dipakai" rows={stats.top_items.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} />
           <RankCard
             title="Rekap Presensi Jaga"
             rows={stats.duty.by_status.map((d) => [ATTENDANCE[d.status][0], `${d.count}×`])}

@@ -177,4 +177,9 @@ karena template-nya memakai ikon default Tauri.
 - Halaman **Notifikasi** (ikon lonceng + badge) berisi peringatan kapasitas, stok, kedaluwarsa,
   tindak lanjut siswa, dan agenda hari ini. Notifikasi juga dikirim ke sistem operasi lewat
   `@tauri-apps/plugin-notification` (izin diminta saat pertama dipakai).
-- Status 17 permintaan fitur ada di `docs/ROADMAP-v1.1.md`.
+- **Sistem satuan** (`src/lib/units.ts`): satuan dikelompokkan per keluarga — cairan (ml, L),
+  massa (g, kg), dan jumlah (pcs, tablet, strip, botol, dst). Angka dikonversi otomatis
+  (1.600 ml = **1,6 L**) dan tampilan memilih satuan terbesar yang masih ≥ 1. Angka pada kartu
+  alat medis bisa diketuk untuk mengetik jumlah persis; tombol +/− memakai langkah sesuai satuan.
+- Grafik statistik bisa **digeser horizontal** bila kelas/opsinya banyak (tidak dipaksa satu layar).
+- Status permintaan fitur ada di `docs/ROADMAP-v1.1.md` (termasuk tambahan v1.4).

@@ -39,7 +39,7 @@ import type { AppStatus, AuditLog, SchoolLevel, Session, SettingsMap } from '@/t
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.3.0'
+const APP_VERSION = '1.4.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 

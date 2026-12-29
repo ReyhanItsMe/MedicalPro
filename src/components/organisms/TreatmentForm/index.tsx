@@ -10,7 +10,8 @@ import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { NumericStepper } from '@/components/molecules/NumericStepper'
 import { Shake } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
-import { isoNow, number } from '@/lib/format'
+import { isoNow } from '@/lib/format'
+import { formatQty } from '@/lib/units'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { closeTreatment, scanQr, toast, useUi } from '@/stores/ui'
@@ -152,7 +153,7 @@ export function TreatmentForm() {
         .map((i) => ({
           value: i.id,
           label: i.name,
-          hint: `${number(i.usable)} ${i.unit} siap pakai`,
+          hint: `${formatQty(i.usable, i.unit)} siap pakai`,
         })),
     [inventory.data, picked],
   )
@@ -549,7 +550,7 @@ export function TreatmentForm() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold">{info.name}</p>
                       <p className="tnum text-caption font-normal text-text-secondary">
-                        Tersedia {number(info.usable)} {info.unit} (FEFO otomatis)
+                        Tersedia {formatQty(info.usable, info.unit)} (FEFO otomatis)
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
