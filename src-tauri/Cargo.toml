@@ -1,6 +1,6 @@
 [package]
 name = "medicalpro"
-version = "1.0.0"
+version = "1.6.0"
 description = "Aplikasi manajemen UKS mandiri, local-first"
 edition = "2021"
 rust-version = "1.88"
@@ -43,27 +43,27 @@ tauri-plugin-notification = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-argon2 = "0.5"
-rand = "0.8"
-sha2 = "0.10"
-base64 = "0.22"
-ed25519-dalek = "2"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+argon2 = "0.6"
+rand = "0.10"
+sha2 = "0.11"
+base64 = "0.23"
+ed25519-dalek = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 local-ip-address = "0.6"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "macros"] }
 axum = { version = "0.8", features = ["ws"] }
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
-tokio-tungstenite = "0.26"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+tokio-tungstenite = "0.30"
 futures-util = "0.3"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = { version = "2", optional = true }
 
 [dev-dependencies]
-tower-http = { version = "0.6", features = ["fs"] }
+tower-http = { version = "0.7", features = ["fs"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 
 [profile.release]

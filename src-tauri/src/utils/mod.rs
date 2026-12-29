@@ -59,7 +59,7 @@ pub fn verify_password(pw: &str, hash: &str) -> bool {
 
 pub fn random_token() -> String {
     let mut b = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut b);
+    rand::rng().fill_bytes(&mut b);
     hex(&b)
 }
 

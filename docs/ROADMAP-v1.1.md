@@ -48,3 +48,20 @@ tanda vital & rujukan pada `treatments`, `treatment_handlers`, kolom profil `vol
 - [x] `scripts/license-check.mjs` memverifikasi tanda tangan Ed25519 dengan public key yang benar-benar
       tertanam di aplikasi (bukan hanya bentuk teksnya).
 - [x] Dokumen `docs/LISENSI.md` + secret `LICENSE_PRIVATE_KEY`.
+
+## Tambahan v1.6.0 — Pembaruan dependensi & kesiapan Cloud
+
+- [x] Frontend: Vite 7.3 → **8.4.6** (Rolldown), TypeScript 5.9 → **6.0.3**,
+      Vitest 4.1 → **5.1.2**, ESLint 9.39 → **10.17**, `@eslint/js` 10, `typescript-eslint` 8.79,
+      `@vitejs/plugin-react` 5.2 → **6.4**, `framer-motion` 12 → **15**.
+      (TypeScript belum ke 7 karena `typescript-eslint` masih membatasi `<6.1`.)
+- [x] Rust: `rusqlite` 0.32 → **0.44**, `zip` 2 → **9**, `rand` 0.8 → **0.10**,
+      `sha2` 0.10 → **0.11**, `base64` 0.22 → **0.23**, `ed25519-dalek` 2 → **3**,
+      `argon2` 0.5 → **0.6**, `reqwest` 0.12 → **0.13**, `tokio-tungstenite` 0.26 → **0.30**,
+      `tower-http` 0.6 → **0.7**. Satu penyesuaian kode: `rand::thread_rng()` → `rand::rng()`.
+- [x] `engines.node >= 22.12.0` (Vitest 5 & Vite 8 mensyaratkan Node 22 modern);
+      CI sudah memakai Node 22.
+- [x] CSP aplikasi mengizinkan koneksi ke project Supabase `MedicalPro`
+      (`https://…supabase.co` + `wss://…supabase.co`) sebagai persiapan sinkronisasi cloud.
+- [x] Skema cloud Supabase (31 tabel, RLS, storage, RPC) masuk repo di `supabase/`.
+

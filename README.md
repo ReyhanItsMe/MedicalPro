@@ -7,6 +7,22 @@ Aplikasi manajemen **Unit Kesehatan Sekolah (UKS)** mandiri lintas platform (**W
 - [`DESIGN.md`](DESIGN.md) — Sistem desain (tema terang + merah PMI `#C8102E`), Atomic Design, animasi, dan SFX sintetis Web Audio API.
 - [`AGENTS.md`](AGENTS.md) — Aturan teknis dan kontrak kerja repositori.
 
+## Stack & versi
+
+| Bagian | Versi |
+| --- | --- |
+| Tauri | v2 (`@tauri-apps/api` 2.13, CLI 2.13) |
+| React / TypeScript | 19.3 / 6.0.3 (strict) |
+| Vite | 8.4.6 (Rolldown) |
+| Vitest / ESLint | 5.1.2 / 10.17 |
+| Node (wajib) | >= 22.12 (lihat `engines` di `package.json`) |
+| SQLite (Rust) | `rusqlite` 0.44 (bundled) |
+
+Database online (opsional, paket Cloud) memakai Supabase: skema lengkap ada di
+`supabase/` (31 tabel, RLS, storage privat, RPC `create_school` /
+`join_school_with_code` / `school_summary`). Aplikasi tetap local-first: SQLite
+di perangkat adalah sumber utama, cloud hanya untuk sinkronisasi & cadangan.
+
 ## Pengembangan Lokal
 
 ```bash
