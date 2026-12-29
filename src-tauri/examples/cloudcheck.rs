@@ -2,9 +2,10 @@
 //!
 //!   cargo run --no-default-features --example cloudcheck -- <email> <password>
 //!
-//! Alur: daftar/masuk akun -> daftarkan sekolah -> aktivasi lisensi cloud ->
-//! cek status langganan -> buat QR cloud -> coba aktivasi dari akun kedua (harus ditolak).
-use medicalpro_lib::cloud::Cloud;
+//! Alur: daftar/masuk akun -> daftarkan sekolah -> terbitkan lisensi cloud ->
+//! verifikasi token Cloud -> cek status langganan -> buat QR cloud -> pastikan
+//! perangkat lain tidak bisa memakai token yang sama untuk menjadi Akun Pusat.
+use medicalpro_lib::cloud::{Cloud, CloudVerify};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,14 +23,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sid = cloud.rpc("create_school", serde_json::json!({ "p_name": school, "p_level": "SMK" })).await?;
     println!("2. create_school: {sid}");
 
-    let code = format!("MEDCLOUD-RS-{}", std::process::id());
-    let sub = cloud
-        .activate(&code, "lic_rs_offline_001", "uksuji", &school, "SCHOOL", 30)
+    let code = format!("CLOUD-RS-{}", std::process::id());
+    let terbit = cloud
+        .rpc(
+            "cloud_activate_license",
+            serde_json::json!({
+                "p_code": code,
+                "p_offline_license_id": "lic_rs_offline_001",
+                "p_username": "uksuji",
+                "p_school_name": school,
+                "p_plan": "SCHOOL",
+                "p_duration_days": 30,
+            }),
+        )
         .await?;
-    println!("3. aktivasi lisensi cloud: {sub}");
+    println!("3. terbitkan lisensi cloud (admin): {terbit}");
 
-    let st = cloud.refresh().await?;
-    println!("4. cloud_subscription: {st}");
+    let sub = cloud
+        .verify_code(CloudVerify {
+            code: &code,
+            offline_license_id: "lic_rs_offline_001",
+            username: "uksuji",
+            school_name: &school,
+        })
+        .await?;
+    println!("4. verifikasi token Cloud: {sub}");
     println!("5. status lokal (offline-safe): {:?}", cloud.local_state());
 
     let pair = cloud.pair_create(false, 24).await?;
@@ -47,8 +65,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let token = pair["token"].as_str().unwrap_or_default();
     println!("9. cloud_pair_claim: {:?}", client.pair_claim(token, "HP Uji Rust", "ANDROID").await?);
     println!("10. client status: {}", client.refresh().await?);
-    let tolak = client.activate(&code, "lic_rs_offline_001", "uksuji", &school, "SCHOOL", 30).await;
-    println!("11. client coba aktivasi (harus gagal): {:?}", tolak.err().map(|e| e.to_string()));
+    let tolak = client
+        .verify_code(CloudVerify {
+            code: &code,
+            offline_license_id: "lic_rs_offline_001",
+            username: "uksuji",
+            school_name: &school,
+        })
+        .await;
+    println!("11. client coba verifikasi token yang sama (harus gagal): {:?}", tolak.err().map(|e| e.to_string()));
 
     cloud.forget()?;
     println!("12. keluar: sesi kosong = {}", !cloud.signed_in());
