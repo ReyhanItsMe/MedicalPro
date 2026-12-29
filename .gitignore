@@ -9,3 +9,7 @@ keystore.properties
 .DS_Store
 *.key
 private.key
+*.apk
+*.aab
+src-tauri/target/
+*.zip
