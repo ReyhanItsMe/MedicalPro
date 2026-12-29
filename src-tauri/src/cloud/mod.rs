@@ -405,7 +405,7 @@ impl Cloud {
             Ok(_) => Ok(()),
             // Server menjawab kombinasi email+password tidak cocok. Karena kredensial
             // diturunkan dari kode lisensi, artinya akun cloud belum pernah dibuat.
-            Err(e) if matches!(e, AppError::Unauthorized(_) | AppError::Business(_)) => {
+            Err(AppError::Unauthorized(_) | AppError::Business(_)) => {
                 self.sign_up(email, password).await.map(|_| ()).map_err(|e| match e {
                     // Jaringan bisa putus di antara dua request: teruskan apa adanya
                     // supaya pesan "periksa koneksi" tidak berubah jadi "token salah".
