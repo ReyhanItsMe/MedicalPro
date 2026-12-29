@@ -71,18 +71,28 @@ Hasil uji nyata (akun `zz-cloud…@medicalpro.test`):
   lalu muncul form email + password cloud dan tombol "Gabung lewat Cloud" — alur tetap
   scan QR seperti LAN, tanpa menu baru.
 
-## 4. Belum dikerjakan (lanjutan)
+## 4. Pemetaan ID untuk sinkronisasi data (temuan penting)
 
-1. **Backup Cloud ke Lokal** (spesifikasi §11): menarik seluruh data `school_id` + foto
+Tabel cermin di Supabase sudah menyimpan **dua kolom identitas**: `id uuid` (kunci Cloud)
+dan `local_id bigint` (kunci SQLite Host), ditambah kolom turunan seperti
+`patients.class_local_id`, `treatments.patient_local_id`. Artinya sinkronisasi tulis nanti
+memakai upsert dengan kunci `(school_id, local_id)` sehingga data lokal tidak perlu
+dibuat ulang dan ID antar perangkat tetap konsisten.
+
+## 5. Belum dikerjakan (lanjutan)
+
+1. **Sinkronisasi tulis data ke Cloud** (inti sisa pekerjaan): tabel `sync_queue` lokal
+   ber-`request_id` (schema_v5), pengiriman batch ke `POST /rest/v1/<tabel>` dengan
+   `Prefer: resolution=merge-duplicates` + `on_conflict=school_id,local_id`, penanda
+   "menunggu sinkronisasi" di header, lalu tarik data Cloud sebelum mengirim antrean
+   saat re-otorisasi.
+2. **Backup Cloud ke Lokal** (spesifikasi §11): menarik seluruh data `school_id` + foto
    dari Supabase menjadi `.medpro-backup`. Perintah Rust dan tombolnya belum ada.
-2. **Unggah foto ke Storage** `<school_id>/…` + kompresi < 1 MB di Rust; saat ini foto masih
+3. **Unggah foto ke Storage** `<school_id>/…` + kompresi < 1 MB di Rust; saat ini foto masih
    tersimpan lokal seperti mode offline.
-3. **`schema_v5.sql`** (tabel `sync_queue` ber-`request_id` untuk antrean cloud) dan
-   penerapan antrean tulis Host yang tervalidasi RLS.
-4. Penarikan data Cloud otomatis saat re-otorisasi (tarik dulu, baru kirim antrean).
-5. Bersih-bersih data uji `ZZ CLOUD …`, `ZZ RS UJI …`, `zz-cloud…@medicalpro.test`.
+4. Bersih-bersih data uji `ZZ CLOUD …`, `ZZ RS UJI …`, `zz-cloud…@medicalpro.test`.
 
-## 5. Verifikasi
+## 6. Verifikasi
 
 ```bash
 # Frontend
