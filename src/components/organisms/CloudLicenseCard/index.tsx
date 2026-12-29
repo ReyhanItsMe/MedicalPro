@@ -31,6 +31,8 @@ export function CloudLicenseCard() {
   const state = (status?.cloud_state ?? cloud?.status ?? 'NONE') as keyof typeof STATUS_TEXT
   const [busy, setBusy] = useState<string | null>(null)
   const [code, setCode] = useState('')
+  // Baris antrean yang berhenti dicoba otomatis (perlu kirim ulang manual).
+  const failed = status?.sync_failed ?? 0
 
   const run = async (key: string, cmd: string, args: object, ok: string) => {
     setBusy(key)
@@ -111,6 +113,23 @@ export function CloudLicenseCard() {
       {state === 'EXPIRED' && (
         <AlertBanner tone="danger" icon={CloudOff} title="Langganan Cloud berakhir">
           Aplikasi kembali ke mode Lokal/LAN dan QR Pairing lokal ditampilkan lagi. Client otomatis keluar dan harus scan QR Host untuk masuk kembali.
+        </AlertBanner>
+      )}
+
+      {isHost && failed > 0 && (
+        <AlertBanner tone="warning" icon={RefreshCw} title={`${failed} data gagal terkirim`}>
+          <p className="mb-2">
+            Pengiriman data ini sudah dicoba beberapa kali lalu dihentikan otomatis supaya tidak mengulang terus. Periksa
+            koneksi internet, lalu masukkan kembali ke antrean.
+          </p>
+          <Button
+            variant="secondary"
+            icon={RefreshCw}
+            loading={busy === 'retry'}
+            onClick={() => void run('retry', 'cloud.retry_failed', {}, 'Data yang gagal dimasukkan ke antrean ulang')}
+          >
+            Kirim Ulang Data Gagal
+          </Button>
         </AlertBanner>
       )}
 

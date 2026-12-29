@@ -81,13 +81,42 @@ fn net(e: reqwest::Error) -> AppError {
 
 /// Padanan galat PostgREST: pesan & kode dari server diteruskan apa adanya.
 fn api_error(status: reqwest::StatusCode, body: &Value) -> AppError {
-    let msg = body["message"].as_str().or_else(|| body["msg"].as_str()).unwrap_or("Permintaan cloud ditolak");
+    let msg = body["message"]
+        .as_str()
+        .or_else(|| body["error_description"].as_str())
+        .or_else(|| body["msg"].as_str())
+        .or_else(|| body["error"].as_str())
+        .unwrap_or("Permintaan cloud ditolak");
     let code = body["code"].as_str().unwrap_or("");
     let text = format!("{msg}{}", if code.is_empty() { String::new() } else { format!(" ({code})") });
     match status.as_u16() {
         401 | 403 => AppError::Unauthorized(text),
         413 => AppError::Business("Foto melebihi batas 1 MB. Kompres ulang sebelum mengunggah.".into()),
         _ => AppError::Business(text),
+    }
+}
+
+/// Apakah galat ini berarti sesi Cloud benar-benar tidak berlaku lagi?
+///
+/// Hanya galat seperti ini yang boleh menghapus sesi lokal. Timeout, tidak ada
+/// internet, atau 5xx **bukan** alasan untuk membuang sesi: Host harus tetap bisa
+/// bekerja offline dan mencoba refresh lagi saat sinyal kembali.
+fn sesi_berakhir(e: &AppError) -> bool {
+    match e {
+        AppError::Unauthorized(_) => true,
+        AppError::Business(msg) => {
+            let m = msg.to_lowercase();
+            [
+                "invalid_grant",
+                "invalid refresh token",
+                "refresh_token_not_found",
+                "token has expired",
+                "jwt expired",
+            ]
+            .iter()
+            .any(|k| m.contains(k))
+        }
+        _ => false,
     }
 }
 
@@ -276,11 +305,14 @@ impl Cloud {
                 self.adopt_session(&s.email, &v)?;
                 Ok(v["access_token"].as_str().unwrap_or("").to_string())
             }
-            Err(_) => {
-                // Refresh token ditolak = sesi berakhir (mis. diputus Host).
+            // Server menolak refresh token → sesi memang sudah tidak berlaku.
+            Err(e) if sesi_berakhir(&e) => {
                 self.forget()?;
                 Err(AppError::Unauthorized("Sesi berakhir. Silakan sambungkan ulang.".into()))
             }
+            // Timeout / tidak ada internet / 5xx: sesi lokal DIPERTAHANKAN agar Host
+            // tetap bisa bekerja offline dan mencoba lagi saat online.
+            Err(e) => Err(e),
         }
     }
 
@@ -339,6 +371,26 @@ impl Cloud {
         self.send_h(
             reqwest::Method::DELETE,
             &format!("/rest/v1/{table}?school_id=eq.{school_id}&local_id=eq.{local_id}"),
+            None,
+            Some(&token),
+            &[("prefer", "return=minimal")],
+            TIMEOUT_NORMAL,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Menghapus **banyak** baris sekaligus (satu request, `local_id=in.(…)`).
+    /// Dipakai `flush_sync` agar 1 baris antrean tidak menjadi 1 request HTTP.
+    pub async fn delete_rows(&self, table: &str, school_id: &str, local_ids: &[i64]) -> AppResult<()> {
+        if local_ids.is_empty() {
+            return Ok(());
+        }
+        let token = self.token().await?;
+        let list = local_ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        self.send_h(
+            reqwest::Method::DELETE,
+            &format!("/rest/v1/{table}?school_id=eq.{school_id}&local_id=in.({list})"),
             None,
             Some(&token),
             &[("prefer", "return=minimal")],

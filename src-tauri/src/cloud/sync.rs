@@ -20,8 +20,15 @@ use serde_json::{Map, Value};
 use crate::{
     db,
     error::AppResult,
-    utils::{now_str, random_token},
+    utils::{fmt, now, now_str, random_token},
 };
+
+/// Batas percobaan sebelum satu baris antrean dinyatakan gagal permanen.
+pub const MAX_ATTEMPTS: i64 = 5;
+/// Jeda dasar backoff (detik): 15s, 30s, 60s, 120s, lalu menyerah.
+const RETRY_BASE_SECS: i64 = 15;
+/// Batas atas jeda backoff agar antrean tidak "tertidur" terlalu lama (15 menit).
+const RETRY_MAX_SECS: i64 = 900;
 
 /// Tabel cermin yang ikut disinkronkan (semua punya kunci `(school_id, local_id)`).
 pub const TABLES: &[&str] = &[
@@ -100,16 +107,44 @@ pub fn row_payload(c: &Connection, table: &str, id: i64) -> Option<Value> {
     db::row(c, &format!("SELECT * FROM {table} WHERE id = ?1"), [id]).ok().flatten()
 }
 
-/// Jumlah baris yang belum terkirim (dipakai header "menunggu sinkronisasi").
+/// Jumlah baris yang benar-benar menunggu dikirim (dipakai header
+/// "menunggu sinkronisasi"). Baris `FAILED` **tidak** dihitung: baris itu tidak
+/// akan dicoba lagi sampai pengguna memintanya, jadi bukan antrean aktif.
 pub fn pending(c: &Connection) -> i64 {
-    db::int(c, "SELECT COUNT(*) FROM sync_queue WHERE status <> 'SENT'", []).unwrap_or(0)
+    db::int(c, "SELECT COUNT(*) FROM sync_queue WHERE status = 'PENDING'", []).unwrap_or(0)
 }
 
+/// Jumlah baris yang gagal permanen (butuh perhatian/ kirim ulang manual).
+pub fn failed(c: &Connection) -> i64 {
+    db::int(c, "SELECT COUNT(*) FROM sync_queue WHERE status = 'FAILED'", []).unwrap_or(0)
+}
+
+/// Ringkasan antrean untuk status aplikasi.
+pub fn stats(c: &Connection) -> (i64, i64) {
+    (pending(c), failed(c))
+}
+
+/// Mengembalikan baris `FAILED` ke antrean (tombol "Kirim ulang data gagal").
+pub fn retry_failed(c: &Connection) -> AppResult<usize> {
+    let n = c.execute(
+        "UPDATE sync_queue SET status='PENDING', attempts=0, next_retry_at=NULL, error=NULL WHERE status='FAILED'",
+        [],
+    )?;
+    Ok(n)
+}
+
+/// Mengambil baris antrean yang **siap dikirim sekarang**:
+/// * hanya `status = 'PENDING'` — `SENT` dan `FAILED` tidak pernah ikut, sehingga
+///   `loop {}` di `flush_sync` tidak bisa berputar tanpa akhir pada baris gagal;
+/// * `next_retry_at` kosong atau sudah lewat — inilah backoff-nya.
 pub fn take(c: &Connection, limit: i64) -> AppResult<Vec<Item>> {
     let rows = db::rows(
         c,
-        "SELECT id, table_name, local_id, op, payload FROM sync_queue WHERE status <> 'SENT' ORDER BY id LIMIT ?1",
-        [limit.max(1)],
+        "SELECT id, table_name, local_id, op, payload FROM sync_queue
+          WHERE status = 'PENDING'
+            AND (next_retry_at IS NULL OR next_retry_at <= ?2)
+          ORDER BY id LIMIT ?1",
+        params![limit.max(1), now_str()],
     )?;
     Ok(rows
         .into_iter()
@@ -128,19 +163,34 @@ pub fn mark_sent(c: &Connection, id: i64) -> AppResult<()> {
     Ok(())
 }
 
-/// Galat sementara (jaringan) → tetap PENDING agar dicoba lagi nanti.
+/// Jeda berikutnya untuk sebuah baris (detik), tumbuh 2× tiap percobaan.
+pub fn backoff_secs(attempts_after: i64) -> i64 {
+    let n = attempts_after.clamp(1, 16);
+    let secs = RETRY_BASE_SECS.saturating_mul(1i64 << (n - 1).min(10));
+    secs.min(RETRY_MAX_SECS)
+}
+
+/// Galat sementara (jaringan/5xx) → tetap PENDING, tetapi diberi jeda
+/// (15s → 30s → 60s → 120s). Setelah `MAX_ATTEMPTS` percobaan baris dinyatakan
+/// `FAILED` supaya tidak ada percobaan tanpa akhir.
 pub fn mark_retry(c: &Connection, id: i64, err: &str) -> AppResult<()> {
+    let attempts = db::int(c, "SELECT attempts FROM sync_queue WHERE id = ?1", [id]).unwrap_or(0) + 1;
+    if attempts >= MAX_ATTEMPTS {
+        return mark_failed(c, id, err);
+    }
+    let next = fmt(now() + chrono::Duration::seconds(backoff_secs(attempts)));
     c.execute(
-        "UPDATE sync_queue SET attempts = attempts + 1, error = ?2 WHERE id = ?1",
-        params![id, err],
+        "UPDATE sync_queue SET attempts = ?2, error = ?3, next_retry_at = ?4 WHERE id = ?1",
+        params![id, attempts, err, next],
     )?;
     Ok(())
 }
 
-/// Galat permanen (ditolak server, mis. RLS/validasi) → FAILED, tetap terlihat di UI.
+/// Galat permanen (ditolak server: RLS/validasi/4xx) → FAILED, tetap terlihat di UI.
+/// Baris begini tidak pernah diambil ulang otomatis oleh `take()`.
 pub fn mark_failed(c: &Connection, id: i64, err: &str) -> AppResult<()> {
     c.execute(
-        "UPDATE sync_queue SET status='FAILED', attempts = attempts + 1, error = ?2 WHERE id = ?1",
+        "UPDATE sync_queue SET status='FAILED', attempts = attempts + 1, error = ?2, next_retry_at = NULL WHERE id = ?1",
         params![id, err],
     )?;
     Ok(())
@@ -356,5 +406,91 @@ mod tests {
     fn tabel_tak_dikenal_tidak_pernah_dikirim() {
         assert!(!mirrored("sync_queue"));
         assert!(mirrored("patients"));
+    }
+
+    /// Database uji: skema asli (migrasi v1..v6) di memori.
+    fn uji() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate(&mut c).unwrap();
+        c
+    }
+
+    /// Menyisipkan satu baris antrean dengan status tertentu.
+    fn isi(c: &Connection, status: &str) -> i64 {
+        c.execute(
+            "INSERT INTO sync_queue(request_id, table_name, local_id, op, payload, status, created_at)
+             VALUES (?1,'patients',7,'UPSERT','{}',?2,?3)",
+            params![random_token(), status, now_str()],
+        )
+        .unwrap();
+        c.last_insert_rowid()
+    }
+
+    #[test]
+    fn baris_failed_tidak_pernah_diambil_ulang() {
+        let c = uji();
+        let gagal = isi(&c, "FAILED");
+        let siap = isi(&c, "PENDING");
+
+        // Yang terambil hanya baris PENDING; baris FAILED dilewati …
+        let ambil = take(&c, 50).unwrap();
+        assert_eq!(ambil.len(), 1);
+        assert_eq!(ambil[0].id, siap);
+
+        // … dan tetap dilewati pada putaran-putaran berikutnya (tidak ada
+        // pengambilan ulang tanpa akhir).
+        for _ in 0..5 {
+            let ulang = take(&c, 50).unwrap();
+            assert!(ulang.iter().all(|i| i.id != gagal), "baris FAILED terambil lagi");
+        }
+
+        // Hitungan antrean juga tidak mencampur keduanya.
+        assert_eq!(pending(&c), 1);
+        assert_eq!(failed(&c), 1);
+        assert_eq!(stats(&c), (1, 1));
+
+        // Kirim ulang manual mengembalikannya ke antrean.
+        assert_eq!(retry_failed(&c).unwrap(), 1);
+        assert_eq!(failed(&c), 0);
+        assert_eq!(take(&c, 50).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn baris_retry_diberi_jeda_backoff_lalu_menyerah() {
+        let c = uji();
+        let id = isi(&c, "PENDING");
+
+        // Percobaan pertama gagal jaringan → jeda 15s, belum boleh diambil lagi.
+        mark_retry(&c, id, "Cloud tidak terjangkau").unwrap();
+        assert_eq!(take(&c, 50).unwrap().len(), 0, "baris berjeda masih terambil");
+        assert_eq!(pending(&c), 1, "baris berjeda tetap dihitung PENDING");
+
+        // Percobaan berikutnya diberi jeda makin panjang.
+        assert_eq!(backoff_secs(1), 15);
+        assert_eq!(backoff_secs(2), 30);
+        assert_eq!(backoff_secs(3), 60);
+        assert_eq!(backoff_secs(4), 120);
+        assert!(backoff_secs(20) <= 900, "jeda harus dibatasi");
+
+        // Habis percobaan → FAILED permanen, tidak pernah diambil lagi.
+        for _ in 0..MAX_ATTEMPTS {
+            mark_retry(&c, id, "timeout").unwrap();
+        }
+        assert_eq!(failed(&c), 1);
+        assert_eq!(pending(&c), 0);
+        assert!(take(&c, 50).unwrap().is_empty());
+    }
+
+    #[test]
+    fn galat_permanen_langsung_failed() {
+        let c = uji();
+        let id = isi(&c, "PENDING");
+        mark_failed(&c, id, "ditolak aturan akses").unwrap();
+        assert_eq!(failed(&c), 1);
+        assert!(take(&c, 50).unwrap().is_empty());
+        let sisa: i64 = c
+            .query_row("SELECT COUNT(*) FROM sync_queue WHERE next_retry_at IS NOT NULL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sisa, 0);
     }
 }

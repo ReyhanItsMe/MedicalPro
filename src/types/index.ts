@@ -38,6 +38,8 @@ export interface AppStatus {
   cloud_state?: 'ACTIVE' | 'GRACE' | 'EXPIRED' | 'NONE'
   cloud_days_left?: number
   pending_sync?: number
+  /** Baris antrean yang menyerah setelah beberapa percobaan (perlu kirim ulang). */
+  sync_failed?: number
   cloud?: CloudInfo
   device_name: string
   local_account: { school_name: string; username: string } | null

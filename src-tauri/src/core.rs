@@ -1,6 +1,7 @@
 //! Keadaan aplikasi: mode perangkat (Host/Client), database, server, dan event UI.
 //! Tidak bergantung pada Tauri supaya bisa diuji penuh tanpa WebView.
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -26,6 +27,12 @@ use crate::{
     updates,
     utils::{self, args::Args, ip::local_ips, now_str},
 };
+
+/// Galat sementara (jaringan/5xx/internal) → boleh dicoba ulang dengan backoff.
+/// Galat lain (ditolak server: RLS/validasi/4xx) bersifat permanen.
+fn galat_sementara(e: &AppError) -> bool {
+    matches!(e, AppError::Network(_) | AppError::Internal(_))
+}
 
 /// Perintah yang tetap boleh walau lisensi belum aktif (aktivasi, onboarding,
 /// Cloud, antrean, dan pembaruan status) — sisanya butuh lisensi.
@@ -191,8 +198,11 @@ impl Core {
             if beat % 5 == 0 {
                 self.refresh_cloud_quiet().await;
             }
-            // Tarik Cloud lalu kirim antrean lalu unggah foto, tiap menit.
-            let _ = self.sync_cycle().await;
+            // Sinkronisasi bertingkat (hemat kuota & egress):
+            //  * tiap menit   : kirim antrean lokal (0 request bila antrean kosong),
+            //  * tiap 5 menit : tarik perubahan Cloud ke-20 tabel + unggah foto.
+            let tarik = beat % 5 == 0;
+            let _ = self.sync_cycle(tarik).await;
             // Cek versi ringan (latest.json) tiap 6 jam, tanpa mengganggu pemakaian.
             if beat % 360 == 3 {
                 if let Ok(v) = self.update_check(false).await {
@@ -410,6 +420,11 @@ impl Core {
             "cloud.revoke" => return self.cloud_revoke(a).await,
             "app.update" => return self.update_check(true).await,
             "cloud.sync" => return self.cloud_sync_now().await,
+            "cloud.retry_failed" => {
+                let n = self.with_db(|c| sync::retry_failed(c))?;
+                self.emit(json!({ "type": "status" }));
+                return Ok(json!({ "retried": n }));
+            }
             "cloud.pull" => return self.cloud_pull_now().await,
             _ => {}
         }
@@ -452,11 +467,15 @@ impl Core {
         let account = self.with_db(|c| account::get(c)).ok().flatten();
         let lic = self.license_status();
         let (cloud_state, cloud_days) = self.cloud.local_state();
+        let antrean = self.with_db(|c| Ok(sync::stats(c))).unwrap_or((0, 0));
         json!({
             "mode": d.mode,
             "cloud_enabled": d.cloud,
             "cloud_state": cloud_state,
-            "pending_sync": self.with_db(|c| Ok(sync::pending(c))).unwrap_or(0),
+            // `pending_sync` hanya menghitung baris PENDING yang benar-benar menunggu;
+            // `sync_failed` memperlihatkan baris yang menyerah (perlu kirim ulang).
+            "pending_sync": antrean.0,
+            "sync_failed": antrean.1,
             "cloud_days_left": cloud_days,
             "cloud": self.cloud.status(),
             "device_name": d.device_name,
@@ -683,14 +702,16 @@ impl Core {
         }
         let me = self.clone();
         tokio::spawn(async move {
-            let _ = me.sync_cycle().await;
+            // Setelah mutasi lokal: cukup kirim antrean (PUSH), tanpa menarik
+            // 20 tabel ke Cloud pada setiap perubahan data.
+            let _ = me.sync_cycle(false).await;
         });
     }
 
     /// Satu siklus: tarik data Cloud dulu, lalu kirim antrean lokal, lalu unggah foto.
     /// Saat GRACE/EXPIRED penulisan tidak dicoba sama sekali (RLS juga menolak),
     /// tetapi pembacaan tetap tersedia lewat `cloud.pull` / Backup Cloud.
-    async fn sync_cycle(self: &Arc<Self>) -> AppResult<usize> {
+    async fn sync_cycle(self: &Arc<Self>, pull: bool) -> AppResult<usize> {
         let d = lock(&self.device).clone();
         if d.mode != Mode::Host || !d.cloud || !self.cloud.signed_in() {
             return Ok(0);
@@ -707,10 +728,24 @@ impl Core {
             if state != "ACTIVE" {
                 return Ok(0);
             }
-            let mut n = self.pull_cloud(false).await?;
+            let mut n = 0usize;
+            let mut gagal: Option<AppError> = None;
+            // Tarik hanya bila diminta (tiap 5 menit / tombol Sinkronkan).
+            if pull {
+                match self.pull_cloud(false).await {
+                    Ok(k) => n += k,
+                    // Jangan sampai kegagalan tarik ikut menahan pengiriman antrean.
+                    Err(e) => gagal = Some(e),
+                }
+            }
             n += self.flush_sync().await?;
-            n += self.sync_photos().await?;
-            Ok::<usize, AppError>(n)
+            if pull {
+                n += self.sync_photos().await?;
+            }
+            match gagal {
+                Some(e) => Err(e),
+                None => Ok::<usize, AppError>(n),
+            }
         }
         .await;
         *lock(&self.syncing) = false;
@@ -733,71 +768,155 @@ impl Core {
         result
     }
 
+    /// Kunci cursor tarik untuk satu tabel (`cloud_last_pull:<tabel>`).
+    fn pull_key(table: &str) -> String {
+        format!("cloud_last_pull:{table}")
+    }
+
     /// Menarik baris baru dari Cloud lalu menerapkannya ke SQLite (Cloud lebih dulu).
+    ///
+    /// Cursor disimpan **per tabel**, sehingga bila penarikan tabel ke-19 gagal
+    /// (mis. timeout), tabel 1–18 tidak ikut ditarik ulang dari awal pada siklus
+    /// berikutnya — masing-masing hanya menarik perubahan sejak waktu terakhirnya
+    /// sendiri berhasil.
+    ///
+    /// `full = true` hanya dipakai **Full Resync** (Backup Cloud ke Lokal): semua
+    /// cursor diabaikan dan seluruh isi tabel ditarik ulang.
     async fn pull_cloud(self: &Arc<Self>, full: bool) -> AppResult<usize> {
         let Some(school) = self.cloud.school_id() else { return Ok(0) };
         if !self.cloud.signed_in() {
             return Ok(0);
         }
-        let last = self.with_db(|c| settings::get(c, "cloud_last_pull"))?;
-        let since = if full || last.trim().is_empty() {
-            "1970-01-01T00:00:00Z".to_string()
-        } else {
-            sync::rfc_from_local(&last)
-        };
         let mut total = 0usize;
+        let mut gagal: Option<AppError> = None;
         for &table in sync::TABLES {
-            let q = sync::pull_query(table, &school, &since, 1000);
-            let rows = match self.cloud.rest_get(&q).await? {
-                Value::Array(rows) => rows,
-                _ => Vec::new(),
+            let key = Self::pull_key(table);
+            let last = self.with_db(|c| settings::get(c, &key)).unwrap_or_default();
+            let since = if full || last.trim().is_empty() {
+                "1970-01-01T00:00:00Z".to_string()
+            } else {
+                sync::rfc_from_local(&last)
             };
-            if rows.is_empty() {
-                continue;
+            let q = sync::pull_query(table, &school, &since, 1000);
+            match self.cloud.rest_get(&q).await {
+                Ok(v) => {
+                    if let Value::Array(rows) = v {
+                        if !rows.is_empty() {
+                            total += self.with_db(|c| sync::apply_rows(c, table, &rows))?;
+                        }
+                    }
+                    // Cursor tabel ini baru maju setelah tabel ini benar-benar sukses.
+                    let _ = self.with_db(|c| settings::put(c, &key, &now_str()));
+                }
+                Err(e) => {
+                    // Tabel lain tetap dicoba; kegagalan pertama dilaporkan di akhir.
+                    if gagal.is_none() {
+                        gagal = Some(e);
+                    }
+                }
             }
-            total += self.with_db(|c| sync::apply_rows(c, table, &rows))?;
         }
-        self.with_db(|c| settings::put(c, "cloud_last_pull", &now_str()))?;
+        if full {
+            // Kunci lama (versi ≤ 1.11.0) ikut dimajukan agar tidak memicu tarik penuh.
+            let _ = self.with_db(|c| settings::put(c, "cloud_last_pull", &now_str()));
+        }
         if total > 0 {
             self.emit(json!({ "type": "changed", "table": "cloud" }));
         }
-        Ok(total)
+        match gagal {
+            Some(e) => Err(e),
+            None => Ok(total),
+        }
     }
 
-    /// Mengirim antrean lokal ke Supabase satu per satu (idempoten per `request_id`).
+    /// Mengirim antrean lokal ke Server Pusat.
+    ///
+    /// Baris dikelompokkan **per tabel**: satu request upsert array untuk semua baris
+    /// `UPSERT` pada tabel yang sama, dan satu request hapus massal untuk baris
+    /// `DELETE`. Sebelumnya satu baris antrean = satu request HTTP.
+    ///
+    /// Kegagalan dibedakan: jaringan/5xx → `mark_retry` (backoff, maksimal
+    /// `sync::MAX_ATTEMPTS`), ditolak server (4xx/RLS) → `mark_failed` permanen
+    /// sehingga tidak pernah diambil ulang oleh `take()`.
     async fn flush_sync(self: &Arc<Self>) -> AppResult<usize> {
         let Some(school) = self.cloud.school_id() else { return Ok(0) };
         let mut sent = 0usize;
         loop {
-            let batch = self.with_db(|c| sync::take(c, 25))?;
+            let batch = self.with_db(|c| sync::take(c, 200))?;
             if batch.is_empty() {
                 break;
             }
+            let mut groups: BTreeMap<(String, String), Vec<sync::Item>> = BTreeMap::new();
             for item in batch {
-                let outcome = if item.op == "DELETE" {
-                    match item.local_id {
-                        Some(id) => self.cloud.delete_row(&item.table, &school, id).await,
-                        None => Ok(()),
-                    }
-                } else {
-                    match item.payload.as_ref().and_then(|p| sync::cloud_row(p, &school)) {
-                        Some(row) => self.cloud.upsert(&item.table, &[row]).await,
-                        None => Ok(()),
-                    }
-                };
-                match outcome {
-                    Ok(()) => {
+                groups.entry((item.table.clone(), item.op.clone())).or_default().push(item);
+            }
+            for ((table, op), items) in groups {
+                if op == "DELETE" {
+                    let (hapus, tanpa_id): (Vec<sync::Item>, Vec<sync::Item>) =
+                        items.into_iter().partition(|i| i.local_id.is_some());
+                    for item in tanpa_id {
                         self.with_db(|c| sync::mark_sent(c, item.id))?;
                         sent += 1;
                     }
-                    Err(e @ (AppError::Network(_) | AppError::Internal(_))) => {
-                        // Sementara: biarkan PENDING, coba lagi di siklus berikutnya.
-                        self.with_db(|c| sync::mark_retry(c, item.id, &e.to_string()))?;
+                    if hapus.is_empty() {
+                        continue;
+                    }
+                    let ids: Vec<i64> = hapus.iter().filter_map(|i| i.local_id).collect();
+                    match self.cloud.delete_rows(&table, &school, &ids).await {
+                        Ok(()) => {
+                            for item in &hapus {
+                                self.with_db(|c| sync::mark_sent(c, item.id))?;
+                                sent += 1;
+                            }
+                        }
+                        Err(e) if galat_sementara(&e) => {
+                            for item in &hapus {
+                                self.with_db(|c| sync::mark_retry(c, item.id, &e.to_string()))?;
+                            }
+                            return Ok(sent);
+                        }
+                        Err(e) => {
+                            for item in &hapus {
+                                self.with_db(|c| sync::mark_failed(c, item.id, &e.to_string()))?;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                // UPSERT: kumpulkan payload tabel ini menjadi satu array.
+                let mut siap: Vec<(i64, Value)> = Vec::new();
+                for item in items {
+                    match item.payload.as_ref().and_then(|p| sync::cloud_row(p, &school)) {
+                        Some(row) => siap.push((item.id, row)),
+                        // Baris lokal sudah hilang / bukan tabel cermin: tidak ada
+                        // yang perlu dikirim, anggap selesai.
+                        None => {
+                            self.with_db(|c| sync::mark_sent(c, item.id))?;
+                            sent += 1;
+                        }
+                    }
+                }
+                if siap.is_empty() {
+                    continue;
+                }
+                let rows: Vec<Value> = siap.iter().map(|(_, r)| r.clone()).collect();
+                match self.cloud.upsert(&table, &rows).await {
+                    Ok(()) => {
+                        for (id, _) in &siap {
+                            self.with_db(|c| sync::mark_sent(c, *id))?;
+                            sent += 1;
+                        }
+                    }
+                    Err(e) if galat_sementara(&e) => {
+                        for (id, _) in &siap {
+                            self.with_db(|c| sync::mark_retry(c, *id, &e.to_string()))?;
+                        }
                         return Ok(sent);
                     }
                     Err(e) => {
-                        // Ditolak server (RLS/validasi): tandai gagal agar terlihat di UI.
-                        self.with_db(|c| sync::mark_failed(c, item.id, &e.to_string()))?;
+                        for (id, _) in &siap {
+                            self.with_db(|c| sync::mark_failed(c, *id, &e.to_string()))?;
+                        }
                     }
                 }
             }
@@ -853,20 +972,25 @@ impl Core {
                 "Langganan Cloud sudah berakhir: sinkronisasi dikunci. Perpanjang lisensi cloud."
             });
         }
-        // Re-otorisasi: token diperbarui dulu, lalu tarik Cloud, baru kirim antrean.
+        // Re-otorisasi: token diperbarui dulu, lalu tarik **secara inkremental**
+        // (hanya perubahan sejak cursor per tabel), baru kirim antrean.
         self.cloud.refresh().await.ok();
-        let pulled = self.pull_cloud(true).await?;
+        let pulled = self.pull_cloud(false).await?;
         let sent = self.flush_sync().await?;
         let photos = self.sync_photos().await?;
         self.emit(json!({ "type": "status" }));
+        let (pending, failed) = self.with_db(|c| Ok(sync::stats(c)))?;
         Ok(json!({
             "pulled": pulled, "sent": sent, "photos": photos,
-            "pending": self.with_db(|c| Ok(sync::pending(c)))?,
+            "pending": pending, "failed": failed,
         }))
     }
 
-    /// Menarik seluruh data Cloud tanpa mengirim apa pun (dipakai Backup Cloud,
-    /// tetap boleh saat GRACE selama masa tenggang 7 hari).
+    /// **Full Resync**: menarik seluruh data Cloud tanpa mengirim apa pun.
+    ///
+    /// Hanya dipakai jalur pemulihan (Backup Cloud ke Lokal) yang memang butuh
+    /// salinan utuh; tombol "Sinkronkan Sekarang" memakai cursor inkremental.
+    /// Tetap boleh saat GRACE selama masa tenggang 7 hari.
     async fn cloud_pull_now(self: &Arc<Self>) -> AppResult<Value> {
         if !self.cloud.signed_in() {
             return biz("Masuk ke akun cloud terlebih dahulu");
