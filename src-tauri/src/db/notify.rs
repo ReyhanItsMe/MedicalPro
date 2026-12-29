@@ -147,22 +147,38 @@ pub fn sync(c: &Connection) -> AppResult<Done> {
                 use chrono::Utc;
                 let days = (dt.with_timezone(&Utc) - Utc::now()).num_days();
                 let hit = if (-7..0).contains(&days) {
-                    Some(("cloud-grace", "WARNING", format!("Langganan Cloud dalam masa tenggang ({}) hari", -days),
-                          "Penulisan data ke Cloud ditolak. Backup & ekspor masih bisa dilakukan; perpanjang lisensi cloud di Profil Sekolah."))
+                    Some((
+                        "cloud-grace",
+                        "WARNING",
+                        format!("Langganan Cloud dalam masa tenggang ({}) hari", -days),
+                        "Penulisan data ke Cloud ditolak. Backup & ekspor masih bisa dilakukan; perpanjang lisensi cloud di Profil Sekolah.".to_string(),
+                    ))
                 } else if days < -7 {
-                    Some(("cloud-expired", "WARNING", "Langganan Cloud berakhir".to_string(),
-                          "Akses Cloud dikunci dan aplikasi kembali ke mode Lokal/LAN. Perpanjang lisensi cloud untuk mengaktifkan lagi."))
+                    Some((
+                        "cloud-expired",
+                        "WARNING",
+                        "Langganan Cloud berakhir".to_string(),
+                        "Akses Cloud dikunci dan aplikasi kembali ke mode Lokal/LAN. Perpanjang lisensi cloud untuk mengaktifkan lagi.".to_string(),
+                    ))
                 } else if (0..=3).contains(&days) {
-                    Some(("cloud-h3", "WARNING", format!("Langganan Cloud berakhir dalam {days} hari"),
-                          "Perpanjang lisensi cloud sekarang agar relawan tetap bisa mengakses data dari mana saja."))
+                    Some((
+                        "cloud-h3",
+                        "WARNING",
+                        format!("Langganan Cloud berakhir dalam {days} hari"),
+                        "Perpanjang lisensi cloud sekarang agar relawan tetap bisa mengakses data dari mana saja.".to_string(),
+                    ))
                 } else if (4..=7).contains(&days) {
-                    Some(("cloud-h7", "INFO", format!("Langganan Cloud tersisa {days} hari"),
-                          "Siapkan kode lisensi cloud baru untuk memperpanjang tanpa menghapus data sekolah."))
+                    Some((
+                        "cloud-h7",
+                        "INFO",
+                        format!("Langganan Cloud tersisa {days} hari"),
+                        "Siapkan kode lisensi cloud baru untuk memperpanjang tanpa menghapus data sekolah.".to_string(),
+                    ))
                 } else {
                     None
                 };
                 if let Some((key, kind, title, body)) = hit {
-                    if push(c, key, kind, title, body, Some("settings"))? {
+                    if push(c, key, kind, &title, &body, Some("settings"))? {
                         created.push(json!({ "title": title, "body": body }));
                     }
                 }
