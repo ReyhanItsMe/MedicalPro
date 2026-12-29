@@ -1,0 +1,56 @@
+name: Update Cargo.lock
+
+# Cargo tidak bisa dijalankan di mesin pengembang lokal proyek ini (lihat AGENTS.md),
+# jadi penyegaran `Cargo.lock` dilakukan di CI setiap kali `src-tauri/Cargo.toml`
+# diubah (mis. upgrade crate). Tanpa ini, lockfile tertinggal dari manifest.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    name: Segarkan Cargo.lock
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo update
+        working-directory: src-tauri
+        run: |
+          cp Cargo.lock /tmp/Cargo.lock.sebelum
+          cargo update
+          if diff -q /tmp/Cargo.lock.sebelum Cargo.lock; then
+            echo "Cargo.lock sudah mutakhir."
+            echo "BERUBAH=0" >> "$GITHUB_ENV"
+          else
+            echo "Cargo.lock diperbarui."
+            echo "BERUBAH=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Commit & push bila berubah
+        if: env.BERUBAH == '1'
+        shell: bash
+        env:
+          GH_TOKEN_PUSH: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m "chore(cargo): segarkan Cargo.lock sesuai Cargo.toml" -- src-tauri/Cargo.lock
+          git push -q "https://x-access-token:${GH_TOKEN_PUSH}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${GITHUB_REF_NAME}"
+          git log --oneline -1
