@@ -118,7 +118,7 @@ pub fn realize(c: &Connection, a: &Value) -> AppResult<Done> {
         let b = batches.iter().find(|b| b["rab_item_id"].as_i64() == rid).cloned().unwrap_or(Value::Null);
         inventory::receive(c, inventory::Incoming {
             item,
-            qty: i["qty"].as_i64().unwrap_or(0),
+            qty: inventory::qty_of(&i["qty"]),
             batch_code: b.text("batch_code"),
             expired: b.text("expired_date"),
             kind: "RAB",

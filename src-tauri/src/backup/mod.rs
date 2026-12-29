@@ -70,7 +70,7 @@ pub fn unpack(archive: &Path, stage: &Path) -> AppResult<()> {
     }
     let mut raw = String::new();
     {
-        let mut f = z.by_name("manifest.json").map_err(|_| bad())?;
+        let f = z.by_name("manifest.json").map_err(|_| bad())?;
         if f.size() > MAX_MANIFEST {
             return Err(bad());
         }
