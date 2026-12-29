@@ -254,7 +254,7 @@ fn seed(c: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     c.execute(
-        "INSERT INTO calendar_events(title, date, kind, note, created_at) VALUES ('Pemeriksaan berkala siswa (DEMO)', ?1, 'AGENDA', 'Data demo', ?2)",
+        "INSERT INTO calendar_events(title, date, kind, note, created_at) VALUES ('Pemeriksaan berkala siswa (DEMO)', ?1, 'REMINDER', 'Data demo', ?2)",
         params![stamp(5, 8)[..10].to_string(), stamp(-2, 8)],
     )?;
     Ok(())
