@@ -88,8 +88,12 @@ jobs:
           for f in src-tauri/src/license.rs tools/keygen/Cargo.toml tools/keygen/src/main.rs scripts/license-check.mjs; do
             if [ -f "$f" ]; then echo "ok   $f"; else echo "::error::Berkas wajib tidak ada: $f"; miss=1; fi
           done
-          grep -q 'license.activate' src-tauri/src/commands/mod.rs || { echo "::error::Perintah license.activate tidak terdaftar di src-tauri/src/commands/mod.rs"; miss=1; }
-          grep -q 'license::current_with_key' src-tauri/src/core.rs || { echo "::error::Penjaga lisensi (register/host) tidak ditemukan di src-tauri/src/core.rs"; miss=1; }
+          # Nama perintah & penjaga lisensi bisa berpindah modul, jadi dicari di seluruh src.
+          grep -rq '"license.activate"' src-tauri/src || { echo "::error::Perintah license.activate tidak ditemukan di src-tauri/src"; miss=1; }
+          grep -rq '"license.status"' src-tauri/src || { echo "::error::Perintah license.status tidak ditemukan di src-tauri/src"; miss=1; }
+          grep -rq 'EMBEDDED_PUBLIC_KEY' src-tauri/src/license.rs || { echo "::error::EMBEDDED_PUBLIC_KEY tidak ada di license.rs"; miss=1; }
+          grep -rqE 'license::(current_with_key|activate_with_key)' src-tauri/src || { echo "::error::Penjaga lisensi (register/host) tidak ditemukan di src-tauri/src"; miss=1; }
+          grep -q 'crate::license::current' src-tauri/src/commands/mod.rs || { echo "::error::Status lisensi belum ikut di bootstrap (commands/mod.rs)"; miss=1; }
           [ "$miss" -eq 0 ] || exit 1
           echo "Preflight lisensi lolos."
 
