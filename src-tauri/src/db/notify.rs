@@ -89,7 +89,9 @@ pub fn sync(c: &Connection) -> AppResult<Done> {
         }
         let hours = minutes / 60;
         let title = format!("{name} sudah {hours} jam istirahat di UKS");
-        let body = format!("Masuk pukul {}. Cek kondisi siswa lalu check-out bila sudah pulih.", &check_in.replace('T', " ")[11..16.min(check_in.len())]);
+        // `HH:MM` aman diambil: hanya bila string cukup panjang (format ISO/spasi).
+        let clock_in = if check_in.len() >= 16 { &check_in[11..16] } else { check_in };
+        let body = format!("Masuk pukul {clock_in}. Cek kondisi siswa lalu check-out bila sudah pulih.");
         if push_with(c, &format!("resting-long-{id}"), "WARNING", &title, &body, Some("patients"))? {
             created.push(json!({ "title": title, "body": body }));
         }

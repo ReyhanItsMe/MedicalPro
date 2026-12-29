@@ -1,4 +1,4 @@
-/// Keadaan aplikasi: mode perangkat (Host/Client), database, server, dan event UI.
+//! Keadaan aplikasi: mode perangkat (Host/Client), database, server, dan event UI.
 //! Tidak bergantung pada Tauri supaya bisa diuji penuh tanpa WebView.
 use std::{
     fs,
