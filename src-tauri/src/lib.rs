@@ -3,6 +3,7 @@ pub mod commands;
 pub mod core;
 pub mod db;
 pub mod error;
+pub mod license;
 pub mod network;
 pub mod utils;
 

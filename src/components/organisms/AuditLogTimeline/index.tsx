@@ -12,6 +12,7 @@ const ACTION_LABEL: Record<string, string> = {
   'account.update': 'Profil Sekolah',
   'account.change_password': 'Ganti Password',
   'settings.set': 'Pengaturan',
+  'license.activate': 'Aktivasi Lisensi',
   'backup.restore': 'Restore Backup',
 }
 

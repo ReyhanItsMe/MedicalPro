@@ -3,9 +3,11 @@ import {
   DatabaseBackup,
   Download,
   Info,
+  KeyRound,
   LogOut,
   Plus,
   School,
+  ShieldCheck,
   Trash2,
   Upload,
   UserX,
@@ -34,7 +36,7 @@ import { useApp } from '@/stores/app'
 import { usePrefs } from '@/stores/prefs'
 import { ask, toast, useUi } from '@/stores/ui'
 import type { PermissionState } from '@tauri-apps/api/core'
-import type { AppStatus, AuditLog, SchoolLevel, Session, SettingsMap } from '@/types'
+import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, SettingsMap } from '@/types'
 
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
@@ -89,6 +91,9 @@ export function SettingsPage() {
   const [rules, setRules] = useState<SettingsMap | null>(boot?.settings ?? null)
   const [deviceName, setDeviceName] = useState(status?.device_name ?? '')
   const [busy, setBusy] = useState(false)
+  const [licenseKey, setLicenseKey] = useState('')
+  const [showLicenseForm, setShowLicenseForm] = useState(false)
+  const license = boot?.license ?? status?.license
 
   useEffect(() => {
     if (boot) {
@@ -100,6 +105,26 @@ export function SettingsPage() {
       setRules(boot.settings)
     }
   }, [boot])
+
+  const activateLicense = async () => {
+    if (!licenseKey.trim()) {
+      toast('error', 'Masukkan kode lisensi MEDPRO....')
+      return
+    }
+    setBusy(true)
+    try {
+      const next = await call<LicenseStatus>('license.activate', { key: licenseKey.trim() })
+      await useApp.getState().refresh()
+      setLicenseKey('')
+      setShowLicenseForm(false)
+      play('success')
+      toast('success', `Lisensi ${next.tier} aktif`, next.school ?? undefined)
+    } catch (e) {
+      toast('error', (e as { message: string }).message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const sessions = useQuery<Session[]>('session.list', {}, isHost && sec === 'network')
   const audits = useQuery<AuditLog[]>('audit.list', {}, isHost && sec === 'network')
@@ -297,6 +322,82 @@ export function SettingsPage() {
             {isHost && (
               <div className="flex justify-end">
                 <Button variant="primary" onClick={() => void saveProfile()}>Simpan Profil</Button>
+              </div>
+            )}
+          </section>
+
+          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound size={18} className="text-pmi-600" />
+                <div>
+                  <h2 className="text-h2">Lisensi MedicalPro</h2>
+                  <p className="text-caption text-text-secondary">
+                    {license?.tier === 'PMR'
+                      ? 'Edisi Komunitas — MedicalPro (Tarif Mandiri / Kas PMR)'
+                      : license?.tier === 'SCHOOL'
+                        ? 'Lisensi Resmi Sekolah / Instansi (Ekspor laporan bersih tanpa label komunitas)'
+                        : 'Belum ada lisensi aktif di perangkat Host ini.'}
+                  </p>
+                </div>
+              </div>
+              {license?.active ? (
+                <Badge tone="success" icon={ShieldCheck}>
+                  Aktif · {license.tier}
+                </Badge>
+              ) : (
+                <Badge tone="warning">Tidak Aktif</Badge>
+              )}
+            </div>
+
+            {license?.active && (
+              <dl className="grid gap-2 rounded-md border border-border-subtle bg-bg-subtle p-3 text-body sm:grid-cols-3">
+                <div>
+                  <dt className="text-caption text-text-secondary">Nama Sekolah / Unit</dt>
+                  <dd className="font-semibold">{license.school ?? '-'}</dd>
+                </div>
+                <div>
+                  <dt className="text-caption text-text-secondary">Tier Lisensi</dt>
+                  <dd className="font-semibold">{license.tier}</dd>
+                </div>
+                <div>
+                  <dt className="text-caption text-text-secondary">ID &amp; Tanggal Terbit</dt>
+                  <dd className="tnum font-mono text-caption">
+                    {license.id ?? '-'} · {license.issued_at ?? '-'}
+                  </dd>
+                </div>
+              </dl>
+            )}
+
+            {isHost && (!license?.active || showLicenseForm) && (
+              <div className="grid gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <CustomInput
+                    placeholder="Tempel kode lisensi MEDPRO...."
+                    value={licenseKey}
+                    onChange={setLicenseKey}
+                    mono
+                    className="flex-1"
+                  />
+                  <div className="flex gap-2">
+                    <Button variant="primary" loading={busy} onClick={() => void activateLicense()}>
+                      Aktivasi Kode
+                    </Button>
+                    {license?.active && (
+                      <Button variant="ghost" onClick={() => setShowLicenseForm(false)}>
+                        Batal
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {isHost && license?.active && !showLicenseForm && (
+              <div className="flex justify-end">
+                <Button variant="secondary" onClick={() => setShowLicenseForm(true)}>
+                  Ganti / Aktivasi Ulang Kode
+                </Button>
               </div>
             )}
           </section>

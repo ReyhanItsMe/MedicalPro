@@ -1,7 +1,9 @@
 //! Host dan Client sungguhan di dua folder data, lewat HTTP/WebSocket loopback.
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use medicalpro_lib::core::Core;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use ed25519_dalek::{Signer, SigningKey};
+use medicalpro_lib::{core::Core, license::LicensePayload};
 use serde_json::{json, Value};
 
 struct Dir(PathBuf);
@@ -28,8 +30,28 @@ async fn until(what: &str, f: impl Fn() -> bool) {
     panic!("waktu habis: {what}");
 }
 
+fn sign_test_license(sk: &SigningKey, tier: &str) -> String {
+    let payload = LicensePayload {
+        school: "SMK Contoh A".into(),
+        tier: tier.into(),
+        issued_at: "2026-12-29".into(),
+        id: "lic_test".into(),
+    };
+    let json_bytes = serde_json::to_vec(&payload).unwrap();
+    let sig = sk.sign(&json_bytes);
+    format!(
+        "MEDPRO.{}.{}",
+        URL_SAFE_NO_PAD.encode(&json_bytes),
+        URL_SAFE_NO_PAD.encode(sig.to_bytes())
+    )
+}
+
 async fn host(d: &Dir, port: u16) -> Arc<Core> {
-    let h = Core::new(&d.0).unwrap();
+    let sk = SigningKey::from_bytes(&[9u8; 32]);
+    let vk = sk.verifying_key().to_bytes();
+    let h = Core::new_with_verifying_key(&d.0, vk).unwrap();
+    let lic_key = sign_test_license(&sk, "SCHOOL");
+    call(&h, "license.activate", json!({ "key": lic_key })).await;
     call(&h, "app.register", json!({ "school_name": "SMK Contoh A", "school_level": "SMK", "username": "ukssekolahA",
         "password": "rahasia1", "academic_year": "2026/2027", "classes": ["X RPL 1", "XI TKJ 2"] })).await;
     call(&h, "settings.set", json!({ "values": { "host_port": port } })).await;
@@ -142,3 +164,46 @@ async fn backup_roundtrip_with_photo_and_bad_archive() {
     assert!(call(&n, "photo.get", json!({ "name": photo })).await.as_str().unwrap().starts_with("data:image/jpeg"));
     call(&h, "app.host_stop", json!({})).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn license_guards_host_but_allows_unlicensed_client() {
+    let (ud, hd, cd, port) = (dir(), dir(), dir(), free_port());
+
+    // Tanpa lisensi: register dan aktivasi kode palsu ditolak.
+    let unlicensed = Core::new(&ud.0).unwrap();
+    assert_eq!(unlicensed.status()["license"]["active"], false);
+    assert_eq!(unlicensed.status()["license"]["tier"], "NONE");
+    let reg_err = unlicensed
+        .clone()
+        .invoke(
+            "app.register",
+            json!({ "school_name": "SMA Tanpa Lisensi", "school_level": "SMA", "username": "uks1", "password": "rahasia1", "academic_year": "2026/2027" }),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(reg_err.kind(), "business");
+
+    let act_err = unlicensed
+        .clone()
+        .invoke("license.activate", json!({ "key": "MEDPRO.palsu.sig" }), None)
+        .await
+        .unwrap_err();
+    assert_eq!(act_err.kind(), "business");
+
+    // Client tanpa lisensi tetap bisa terhubung ke Host yang sudah berlisensi.
+    let h = host(&hd, port).await;
+    assert_eq!(call(&h, "license.status", json!({})).await["active"], true);
+    assert_eq!(call(&h, "license.status", json!({})).await["tier"], "SCHOOL");
+    assert_eq!(call(&h, "license.status", json!({})).await["school"], "SMK Contoh A");
+
+    let c = Core::new(&cd.0).unwrap();
+    assert_eq!(c.status()["license"]["active"], false);
+    let addr = format!("127.0.0.1:{port}@ukssekolahA");
+    call(&c, "app.connect", json!({ "address": addr, "password": "rahasia1", "device_name": "HP Relawan" })).await;
+    until("client tersambung tanpa lisensi", || c.client.is_connected()).await;
+    assert_eq!(call(&c, "class.list", json!({})).await.as_array().unwrap().len(), 2);
+
+    call(&h, "app.host_stop", json!({})).await;
+}
+

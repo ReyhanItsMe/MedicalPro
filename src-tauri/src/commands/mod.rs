@@ -94,6 +94,7 @@ fn read(c: &Connection, ctx: &Ctx, cmd: &str, a: &Value) -> AppResult<Value> {
             "settings": settings::all(c)?,
             "classes": settings::list_classes(c)?,
             "categories": inventory::categories(c)?,
+            "license": crate::license::current(c),
         }),
         "class.list" => settings::list_classes(c)?.into(),
         "item.list" => inventory::list(c)?.into(),

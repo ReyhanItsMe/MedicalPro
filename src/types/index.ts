@@ -3,6 +3,16 @@ export type Id = number
 export type SchoolLevel = 'SD' | 'SMP' | 'SMA' | 'SMK' | 'KULIAH'
 export type Mode = 'none' | 'host' | 'client'
 
+export type LicenseTier = 'NONE' | 'PMR' | 'SCHOOL'
+
+export interface LicenseStatus {
+  active: boolean
+  tier: LicenseTier
+  school: string | null
+  issued_at: string | null
+  id: string | null
+}
+
 export interface AppStatus {
   mode: Mode
   device_name: string
@@ -11,6 +21,7 @@ export interface AppStatus {
   remote: { ip: string; port: number; username: string; school_name: string } | null
   connected: boolean
   queue_count: number
+  license: LicenseStatus
 }
 export interface Account {
   school_name: string
@@ -36,7 +47,13 @@ export interface SettingsMap {
   last_backup_at: string
 }
 export interface SchoolClass { id: Id; name: string; grade: string | null; patient_count: number }
-export interface Bootstrap { account: Account; settings: SettingsMap; classes: SchoolClass[]; categories: string[] }
+export interface Bootstrap {
+  account: Account
+  settings: SettingsMap
+  classes: SchoolClass[]
+  categories: string[]
+  license?: LicenseStatus
+}
 
 export interface Item {
   id: Id

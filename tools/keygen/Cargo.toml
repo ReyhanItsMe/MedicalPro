@@ -1,0 +1,13 @@
+[package]
+name = "medpro-keygen"
+version = "0.1.0"
+edition = "2021"
+description = "Generator lisensi offline Ed25519 untuk MedicalPro (terpisah dari bundle aplikasi)"
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ed25519-dalek = "2"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

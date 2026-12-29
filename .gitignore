@@ -7,3 +7,5 @@ keystore.properties
 *.medpro-backup
 *.log
 .DS_Store
+*.key
+private.key

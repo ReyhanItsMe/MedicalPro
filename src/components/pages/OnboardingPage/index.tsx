@@ -1,5 +1,6 @@
-import { ArrowLeft, DatabaseBackup, Laptop, QrCode, Server, Wifi } from 'lucide-react'
+import { ArrowLeft, DatabaseBackup, KeyRound, Laptop, QrCode, Server, ShieldCheck, Wifi } from 'lucide-react'
 import { useState } from 'react'
+import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
@@ -10,7 +11,7 @@ import { parsePairing } from '@/lib/format'
 import { call, restoreBackup } from '@/services/api'
 import { useApp } from '@/stores/app'
 import { scanQr, toast } from '@/stores/ui'
-import type { AppStatus, SchoolLevel } from '@/types'
+import type { AppStatus, LicenseStatus, SchoolLevel } from '@/types'
 
 type Step = 'choice' | 'login' | 'register' | 'connect'
 
@@ -20,6 +21,7 @@ const DEFAULT_CLASSES = 'X RPL 1\nX RPL 2\nXI RPL 1\nXI RPL 2\nXII RPL 1\nXII RP
 export function OnboardingPage() {
   const status = useApp((s) => s.status)
   const setStatus = useApp((s) => s.setStatus)
+  const refresh = useApp((s) => s.refresh)
   const play = useSfx()
 
   const hasLocal = !!status?.local_account
@@ -28,12 +30,17 @@ export function OnboardingPage() {
   const [shake, setShake] = useState(0)
   const [error, setError] = useState<string | null>(null)
 
+  // License
+  const [licenseKey, setLicenseKey] = useState('')
+  const [licenseBusy, setLicenseBusy] = useState(false)
+  const [editingLicense, setEditingLicense] = useState(false)
+
   // Login
   const [loginUser, setLoginUser] = useState(status?.local_account?.username ?? '')
   const [loginPw, setLoginPw] = useState('')
 
   // Register Host
-  const [schoolName, setSchoolName] = useState('')
+  const [schoolName, setSchoolName] = useState(status?.license?.school ?? '')
   const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>('SMK')
   const [regUser, setRegUser] = useState('')
   const [regPw, setRegPw] = useState('')
@@ -52,6 +59,25 @@ export function OnboardingPage() {
     setShake((n) => n + 1)
   }
 
+  const doActivateLicense = async () => {
+    if (!licenseKey.trim()) return fail('Kode lisensi MEDPRO.... wajib diisi')
+    setError(null)
+    setLicenseBusy(true)
+    try {
+      const lic = await call<LicenseStatus>('license.activate', { key: licenseKey.trim() })
+      await refresh()
+      if (!schoolName.trim() && lic.school) setSchoolName(lic.school)
+      setLicenseKey('')
+      setEditingLicense(false)
+      play('success')
+      toast('success', `Lisensi ${lic.tier} aktif`, lic.school ?? undefined)
+    } catch (e) {
+      fail((e as { message: string }).message)
+    } finally {
+      setLicenseBusy(false)
+    }
+  }
+
   const doLogin = async () => {
     if (!loginUser.trim() || !loginPw) return fail('Username dan password wajib diisi')
     setError(null)
@@ -68,6 +94,7 @@ export function OnboardingPage() {
   }
 
   const doRegister = async () => {
+    if (!status?.license?.active) return fail('Aktivasi kode lisensi MedicalPro terlebih dahulu untuk membuat Akun Pusat (Host).')
     if (!schoolName.trim()) return fail('Nama sekolah wajib diisi')
     if (!regUser.trim()) return fail('Username akun wajib diisi')
     if (regPw.length < 4) return fail('Password minimal 4 karakter')
@@ -232,7 +259,7 @@ export function OnboardingPage() {
               <div>
                 <p className="font-bold text-text-primary">Hubungkan ke Akun Pusat (Client)</p>
                 <p className="text-caption font-normal text-text-secondary">
-                  Gabung ke komputer Host lewat LAN, Hotspot, WiFi Router, atau Scan QR Pairing.
+                  Client HP relawan tidak perlu lisensi, cukup Scan QR dari Host lewat LAN, Hotspot, atau WiFi Router.
                 </p>
               </div>
             </button>
@@ -274,6 +301,67 @@ export function OnboardingPage() {
             className="grid gap-4"
           >
             {backHeader('Buat Akun Pusat', 'Inisialisasi database SQLite lokal untuk UKS sekolah Anda.')}
+
+            <div className="grid gap-3 rounded-lg border border-border-subtle bg-bg-subtle p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <KeyRound size={16} className="text-pmi-600" />
+                  <p className="text-caption font-bold text-text-primary">Lisensi Offline MedicalPro</p>
+                </div>
+                {status?.license?.active ? (
+                  <Badge tone="success" icon={ShieldCheck}>
+                    Aktif · {status.license.tier}
+                  </Badge>
+                ) : (
+                  <Badge tone="warning">Belum Aktif</Badge>
+                )}
+              </div>
+
+              {status?.license?.active && !editingLicense ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
+                  <div>
+                    <p className="font-semibold text-text-primary">{status.license.school}</p>
+                    {status.license.tier === 'PMR' && (
+                      <p className="text-text-secondary">Edisi Komunitas — MedicalPro</p>
+                    )}
+                  </div>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setEditingLicense(true)}>
+                    Ganti Kode
+                  </Button>
+                </div>
+              ) : (
+                <div className="grid gap-2">
+                  <p className="text-caption font-normal text-text-secondary">
+                    Masukkan kode lisensi <code className="font-mono">MEDPRO....</code> untuk mengaktifkan Host. Client HP relawan tidak perlu lisensi, cukup Scan QR dari Host.
+                  </p>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <CustomInput
+                      placeholder="MEDPRO.eyJzY2hvb2wi..."
+                      value={licenseKey}
+                      onChange={setLicenseKey}
+                      mono
+                      className="flex-1"
+                    />
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        loading={licenseBusy}
+                        onClick={() => void doActivateLicense()}
+                      >
+                        Aktivasi
+                      </Button>
+                      {status?.license?.active && (
+                        <Button type="button" variant="ghost" onClick={() => setEditingLicense(false)}>
+                          Batal
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
               <CustomInput
                 label="Nama Sekolah"
@@ -331,7 +419,7 @@ export function OnboardingPage() {
               rows={3}
             />
             {error && <p className="rounded-md bg-danger-soft px-3 py-2 text-caption font-semibold text-danger">{error}</p>}
-            <Button type="submit" variant="primary" loading={busy} className="w-full">
+            <Button type="submit" variant="primary" loading={busy} disabled={!status?.license?.active} className="w-full">
               Buat Database &amp; Mulai
             </Button>
           </form>

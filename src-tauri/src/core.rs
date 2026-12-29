@@ -17,6 +17,7 @@ use crate::{
     commands::{self, Ctx},
     db::{self, account, settings},
     error::{biz, AppError, AppResult},
+    license,
     network::{
         client::{self, Client, Remote},
         server, DEFAULT_PORT,
@@ -52,6 +53,7 @@ pub struct Core {
     port: Mutex<Option<u16>>,
     pub client: Client,
     client_task: Mutex<Option<JoinHandle<()>>>,
+    verifying_key: [u8; 32],
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -69,6 +71,11 @@ fn default_device_name() -> String {
 
 impl Core {
     pub fn new(dir: &Path) -> AppResult<Arc<Self>> {
+        Self::new_with_verifying_key(dir, license::EMBEDDED_PUBLIC_KEY)
+    }
+
+    #[doc(hidden)]
+    pub fn new_with_verifying_key(dir: &Path, verifying_key: [u8; 32]) -> AppResult<Arc<Self>> {
         fs::create_dir_all(dir.join("photos"))?;
         let mut device: Device =
             fs::read(dir.join("device.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -86,6 +93,7 @@ impl Core {
             port: Mutex::new(None),
             client: Client::new(dir)?,
             client_task: Mutex::new(None),
+            verifying_key,
         });
         core.housekeeping()?;
         Ok(core)
@@ -197,6 +205,8 @@ impl Core {
     pub async fn invoke(self: Arc<Self>, cmd: &str, a: Value, request_id: Option<String>) -> AppResult<Value> {
         match cmd {
             "app.status" => return Ok(self.status()),
+            "license.status" => return Ok(serde_json::to_value(self.license_status())?),
+            "license.activate" => return self.activate_license(a).await,
             "app.register" => return self.register(a).await,
             "app.login" => return self.login(a).await,
             "app.logout" => return self.logout().await,
@@ -255,10 +265,18 @@ impl Core {
         }
     }
 
+    pub fn license_status(&self) -> license::LicenseStatus {
+        match lock(&self.db).as_ref() {
+            Some(c) => license::current_with_key(c, &self.verifying_key),
+            None => license::LicenseStatus::none(),
+        }
+    }
+
     pub fn status(&self) -> Value {
         let d = lock(&self.device).clone();
         let port = *lock(&self.port);
         let account = self.with_db(|c| account::get(c)).ok().flatten();
+        let lic = self.license_status();
         json!({
             "mode": d.mode,
             "device_name": d.device_name,
@@ -267,10 +285,43 @@ impl Core {
             "remote": d.remote.map(|r| json!({ "ip": r.ip, "port": r.port, "username": r.username, "school_name": r.school_name })),
             "connected": self.client.is_connected(),
             "queue_count": self.client.queue_count(),
+            "license": lic,
         })
     }
 
-    // ---- Akun & sesi ----
+    // ---- Lisensi, akun & sesi ----
+
+    async fn activate_license(self: Arc<Self>, a: Value) -> AppResult<Value> {
+        if lock(&self.device).mode == Mode::Client {
+            return biz("Aktivasi lisensi hanya dilakukan di perangkat Akun Pusat (Host)");
+        }
+        let key = a.need_text("key", "Kode lisensi")?;
+        let me = self.clone();
+        let st = tokio::task::spawn_blocking(move || {
+            let mut g = lock(&me.db);
+            if g.is_none() {
+                *g = Some(db::open(&me.dir.join(backup::DB_NAME))?);
+            }
+            let Some(c) = g.as_mut() else { return biz("Database tidak bisa dibuka") };
+            let tx = c.transaction()?;
+            let st = license::activate_with_key(&tx, &key, &me.verifying_key)?;
+            let summary = format!(
+                "Aktivasi lisensi {} ({})",
+                st.tier,
+                st.school.as_deref().unwrap_or("-")
+            );
+            tx.execute(
+                "INSERT INTO audit_logs(device_name, action, target_table, target_id, summary, created_at) VALUES (?1,'license.activate','app_settings',NULL,?2,?3)",
+                params![lock(&me.device).device_name, summary, now_str()],
+            )?;
+            tx.commit()?;
+            Ok(st)
+        })
+        .await??;
+        self.emit(json!({ "type": "status" }));
+        self.emit(json!({ "type": "changed", "table": "app_settings" }));
+        Ok(serde_json::to_value(st)?)
+    }
 
     async fn register(self: Arc<Self>, a: Value) -> AppResult<Value> {
         let me = self.clone();
@@ -280,6 +331,9 @@ impl Core {
                 *g = Some(db::open(&me.dir.join(backup::DB_NAME))?);
             }
             let Some(c) = g.as_mut() else { return biz("Database tidak bisa dibuka") };
+            if !license::current_with_key(c, &me.verifying_key).active {
+                return biz("Lisensi MedicalPro belum aktif. Aktivasi kode lisensi terlebih dahulu untuk membuat Akun Pusat (Host). Perangkat Client tidak memerlukan lisensi.");
+            }
             let tx = c.transaction()?;
             let d = account::register(&tx, &a)?;
             tx.execute(
@@ -367,6 +421,9 @@ impl Core {
     async fn start_host(self: &Arc<Self>) -> AppResult<()> {
         if lock(&self.device).mode != Mode::Host {
             return biz("Hanya Akun Pusat yang bisa mengaktifkan jaringan");
+        }
+        if !self.license_status().active {
+            return biz("Lisensi MedicalPro belum aktif. Aktivasi kode lisensi di Pengaturan untuk menyalakan Server Lokal (Host).");
         }
         let mut s = self.server.lock().await;
         if s.is_none() {

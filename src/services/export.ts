@@ -3,15 +3,23 @@ import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { ATTENDANCE, date, dateTime, duration, MUTATION, RAB_STATUS, rupiah, SANCTION } from '@/lib/format'
 import { saveFile } from './api'
-import type { Report } from '@/types'
+import type { LicenseStatus, Report } from '@/types'
 
 const PMI_ARGB = 'FFC8102E'
 const SUBTLE_ARGB = 'FFF8F9FB'
 const PMI_RGB: [number, number, number] = [200, 16, 46]
 const DARK_RGB: [number, number, number] = [24, 28, 36]
 const MUTED_RGB: [number, number, number] = [78, 86, 102]
+const COMMUNITY_FOOTER = 'Edisi Komunitas — MedicalPro'
 
 const stamp = (r: Report) => `${r.from}_sd_${r.to}`
+
+function addExcelCommunityFooter(sheet: ExcelJS.Worksheet, license?: LicenseStatus) {
+  if (license?.tier !== 'PMR') return
+  sheet.addRow([])
+  const row = sheet.addRow([COMMUNITY_FOOTER])
+  row.font = { italic: true, size: 9, color: { argb: 'FF4E5666' } }
+}
 
 function styleHeader(sheet: ExcelJS.Worksheet) {
   const row = sheet.getRow(1)
@@ -30,7 +38,7 @@ function styleHeader(sheet: ExcelJS.Worksheet) {
   sheet.views = [{ state: 'frozen', ySplit: 1 }]
 }
 
-export async function exportExcel(r: Report): Promise<boolean> {
+export async function exportExcel(r: Report, license?: LicenseStatus): Promise<boolean> {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'MedicalPro'
   wb.created = new Date()
@@ -229,6 +237,7 @@ export async function exportExcel(r: Report): Promise<boolean> {
     )
   })
   styleHeader(sRab)
+  ;[sTreat, sPat, sInv, sMut, sDuty, sSanc, sCash, sRab].forEach((s) => addExcelCommunityFooter(s, license))
 
   const buf = await wb.xlsx.writeBuffer()
   return saveFile(
@@ -237,7 +246,7 @@ export async function exportExcel(r: Report): Promise<boolean> {
   )
 }
 
-export async function exportPdf(r: Report): Promise<boolean> {
+export async function exportPdf(r: Report, license?: LicenseStatus): Promise<boolean> {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
   const margin = 14
 
@@ -368,6 +377,17 @@ export async function exportPdf(r: Report): Promise<boolean> {
   doc.setTextColor(...DARK_RGB)
   doc.text(`( ${r.account.advisor_name || '..............................'} )`, margin, y + 26)
   doc.text('( .............................. )', 140, y + 26)
+
+  if (license?.tier === 'PMR') {
+    const pages = doc.getNumberOfPages()
+    for (let i = 1; i <= pages; i++) {
+      doc.setPage(i)
+      doc.setFontSize(8)
+      doc.setFont('helvetica', 'italic')
+      doc.setTextColor(...MUTED_RGB)
+      doc.text(COMMUNITY_FOOTER, margin, 290)
+    }
+  }
 
   return saveFile(`Laporan-MedicalPro-${stamp(r)}.pdf`, doc.output('blob'))
 }

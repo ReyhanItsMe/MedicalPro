@@ -54,11 +54,12 @@ export function DashboardPage() {
     setExporting(kind)
     try {
       const report = await call<Report>('stats.report', { from: from ?? undefined, to: to ?? undefined })
+      const license = boot?.license ?? status?.license
       const ok =
         kind === 'xlsx'
-          ? await exportExcel(report)
+          ? await exportExcel(report, license)
           : kind === 'pdf'
-            ? await exportPdf(report)
+            ? await exportPdf(report, license)
             : kind === 'csv'
               ? await exportCsv(report)
               : await exportJson(report)

@@ -28,6 +28,7 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
   const inbox = useQuery<NotifyInbox>('notify.list')
   const unread = inbox.data?.unread ?? 0
   const [title, sub] = TITLES[page]
+  const license = boot?.license ?? status?.license
 
   const last = boot?.settings.last_backup_at
   const interval = boot?.settings.backup_interval_days ?? 7
@@ -38,7 +39,14 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
     <header className="sticky top-0 z-30 border-b border-border-subtle bg-bg-canvas/90 pt-safe backdrop-blur-md">
       <div className="flex h-14 items-center justify-between gap-3 px-4 lg:h-[60px] lg:px-6">
         <div className="min-w-0">
-          <h1 className="truncate text-h2 lg:text-h1">{title}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="truncate text-h2 lg:text-h1">{title}</h1>
+            {license?.tier === 'PMR' && (
+              <span className="hidden shrink-0 rounded-full border border-border-subtle bg-bg-subtle px-2 py-0.5 text-[11px] font-semibold text-text-secondary sm:inline-block">
+                Edisi Komunitas — MedicalPro
+              </span>
+            )}
+          </div>
           <p className="hidden truncate text-caption font-normal text-text-secondary lg:block">{sub}</p>
         </div>
 
