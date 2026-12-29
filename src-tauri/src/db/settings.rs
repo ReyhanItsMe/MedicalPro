@@ -9,7 +9,9 @@ use crate::{
 };
 
 /// (kunci, nilai awal, batas angka). Batas `None` berarti teks.
-const DEFAULTS: &[(&str, &str, Option<(i64, i64)>)] = &[
+type Setting = (&'static str, &'static str, Option<(i64, i64)>);
+
+const DEFAULTS: &[Setting] = &[
     ("sanction_light_text", "Teguran lisan dan membersihkan ruang UKS", None),
     ("sanction_medium_text", "Surat peringatan dan tambahan satu jadwal jaga", None),
     ("sanction_heavy_text", "Pemanggilan oleh pembina UKS dan evaluasi keanggotaan", None),

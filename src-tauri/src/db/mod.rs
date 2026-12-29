@@ -71,7 +71,7 @@ pub fn upper_bound(to: &str) -> String {
 /// Menjalankan query dan memetakan tiap baris menjadi objek JSON sesuai nama kolom.
 pub fn rows(c: &Connection, sql: &str, p: impl Params) -> AppResult<Vec<Value>> {
     let mut st = c.prepare_cached(sql)?;
-    let names: Vec<String> = st.column_names().into_iter().map(String::from).collect();
+    let names: Vec<String> = st.column_names().iter().map(|n| (*n).to_string()).collect();
     let mut rs = st.query(p)?;
     let mut out = Vec::new();
     while let Some(r) = rs.next()? {

@@ -11,7 +11,7 @@ use crate::{
 };
 
 pub fn list(c: &Connection, a: &Value) -> AppResult<Value> {
-    let from = a.text("from").unwrap_or_else(|| today_str());
+    let from = a.text("from").unwrap_or_else(today_str);
     let to = a.text("to").unwrap_or_else(|| from.clone());
     let warn_days = settings::get_int(c, "expiry_warning_days")?;
     Ok(json!({

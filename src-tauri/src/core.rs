@@ -185,8 +185,8 @@ impl Core {
             if beat % 5 == 0 {
                 self.refresh_cloud_quiet().await;
             }
-            // Tarik Cloud → kirim antrean → unggah foto, tiap menit.
-            self.sync_cycle().await;
+            // Tarik Cloud lalu kirim antrean lalu unggah foto, tiap menit.
+            let _ = self.sync_cycle().await;
             // Cek versi ringan (latest.json) tiap 6 jam, tanpa mengganggu pemakaian.
             if beat % 360 == 3 {
                 if let Ok(v) = self.update_check(false).await {

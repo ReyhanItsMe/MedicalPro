@@ -475,12 +475,12 @@ mod tests {
         c.store_subscription(json!({ "expires_at": at(10), "status": "ACTIVE" })).unwrap();
         let (s, d) = c.local_state();
         assert_eq!(s, "ACTIVE");
-        assert!(d >= 9 && d <= 10, "sisa hari: {d}");
+        assert!((9..=10).contains(&d), "sisa hari: {d}");
 
         c.store_subscription(json!({ "expires_at": at(-2), "status": "GRACE" })).unwrap();
         let (s, d) = c.local_state();
         assert_eq!(s, "GRACE");
-        assert!(d <= 5 && d >= 4, "sisa tenggang: {d}");
+        assert!((4..=5).contains(&d), "sisa tenggang: {d}");
 
         c.store_subscription(json!({ "expires_at": at(-10), "status": "EXPIRED" })).unwrap();
         assert_eq!(c.local_state().0, "EXPIRED");

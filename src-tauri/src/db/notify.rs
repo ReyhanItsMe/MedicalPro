@@ -52,8 +52,8 @@ pub fn sync(c: &Connection) -> AppResult<Done> {
         )? {
             created.push(json!({ "title": "Kapasitas UKS terlampaui", "body": format!("{occupied} pasien dari kapasitas {capacity}") }));
         }
-    } else if occupied as f64 >= capacity as f64 * 0.8 {
-        if push(
+    } else if occupied as f64 >= capacity as f64 * 0.8
+        && push(
             c,
             "capacity-medium",
             "WARNING",
@@ -98,7 +98,7 @@ pub fn sync(c: &Connection) -> AppResult<Done> {
             "expiring",
             "INFO",
             &format!("{near} batch obat mendekati kedaluwarsa"),
-            &format!("Periksa inventaris; stok akan dibuang otomatis setelah lewat tanggal."),
+            "Periksa inventaris; stok akan dibuang otomatis setelah lewat tanggal.",
             Some("inventory"),
         )?
     {
@@ -162,7 +162,7 @@ pub fn sync(c: &Connection) -> AppResult<Done> {
                     None
                 };
                 if let Some((key, kind, title, body)) = hit {
-                    if push(c, key, kind, &title, &body, Some("settings"))? {
+                    if push(c, key, kind, title, body, Some("settings"))? {
                         created.push(json!({ "title": title, "body": body }));
                     }
                 }
