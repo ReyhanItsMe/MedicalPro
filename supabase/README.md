@@ -12,8 +12,9 @@ pasangan (mirror) dari 27 tabel SQLite `schema_v1..v4.sql`.
 | Ref | `wzvdlkjeimocececclsy` |
 | Region | `ap-southeast-1` (Singapore) |
 | PostgreSQL | 17.12 |
-| Status | ACTIVE_HEALTHY, 6 migrasi ter-apply, 31 tabel, 117 policy RLS |
+| Status | ACTIVE_HEALTHY, 8 migrasi ter-apply, 31 tabel, 117 policy RLS, 13 fungsi/RPC |
 | URL API | `https://wzvdlkjeimocececclsy.supabase.co` |
+| Migrasi | 8 (001–008) |
 | Kunci klien | `sb_publishable_WhBG-iog8lwSKOHVg4_o5g_KClpOvYl` |
 
 ## 1. Struktur folder
@@ -26,7 +27,9 @@ supabase/
 │   ├── 003_keuangan_kontak.sql     RAB, kas, kontak darurat, kalender, notifikasi, audit, foto
 │   ├── 004_rls.sql                 Row Level Security + hak akses peran
 │   ├── 005_storage_rpc.sql         bucket foto privat + fungsi create_school/join_school_with_code/my_schools/school_summary
-│   └── 006_idempotensi_realtime.sql processed_requests + publikasi realtime
+│   ├── 006_idempotensi_realtime.sql processed_requests + publikasi realtime
+│   ├── 007_perangkat_client.sql    activate_license, register_device, client_bootstrap
+│   └── 008_identitas_perangkat.sql identitas perangkat per akun (school_id, device_name, user_id)
 ├── medicalpro-cloud.sql            gabungan semua migrasi (untuk dijalankan manual di SQL Editor)
 ├── SKEMA.md                        kamus data: 31 tabel + kolom
 ├── .env.example                    contoh variabel lingkungan
@@ -102,11 +105,45 @@ await supabase.rpc('join_school_with_code', { p_code: 'MEDPRO.xxxx.yyyy' })
 // daftar sekolah yang boleh diakses akun ini + perannya
 const { data: schools } = await supabase.rpc('my_schools')
 
+// aktifkan kode lisensi (hanya OWNER/ADVISOR) supaya perangkat lain bisa gabung
+await supabase.rpc('activate_license', { p_code: kodeLisensi, p_tier: 'SCHOOL' })
+
+// perangkat ini mendaftar sebagai CLIENT (upsert per akun+sekolah)
+await supabase.rpc('register_device', { p_device_name: 'HP Relawan 1', p_platform: 'ANDROID' })
+
+// satu panggilan setelah login: informasi sekolah, peran, settings, daftar perangkat
+const { data: bootstrap } = await supabase.rpc('client_bootstrap')
+
 // kartu statistik dasbor dalam satu panggilan
 const { data: ringkasan } = await supabase.rpc('school_summary', { p_school: schoolId })
 // -> { patients, volunteers, treatments_today, resting, low_stock,
 //      expiring_30d, cash_balance, rab_pending, unread_notifications, ... }
 ```
+
+## 5b. Alur client (perangkat kedua dan seterusnya)
+
+```
+HP 1 (OWNER)                         Supabase                          HP 2 (CLIENT)
+─────────────                        ────────                          ─────────────
+daftar akun  ─────────────────────▶  auth.users
+create_school ─────────────────────▶  schools + school_members(OWNER)
+activate_license(kode) ────────────▶  licenses (aktif)
+register_device ───────────────────▶  devices (CLIENT)
+                                                                       daftar akun ──▶ auth.users
+                                                                       join_school_with_code(kode)
+                                                                          └─────────▶ school_members(VOLUNTEER)
+                                                                       register_device ─▶ devices (CLIENT)
+                                                                       client_bootstrap ◀─ sekolah + peran + settings
+```
+
+- Kode lisensi adalah kunci masuk perangkat lain. Kode **harus** sudah diaktifkan OWNER
+  (`activate_license`); tanpa itu `join_school_with_code` menolak.
+- Verifikasi tanda tangan lisensi tetap dilakukan **offline di aplikasi** (Ed25519). Cloud
+  hanya menyimpan kode yang diaktifkan sebagai syarat bergabung.
+- Identitas perangkat unik pada `(school_id, device_name, user_id)` — dua relawan yang
+  memakai browser/HP bernama sama tidak lagi saling menimpa.
+- Peran `VOLUNTEER` boleh mencatat pasien/kunjungan/piket, tetapi tidak boleh mengubah
+  identitas sekolah, mengaktifkan lisensi, atau menghapus data permanen.
 
 ## 6. Storage foto
 
@@ -173,7 +210,7 @@ sesudahnya (0 baris sisa):
 - Lisensi tetap diverifikasi **offline** di aplikasi (Ed25519, kunci privat di
   GitHub Secrets). Tabel `licenses` cloud hanya untuk mendata aktivasi dan
   memvalidasi `join_school_with_code`, bukan menggantikan verifikasi tanda tangan.
-- Migrasi berikutnya: tambahkan file `007_*.sql` dan jalankan
+- Migrasi berikutnya: tambahkan file `009_*.sql` dan jalankan
   `supabase db push` atau tempel ke SQL Editor (semua migrasi bersifat idempoten:
   `create table if not exists`, `drop policy if exists`).
 
