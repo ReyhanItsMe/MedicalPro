@@ -189,8 +189,10 @@ impl Core {
             self.sync_cycle().await;
             // Cek versi ringan (latest.json) tiap 6 jam, tanpa mengganggu pemakaian.
             if beat % 360 == 3 {
-                if let Ok(Some(v)) = self.update_check(false).await {
-                    self.emit(json!({ "type": "update", "update": v }));
+                if let Ok(v) = self.update_check(false).await {
+                    if !v.is_null() {
+                        self.emit(json!({ "type": "update", "update": v }));
+                    }
                 }
             }
             if lock(&self.device).mode != Mode::Host {
@@ -296,7 +298,7 @@ impl Core {
 
     pub async fn run_local(self: &Arc<Self>, cmd: String, args: Value, request_id: Option<String>, remote: Option<String>) -> AppResult<Value> {
         let me = self.clone();
-        let out = tokio::task::spawn_blocking(move || {
+        let out: AppResult<(Value, Option<&'static str>)> = tokio::task::spawn_blocking(move || {
             let ctx = Ctx {
                 remote: remote.is_some(),
                 device: remote.unwrap_or_else(|| format!("{} (Pusat)", lock(&me.device).device_name)),
