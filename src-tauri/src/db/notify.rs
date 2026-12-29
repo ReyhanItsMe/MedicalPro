@@ -60,9 +60,9 @@ pub fn sync(c: &Connection) -> AppResult<Done> {
             &format!("Ruang UKS hampir penuh ({occupied}/{capacity})"),
             "Pulangkan pasien yang sudah membaik agar ruang tetap tersedia.",
             Some("patients"),
-        )? {
-            created.push(json!({ "title": "Ruang UKS hampir penuh", "body": format!("{occupied} pasien dari kapasitas {capacity}") }));
-        }
+        )?
+    {
+        created.push(json!({ "title": "Ruang UKS hampir penuh", "body": format!("{occupied} pasien dari kapasitas {capacity}") }));
     }
 
     let low = rows(
