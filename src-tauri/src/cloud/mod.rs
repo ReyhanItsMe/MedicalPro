@@ -40,6 +40,56 @@ const TIMEOUT_NORMAL: Duration = Duration::from_secs(30);
 const TIMEOUT_VERIFY: Duration = Duration::from_secs(12);
 /// Batas waktu membuka koneksi TCP/TLS.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Batas waktu **total** satu klik "Verifikasi" (login + klaim + baca status).
+/// Beberapa request berurutan tidak boleh menumpuk melewati angka ini.
+const VERIFY_TOTAL: Duration = Duration::from_secs(15);
+
+/// Format resmi token Cloud dari RPC `admin_grant_cloud_license`
+/// (`supabase/migrations/013_token_cloud.sql` → `cloud_token_baru()`):
+/// `CLOUD-XXXX-XXXX-XXXX` dengan 12 karakter heksadesimal kapital.
+const CLOUD_CODE_LAYOUT: &str = "CLOUD-XXXX-XXXX-XXXX";
+
+/// Merapikan token Cloud yang ditempel pengguna: kapital, tanpa spasi, dan token
+/// tanpa tanda hubung (`CLOUDFC39AEBF85F1`) diberi tanda hubung sesuai format.
+pub fn normalize_cloud_code(raw: &str) -> String {
+    let flat: String = raw
+        .trim()
+        .to_uppercase()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '_')
+        .collect();
+    // Tanpa tanda hubung: "CLOUD" + 12 karakter heksadesimal → beri tanda hubung.
+    if let Some(body) = flat.strip_prefix("CLOUD") {
+        if !body.contains('-') && body.len() == 12 && body.chars().all(|c| c.is_ascii_hexdigit()) {
+            return format!("CLOUD-{}-{}-{}", &body[0..4], &body[4..8], &body[8..12]);
+        }
+    }
+    flat
+}
+
+/// `true` hanya bila kode sudah berbentuk token Cloud yang bisa diterbitkan server.
+pub fn valid_cloud_code(raw: &str) -> bool {
+    let c = normalize_cloud_code(raw);
+    let mut parts = c.split('-');
+    if parts.next() != Some("CLOUD") {
+        return false;
+    }
+    let sisa: Vec<&str> = parts.collect();
+    sisa.len() == 3
+        && sisa
+            .iter()
+            .all(|p| p.len() == 4 && p.chars().all(|x| matches!(x, '0'..='9' | 'A'..='F')))
+}
+
+/// Pesan seragam (bahasa awam) saat token lolos format tetapi tidak terdaftar di
+/// Server Pusat — dipakai jalur verifikasi maupun saat kode sudah pernah ditolak.
+fn token_tidak_dikenal() -> AppError {
+    AppError::Business(format!(
+        "Token Cloud tidak dikenali. Pastikan admin sudah menerbitkan langganan Cloud untuk sekolah ini, \
+         lalu salin token dengan benar (bentuknya {}).",
+        CLOUD_CODE_LAYOUT
+    ))
+}
 
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -66,6 +116,10 @@ struct Persisted {
     session: Option<Session>,
     /// Salinan status langganan terakhir agar tampilan benar walau offline.
     subscription: Option<Value>,
+    /// Token Cloud yang sudah pernah ditolak Server Pusat. Daftar ini mencegah
+    /// percobaan berulang pada kode yang sama mendaftarkan akun baru di server.
+    #[serde(default)]
+    rejected_codes: Vec<String>,
 }
 
 pub struct Cloud {
@@ -496,20 +550,24 @@ impl Cloud {
         (format!("{local}@cloud.medicalpro.id"), password)
     }
 
-    /// Masuk ke akun cloud; bila akun belum ada, daftar sekali (auto-confirm aktif).
+    /// Masuk ke akun cloud. Pendaftaran akun baru **kecuali** (`allow_sign_up`),
+    /// dan hanya dipakai pada kondisi yang memang membutuhkannya.
     ///
     /// Rangkaian request dijaga sependek mungkin karena satu klik **Verifikasi**
     /// menunggu seluruh rangkaian ini:
     ///   * akun sudah ada  → 1 request auth,
     ///   * akun baru       → 2 request auth (signup sudah mengembalikan sesi),
+    ///   * kode asal-asalan → langsung ditolak tanpa request pendaftaran, supaya
+    ///     tidak menunggu lama dan tidak membuat akun sampah di Server Pusat,
     ///   * jaringan buruk  → berhenti di request pertama yang gagal; galat
     ///     timeout/tidak ada internet **tidak** diulang dengan request lain.
-    async fn sign_in_or_sign_up(&self, email: &str, password: &str) -> AppResult<()> {
+    async fn sign_in_or_sign_up(&self, email: &str, password: &str, allow_sign_up: bool) -> AppResult<()> {
         match self.sign_in(email, password).await {
             Ok(_) => Ok(()),
             // Server menjawab kombinasi email+password tidak cocok. Karena kredensial
-            // diturunkan dari kode lisensi, artinya akun cloud belum pernah dibuat.
-            Err(AppError::Unauthorized(_) | AppError::Business(_)) => {
+            // diturunkan dari kode lisensi, artinya akun cloud untuk kode itu belum
+            // pernah dibuat.
+            Err(AppError::Unauthorized(_) | AppError::Business(_)) if allow_sign_up => {
                 self.sign_up(email, password).await.map(|_| ()).map_err(|e| match e {
                     // Jaringan bisa putus di antara dua request: teruskan apa adanya
                     // supaya pesan "periksa koneksi" tidak berubah jadi "token salah".
@@ -519,9 +577,46 @@ impl Cloud {
                     ),
                 })
             }
+            // Tidak boleh mendaftar: hentikan di sini, jangan buang waktu & kuota.
+            Err(AppError::Unauthorized(_) | AppError::Business(_)) => Err(AppError::Business(format!(
+                "Token Cloud tidak dikenali. Periksa kembali token dari admin (bentuknya {}).",
+                CLOUD_CODE_LAYOUT
+            ))),
             // Timeout / tidak ada internet: langsung gagal cepat, tanpa request ulang.
             Err(e) => Err(e),
         }
+    }
+
+    /// Apakah perangkat ini boleh membuat akun cloud baru untuk `email`?
+    ///
+    /// Pendaftaran hanya dibuka untuk kunci yang memang belum punya akun **dan**
+    /// perangkat belum terhubung ke akun cloud lain. Dengan begitu salah ketik
+    /// token pada perangkat yang sudah berlangganan tidak menghasilkan akun baru
+    /// di Server Pusat, dan proses verifikasi gagal cepat.
+    fn may_create_account(&self, email: &str) -> bool {
+        match self.email() {
+            Some(milik) => milik.eq_ignore_ascii_case(email),
+            None => true,
+        }
+    }
+
+    /// Apakah token ini sudah pernah ditolak server pada perangkat ini?
+    fn was_rejected(&self, code: &str) -> bool {
+        lock(&self.state).rejected_codes.iter().any(|c| c == code)
+    }
+
+    /// Mencatat token yang ditolak server (maksimal 10 terakhir) supaya percobaan
+    /// berikutnya tidak lagi menembak pendaftaran akun.
+    fn remember_rejected(&self, code: &str) -> AppResult<()> {
+        let mut st = lock(&self.state);
+        st.rejected_codes.retain(|c| c != code);
+        st.rejected_codes.push(code.to_string());
+        if st.rejected_codes.len() > 10 {
+            st.rejected_codes.remove(0);
+        }
+        let clone = st.clone();
+        drop(st);
+        self.save(&clone)
     }
 
     /// **Memverifikasi token Cloud** dari perangkat Akun Pusat (Host).
@@ -534,19 +629,65 @@ impl Cloud {
     /// Fungsi ini **tidak** mengubah masa aktif: durasi dan paket hanya bisa
     /// ditetapkan admin lewat halaman penerbitan lisensi Cloud.
     pub async fn verify_code(&self, v: CloudVerify<'_>) -> AppResult<Value> {
-        let (email, password) = Self::derived_credentials("host", v.code);
-        self.sign_in_or_sign_up(&email, &password).await?;
+        // 1) Format diperiksa lebih dulu, tanpa satu pun panggilan HTTP: ketikan yang
+        //    jelas bukan token Cloud tidak boleh membuat pengguna menunggu jaringan.
+        //    Bentuk resminya berasal dari RPC `admin_grant_cloud_license`.
+        let kode = normalize_cloud_code(v.code);
+        if !valid_cloud_code(&kode) {
+            return biz(format!(
+                "Kode Cloud tidak valid. Bentuk token dari admin adalah {}.",
+                CLOUD_CODE_LAYOUT
+            ));
+        }
+        // 2) Seluruh rangkaian (login, klaim, baca status) dibatasi 15 detik supaya
+        //    spinner tidak mungkin berputar tanpa henti.
+        match tokio::time::timeout(
+            VERIFY_TOTAL,
+            self.verify_code_inner(&kode, &v),
+        )
+        .await
+        {
+            Ok(hasil) => hasil,
+            Err(_) => biz(format!(
+                "Verifikasi token Cloud melebihi {} detik. Periksa koneksi internet perangkat, lalu coba lagi.",
+                VERIFY_TOTAL.as_secs()
+            )),
+        }
+    }
+
+    /// Isi `verify_code` tanpa batas waktu: login → klaim kode → status langganan.
+    async fn verify_code_inner(&self, kode: &str, v: &CloudVerify<'_>) -> AppResult<Value> {
+        // Kode yang sudah pernah ditolak server tidak diulang: tidak ada request
+        // pendaftaran, dan pengguna langsung mendapat jawaban.
+        if self.was_rejected(kode) {
+            return Err(token_tidak_dikenal());
+        }
+        let (email, password) = Self::derived_credentials("host", kode);
+        // Akun cloud baru hanya dibuat bila perangkat belum terhubung ke akun lain,
+        // sehingga salah ketik token tidak menghasilkan akun sampah di server.
+        let boleh_daftar = self.may_create_account(&email);
+        if let Err(galat) = self.sign_in_or_sign_up(&email, &password, boleh_daftar).await {
+            // Kompatibilitas versi lama: token dulu dipakai apa adanya, jadi akun yang
+            // sudah terlanjur terdaftar bisa memakai bentuk aslinya (mis. huruf kecil
+            // atau berspasi). Coba sekali, tanpa mendaftar, supaya pengguna lama tidak
+            // terkunci hanya karena tokennya kini dirapikan.
+            let asli = v.code.trim();
+            let (email_lama, password_lama) = Self::derived_credentials("host", asli);
+            if asli == kode || asli.is_empty() || email_lama == email {
+                return Err(galat);
+            }
+            self.sign_in_or_sign_up(&email_lama, &password_lama, false).await?;
+        }
         // `redeem_code` sudah mengembalikan status langganan terbaru (termasuk masa
         // tenggang) dan menyimpannya lokal — tidak ada panggilan `cloud_subscription`
         // kedua di sini.
-        let Some(sub) = self
-            .redeem_code(v.code, v.offline_license_id, v.school_name, v.username)
-            .await?
-        else {
-            return biz(
-                "Token Cloud tidak dikenali. Pastikan admin sudah menerbitkan langganan Cloud untuk sekolah ini, \
-                 lalu salin token dengan benar.",
-            );
+        let Some(sub) = self.redeem_code(kode, v.offline_license_id, v.school_name, v.username).await? else {
+            // Kode lolos format tetapi tidak terdaftar: catat kode ini, lalu lepaskan
+            // sesi yang mungkin baru terbentuk agar perangkat tidak tertahan pada akun
+            // yang salah dan percobaan berikutnya tidak mendaftar lagi.
+            let _ = self.remember_rejected(kode);
+            let _ = self.forget();
+            return Err(token_tidak_dikenal());
         };
         Ok(sub)
     }
@@ -555,7 +696,8 @@ impl Cloud {
     /// tanpa form email: identitas cloud diturunkan dari token tersebut.
     pub async fn claim_with_token(&self, token: &str, device_name: &str, platform: &str) -> AppResult<Value> {
         let (email, password) = Self::derived_credentials("client", token);
-        self.sign_in_or_sign_up(&email, &password).await?;
+        let boleh_daftar = self.may_create_account(&email);
+        self.sign_in_or_sign_up(&email, &password, boleh_daftar).await?;
         self.pair_claim(token, device_name, platform).await
     }
 
@@ -693,6 +835,22 @@ mod tests {
         let d = std::env::temp_dir().join(format!("medpro-cloud-{}", crate::utils::random_token()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn format_token_cloud_sesuai_rpc() {
+        // Bentuk yang diterbitkan `public.cloud_token_baru()`.
+        assert!(valid_cloud_code("CLOUD-FC39-AEBF-85F1"));
+        // Huruf kecil, spasi, dan tempelan tanpa tanda hubung tetap diterima.
+        assert!(valid_cloud_code("cloud-fc39-aebf-85f1"));
+        assert!(valid_cloud_code(" CLOUD FC39 AEBF 85F1 "));
+        assert_eq!(normalize_cloud_code("cloudfc39aebf85f1"), "CLOUD-FC39-AEBF-85F1");
+        // Yang tidak pernah diterbitkan server ditolak tanpa menyentuh jaringan.
+        assert!(!valid_cloud_code(""));
+        assert!(!valid_cloud_code("CLOUD-FC39-AEBF"));
+        assert!(!valid_cloud_code("CLOUD-FC39-AEBF-85F1-0000"));
+        assert!(!valid_cloud_code("CLOUD-ZZZZ-AEBF-85F1"));
+        assert!(!valid_cloud_code("ADMIN:CLOUD-FC39-AEBF-85F1"));
     }
 
     #[test]

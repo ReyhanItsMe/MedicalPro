@@ -60,7 +60,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 local-ip-address = "0.6"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "macros"] }
 axum = { version = "0.8", features = ["ws"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "__rustls-aws-lc-rs"] }
+# TLS memakai fitur publik `rustls` (rustls-platform-verifier): memakai kepercayaan
+# sertifikat bawaan sistem, jadi jalan di Android maupun desktop tanpa flag internal.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 tokio-tungstenite = "0.30"
 futures-util = "0.3"
 

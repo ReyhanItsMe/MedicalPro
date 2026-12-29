@@ -36,6 +36,28 @@ if (typeof window !== 'undefined')
     if (e.key === 'Escape' && closeTopLayer()) e.preventDefault()
   })
 
+/**
+ * Status internet perangkat (`navigator.onLine`) beserta perubahan saat kabel/
+ * Wi-Fi/Data seluler hidup atau mati.
+ *
+ * Dipakai untuk mencegah tombol yang butuh internet (mis. verifikasi token Cloud)
+ * ditekan saat perangkat jelas sedang offline, sehingga spinner tidak berputar
+ * menunggu percobaan jaringan yang pasti gagal.
+ */
+export function useOnline(): boolean {
+  return useSyncExternalStore(
+    (f) => {
+      window.addEventListener('online', f)
+      window.addEventListener('offline', f)
+      return () => {
+        window.removeEventListener('online', f)
+        window.removeEventListener('offline', f)
+      }
+    },
+    () => (typeof navigator === 'undefined' ? true : navigator.onLine),
+  )
+}
+
 export function useNow(ms = 1000) {
   const [now, set] = useState(() => Date.now())
   useEffect(() => {

@@ -4,8 +4,11 @@ import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput } from '@/components/atoms/CustomInput'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
+import { CLOUD_CODE_HINT, isCloudCode, normalizeCloudCode } from '@/lib/cloudCode'
 import { errorMessage } from '@/lib/error'
 import { date } from '@/lib/format'
+import { useOnline } from '@/lib/hooks'
+import { withTimeout } from '@/lib/timeout'
 import { call } from '@/services/api'
 import { useApp } from '@/stores/app'
 import { toast } from '@/stores/ui'
@@ -23,6 +26,15 @@ const STATUS_TEXT = {
   NONE: 'Belum berlangganan',
 } as const
 
+/**
+ * Batas waktu tampilan (20 detik). Backend Rust sudah membatasi dirinya 15 detik,
+ * jadi angka ini hanya jaring pengaman terakhir: apa pun yang terjadi, spinner
+ * berhenti dan pengguna mendapat penjelasan.
+ */
+const UI_TIMEOUT_MS = 20_000
+const TIMEOUT_TEXT = 'Server Pusat tidak menjawab dalam 20 detik. Periksa koneksi internet, lalu coba lagi.'
+const OFFLINE_TEXT = 'Tidak ada koneksi internet. Sambungkan perangkat ke internet untuk memverifikasi kode Cloud.'
+
 export function CloudLicenseCard() {
   const status = useApp((s) => s.status)
   const setStatus = useApp((s) => s.setStatus)
@@ -32,13 +44,18 @@ export function CloudLicenseCard() {
   const state = (status?.cloud_state ?? cloud?.status ?? 'NONE') as keyof typeof STATUS_TEXT
   const [busy, setBusy] = useState<string | null>(null)
   const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState<string | null>(null)
+  // Status internet perangkat: tombol verifikasi dimatikan saat jelas offline.
+  const online = useOnline()
   // Baris antrean yang berhenti dicoba otomatis (perlu kirim ulang manual).
   const failed = status?.sync_failed ?? 0
 
   const run = async (key: string, cmd: string, args: object, ok: string) => {
     setBusy(key)
     try {
-      const next = await call<AppStatus>(cmd, args)
+      // `withTimeout` menjaga spinner: IPC/WebView yang tidak membalas tidak boleh
+      // membuat tombol berputar selamanya.
+      const next = await withTimeout(call<AppStatus>(cmd, args), UI_TIMEOUT_MS, TIMEOUT_TEXT)
       // Rust membalas status aplikasi lengkap (termasuk `mode`), jadi tidak ada
       // panggilan `app.status` tambahan sebelum spinner dimatikan.
       if (next && typeof next === 'object' && 'mode' in next) await setStatus(next)
@@ -146,31 +163,59 @@ export function CloudLicenseCard() {
             className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end"
             onSubmit={(e) => {
               e.preventDefault()
-              void run('verify', 'cloud.activate', { code }, 'Token Cloud berhasil diverifikasi')
+              // Ditolak di perangkat lebih dulu: tidak ada panggilan jaringan untuk
+              // ketikan yang jelas bukan token Cloud.
+              const kode = normalizeCloudCode(code)
+              if (!isCloudCode(kode)) {
+                setCodeError(`Format token Cloud: ${CLOUD_CODE_HINT}`)
+                toast('error', 'Kode Cloud tidak valid')
+                return
+              }
+              setCodeError(null)
+              setCode(kode)
+              void run('verify', 'cloud.activate', { code: kode }, 'Token Cloud berhasil diverifikasi')
             }}
           >
             <CustomInput
               label="Token / Kode Cloud"
-              placeholder="CLOUD-XXXX-XXXX-XXXX"
+              placeholder={CLOUD_CODE_HINT}
               value={code}
-              onChange={setCode}
+              onChange={(v) => {
+                setCode(v)
+                if (codeError) setCodeError(null)
+              }}
+              error={codeError ?? undefined}
               icon={KeyRound}
               mono
+              disabled={!online}
               required
             />
-            <Button type="submit" variant="primary" loading={busy === 'verify'} className="h-11">
+            <Button
+              type="submit"
+              variant="primary"
+              loading={busy === 'verify'}
+              disabled={!online}
+              className="h-11"
+            >
               Verifikasi
             </Button>
           </form>
+          {!online && (
+            <p role="status" className="rounded-md bg-warning-soft px-3 py-2 text-caption font-semibold text-warning">
+              {OFFLINE_TEXT}
+            </p>
+          )}
           <p className="text-caption font-normal text-text-muted">
-            Tempel <strong>token Cloud</strong> yang diberikan admin. Aplikasi langsung memeriksa nama sekolah, masa aktif,
-            dan sisa harinya ke Server Pusat — paket dan durasi diatur admin, jadi tidak perlu dipilih di sini.
+            Tempel <strong>token Cloud</strong> yang diberikan admin (bentuknya {CLOUD_CODE_HINT}). Aplikasi langsung
+            memeriksa nama sekolah, masa aktif, dan sisa harinya ke Server Pusat — paket dan durasi diatur admin, jadi
+            tidak perlu dipilih di sini.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
               variant="secondary"
               icon={RefreshCw}
               loading={busy === 'refresh'}
+              disabled={!online}
               onClick={() => void run('refresh', 'cloud.refresh', {}, 'Status langganan diperbarui')}
             >
               Perbarui Status Langganan

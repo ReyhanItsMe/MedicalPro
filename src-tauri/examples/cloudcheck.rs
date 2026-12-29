@@ -23,7 +23,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sid = cloud.rpc("create_school", serde_json::json!({ "p_name": school, "p_level": "SMK" })).await?;
     println!("2. create_school: {sid}");
 
-    let code = format!("CLOUD-RS-{}", std::process::id());
+    // Token harus berbentuk seperti yang diterbitkan `admin_grant_cloud_license`
+    // (`CLOUD-XXXX-XXXX-XXXX`, hex kapital), karena `verify_code` memvalidasinya.
+    let hex = medicalpro_lib::utils::random_token().to_uppercase();
+    let code = format!("CLOUD-{}-{}-{}", &hex[0..4], &hex[4..8], &hex[8..12]);
     let terbit = cloud
         .rpc(
             "cloud_activate_license",
