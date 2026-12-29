@@ -335,6 +335,20 @@ impl Cloud {
 
     // ---- Identitas cloud tanpa login email --------------------------------
 
+    /// Argumen aktivasi cloud dari Host (dibundel supaya tanda tangan fungsi
+    /// tetap ringkas dan mudah dibaca).
+    pub struct HostActivate<'a> {
+        pub code: &'a str,
+        pub offline_license_id: &'a str,
+        pub username: &'a str,
+        pub school_name: &'a str,
+        pub level: &'a str,
+        pub academic_year: &'a str,
+        pub plan: &'a str,
+        pub days: i64,
+    }
+
+
     /// Menurunkan kredensial cloud secara **deterministik** dari kode lisensi
     /// cloud (Host) atau token QR Pairing (Client).
     ///
@@ -366,39 +380,37 @@ impl Cloud {
     /// Langkah: turunkan identitas → masuk/daftar → pastikan sekolah ada di
     /// cloud (`create_school` bila belum) → aktifkan lisensi lewat RPC yang juga
     /// memverifikasi nama sekolah, username, dan ID lisensi offline.
-    pub async fn host_activate(
-        &self,
-        code: &str,
-        offline_license_id: &str,
-        username: &str,
-        school_name: &str,
-        level: &str,
-        academic_year: &str,
-        plan: &str,
-        days: i64,
-    ) -> AppResult<Value> {
-        let (email, password) = Self::derived_credentials("host", code);
+    pub async fn host_activate(&self, a: HostActivate<'_>) -> AppResult<Value> {
+        let (email, password) = Self::derived_credentials("host", a.code);
         self.sign_in_or_sign_up(&email, &password).await?;
 
         // Verifikasi ke server: kode lisensi harus benar-benar terdaftar
         // (cloud_licenses / licenses). Bila terdaftar, akun turunan langsung
         // menjadi anggota sekolah tersebut — bukan membuat sekolah baru.
-        if !self.redeem_code(code, offline_license_id, school_name, username).await? {
+        if !self.redeem_code(a.code, a.offline_license_id, a.school_name, a.username).await? {
             // Kode belum ada di cloud: daftarkan sekolah baru dari data lokal
             // (jalur aktivasi pertama), lalu server tetap memverifikasi kode.
             self.rpc(
                 "create_school",
                 json!({
-                    "p_name": school_name.trim(),
-                    "p_level": level.trim(),
+                    "p_name": a.school_name.trim(),
+                    "p_level": a.level.trim(),
                     "p_city": Value::Null,
                     "p_advisor": Value::Null,
-                    "p_academic_year": academic_year.trim(),
+                    "p_academic_year": a.academic_year.trim(),
                 }),
             )
             .await?;
         }
-        self.activate(code, offline_license_id, username, school_name, plan, days).await
+        self.activate(
+            a.code,
+            a.offline_license_id,
+            a.username,
+            a.school_name,
+            a.plan,
+            a.days,
+        )
+        .await
     }
 
     /// Client menukar **token QR Pairing Cloud** menjadi keanggotaan sekolah,

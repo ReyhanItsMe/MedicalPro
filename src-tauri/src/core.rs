@@ -535,7 +535,16 @@ impl Core {
         let year = acc["academic_year"].as_str().unwrap_or("2026/2027").to_string();
         let sub = self
             .cloud
-            .host_activate(&code, &offline_id, &username, &school_name, &level, &year, &plan, days)
+            .host_activate(crate::cloud::HostActivate {
+                code: &code,
+                offline_license_id: &offline_id,
+                username: &username,
+                school_name: &school_name,
+                level: &level,
+                academic_year: &year,
+                plan: &plan,
+                days,
+            })
             .await?;
         self.cache_cloud(&sub);
         self.save_device(|d| d.cloud = true)?;
