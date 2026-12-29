@@ -128,9 +128,11 @@ export function NetworkPanel() {
               icon={status.connected ? Wifi : WifiOff}
               title={status.connected ? 'Terhubung ke Akun Pusat' : 'Koneksi ke Akun Pusat terputus'}
             >
-              <p className="tnum font-mono text-caption select-all">
-                {status.remote.school_name} ({status.remote.ip}:{status.remote.port}@{status.remote.username})
-              </p>
+              <div className="min-w-0">
+                <p className="tnum overflow-x-auto whitespace-nowrap font-mono text-caption select-all">
+                  {status.remote.school_name} ({status.remote.ip}:{status.remote.port}@{status.remote.username})
+                </p>
+              </div>
             </AlertBanner>
 
             <div className="grid gap-2">

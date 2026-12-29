@@ -174,6 +174,14 @@ export interface Volunteer {
   notes: string | null
   schedules: Schedule[]
 }
+/** Baris ringkas `volunteer.list` yang dipakai untuk menautkan data siswa ↔ relawan. */
+export interface VolunteerLink {
+  id: Id
+  patient_id: Id | null
+  full_name: string
+  is_active: 0 | 1
+}
+
 export interface VolunteerDetail {
   volunteer: Volunteer
   schedules: Schedule[]

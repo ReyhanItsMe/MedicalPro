@@ -31,7 +31,7 @@ import { call } from '@/services/api'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { ask, openTreatment, scanQr, toast } from '@/stores/ui'
-import type { Patient, PatientDetail, SchoolClass, Treatment } from '@/types'
+import type { Patient, PatientDetail, SchoolClass, Treatment, VolunteerLink } from '@/types'
 
 type Tab = 'resting' | 'history' | 'patients'
 const EMPTY_CLASSES: SchoolClass[] = []
@@ -65,6 +65,8 @@ export function PatientsPage() {
     tab === 'patients',
   )
   const detail = useQuery<PatientDetail>('patient.detail', { id: detailId }, detailId !== null)
+  // Data siswa dipakai ulang untuk pendaftaran relawan (tanpa input ulang dari nol).
+  const volunteers = useQuery<VolunteerLink[]>('volunteer.list', {}, detailId !== null)
 
   const scanPatient = async () => {
     const found = await scanQr('Scan QR Kartu Pelajar', 'Jika belum terdaftar, profil pasien akan dibuka otomatis.')
@@ -102,6 +104,21 @@ export function PatientsPage() {
       danger: true,
     })
     if (ok) await run('treatment.delete', { id: t.id }, 'Kunjungan dihapus & stok dikembalikan')
+  }
+
+  const volunteerOf = (patientId: number) => (volunteers.data ?? []).find((v) => v.patient_id === patientId)
+
+  /** Daftarkan siswa ini sebagai relawan memakai data yang sudah ada (nama & QR). */
+  const addAsVolunteer = async () => {
+    const p = detail.data?.patient
+    if (!p) return
+    const ok = await ask({
+      title: `Daftarkan ${p.full_name} sebagai relawan?`,
+      text: 'Nama dan QR kartu pelajar langsung dipakai. Kontak WhatsApp, jabatan, dan jadwal jaga bisa dilengkapi di halaman Jaga & Presensi.',
+      action: 'Daftarkan',
+    })
+    if (!ok) return
+    await run('volunteer.save', { patient_id: p.id }, `${p.full_name} terdaftar sebagai relawan`)
   }
 
   const savePatient = async () => {
@@ -604,6 +621,13 @@ export function PatientsPage() {
         footer={
           detail.data && (
             <>
+              {volunteerOf(detail.data.patient.id) ? (
+                <Badge tone="success">Relawan aktif</Badge>
+              ) : (
+                <Button variant="secondary" icon={UserPlus} onClick={() => void addAsVolunteer()}>
+                  Jadi Relawan
+                </Button>
+              )}
               <Button variant="secondary" icon={QrCode} onClick={() => setQrView(detail.data!.patient)}>
                 QR Sementara
               </Button>

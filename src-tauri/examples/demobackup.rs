@@ -11,7 +11,7 @@
 //! jadwal jaga, presensi (hadir/terlambat/alpha), sanksi, kas masuk/keluar, dan
 //! aset medis.
 
-use std::{fs, path::PathBuf};
+use std::fs;
 
 use rusqlite::{params, Connection};
 

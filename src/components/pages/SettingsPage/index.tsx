@@ -382,7 +382,7 @@ export function SettingsPage() {
                 </div>
                 <div>
                   <dt className="text-caption text-text-secondary">ID &amp; Tanggal Terbit</dt>
-                  <dd className="tnum font-mono text-caption">
+                  <dd className="tnum min-w-0 overflow-x-auto whitespace-nowrap font-mono text-caption">
                     {license.id ?? '-'} · {license.issued_at ?? '-'}
                   </dd>
                 </div>
@@ -649,9 +649,9 @@ export function SettingsPage() {
                         key={s.id}
                         className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-bg-subtle p-3"
                       >
-                        <div>
-                          <p className="font-semibold">{s.device_name}</p>
-                          <p className="tnum font-mono text-caption text-text-secondary">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-semibold">{s.device_name}</p>
+                          <p className="tnum overflow-x-auto whitespace-nowrap font-mono text-caption text-text-secondary">
                             {s.ip_address} · Aktif {dateTime(s.last_seen_at)}
                           </p>
                         </div>
@@ -813,8 +813,8 @@ export function SettingsPage() {
                 <dd className="tnum font-semibold">{APP_VERSION}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-text-secondary">Application ID</dt>
-                <dd className="font-mono text-caption select-text">{APP_ID}</dd>
+                <dt className="shrink-0 text-text-secondary">Application ID</dt>
+                <dd className="min-w-0 overflow-x-auto whitespace-nowrap font-mono text-caption select-text">{APP_ID}</dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-text-secondary">Mode perangkat</dt>

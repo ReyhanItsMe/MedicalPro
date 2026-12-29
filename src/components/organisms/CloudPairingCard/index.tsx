@@ -89,7 +89,7 @@ export function CloudPairingCard() {
           </div>
           <div className="grid gap-2">
             <Badge tone="success">Siap dipindai (24 jam)</Badge>
-            <p className="break-all rounded-md bg-bg-subtle px-3 py-2 font-mono text-caption select-all">{token}</p>
+            <p className="min-w-0 overflow-x-auto whitespace-nowrap rounded-md bg-bg-subtle px-3 py-2 font-mono text-caption select-all">{token}</p>
             {expires && <p className="tnum text-caption text-text-muted">Berlaku sampai {dateTime(expires.replace('T', ' ').slice(0, 19))}</p>}
             <Button variant="secondary" size="sm" icon={RefreshCw} loading={busy === 'pair'} onClick={() => void pair(true)} className="w-fit">
               Rotasi QR (HP hilang / anggota keluar)
