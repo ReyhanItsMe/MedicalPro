@@ -57,7 +57,8 @@ pub fn unpack(archive: &Path, stage: &Path) -> AppResult<()> {
     }
     for i in 0..z.len() {
         let mut f = z.by_index(i)?;
-        let name = f.name().to_string();
+        // zip 9: `name()` mengembalikan Result<Cow<str>, ZipError>.
+        let name = f.name().map_err(|_| bad())?.to_string();
         let dest = match name.strip_prefix("photos/") {
             Some(p) if is_safe_name(p) => stage.join("photos").join(p),
             None if name == DB_NAME => stage.join(DB_NAME),

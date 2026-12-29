@@ -3,11 +3,11 @@ pub mod image;
 pub mod ip;
 
 use argon2::{
-    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Argon2,
 };
 use chrono::{Local, NaiveDate, NaiveDateTime};
-use rand::RngCore;
+use rand::Rng;
 use sha2::{Digest, Sha256};
 
 use crate::error::{biz, AppError, AppResult};
@@ -44,9 +44,9 @@ pub fn hash_password(pw: &str) -> AppResult<String> {
     if pw.chars().count() < 6 {
         return biz("Password minimal 6 karakter");
     }
-    let salt = SaltString::generate(&mut OsRng);
+    // argon2 0.6: salt acak dibangkitkan internal (fitur `getrandom`).
     Argon2::default()
-        .hash_password(pw.as_bytes(), &salt)
+        .hash_password(pw.as_bytes())
         .map(|h| h.to_string())
         .map_err(|e| AppError::Internal(e.to_string()))
 }
