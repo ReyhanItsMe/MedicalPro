@@ -8,7 +8,13 @@ Dokumen ini adalah kontrak aturan teknis dan alur kerja untuk setiap AI coding a
 
 - **Produk**: **MedicalPro** — aplikasi manajemen UKS sekolah mandiri (terpisah dari sistem sekolah).
 - **Platform**: **Tauri v2** lintas platform: **Windows** (`.msi`/`.exe`), **Linux** (`.AppImage`/`.deb`), dan **Android** (**1 APK universal** berisi 32-bit `armeabi-v7a` + 64-bit `arm64-v8a`).
-- **Arsitektur Data**: **100% Local-First** (SQLite + foto lokal terkompresi di perangkat). Tidak ada cloud server dan tidak boleh menambahkan ketergantungan API eksternal berbayar.
+- **Arsitektur Data**: **Local-First** (SQLite + foto lokal terkompresi di perangkat) sebagai sumber utama.
+  **Akses Online (cloud) bersifat opsional**: perangkat client dapat login email sekolah lalu
+  membaca/menulis pasien & kunjungan langsung ke Supabase tanpa Akun Pusat. Tidak boleh menambahkan
+  ketergantungan API eksternal berbayar.
+- **Dua jalur client** (jangan dicampur): (a) **LAN** — QR Pairing ke Akun Pusat, tanpa internet;
+  (b) **Cloud** — `src/services/cloud.ts` + `src/stores/cloud.ts` + `pages/CloudPage`, butuh internet.
+  Jalur cloud hanya memakai kunci *publishable* di klien; izin ditegakkan RLS Supabase.
 - **Model Akses**: Pengurus tepercaya (ketua, wakil, bendahara) memegang akses penuh. **Jangan tambahkan sistem RBAC/role bertingkat yang rumit.** Cukup gunakan dua mode koneksi: **Akun Pusat (Host)** dan **Perangkat Terhubung (Client)**.
 - **Build & Rilis**: Otomatis melalui **GitHub Actions** (tag rilis `v*.*.*` atau `workflow_dispatch`).
 
@@ -99,7 +105,16 @@ medicalpro/
 4. **Izin Perangkat**: izin kamera diminta di awal lewat `src/services/permissions.ts`
    (dipanggil `AppShellTemplate`), dan statusnya dapat diperiksa di Pengaturan → Perangkat.
    Jangan memanggil plugin barcode-scanner langsung tanpa melewati helper tersebut.
-5. **Kompatibilitas Backup & Foto**:
+5. **Akses Online (Cloud)**:
+   - Klien cloud ada di `src/services/cloud.ts` (fetch biasa, tanpa SDK) dan hanya boleh memakai
+     kunci publishable `sb_publishable_...`; jangan pernah menulis `service_role`/`sb_secret_...` di repo.
+   - Alur wajib: `signIn/signUp` → `client_bootstrap` → (bila belum ada sekolah) `create_school`
+     atau `join_school_with_code` → `register_device` → baca/tulis `patients` & `treatments` sesuai RLS.
+   - `device_name` + platform boleh sama antar akun; identitas perangkat unik pada
+     `(school_id, device_name, user_id)` — jangan mengembalikan constraint lama.
+   - CSP `connect-src` di `src-tauri/tauri.conf.json` wajib memuat domain Supabase bila menambah
+     endpoint baru.
+6. **Kompatibilitas Backup & Foto**:
    - Kompres foto barang yang diunggah (maks lebar `1024px`, format JPEG/WebP) sebelum disimpan ke folder aplikasi lokal.
    - Setiap perubahan skema database baru **wajib** menyertakan migrasi yang tidak merusak file restore backup lama (`.zip` / `.medpro-backup`).
   Migrasi ditambahkan sebagai entri baru pada `MIGRATIONS` di `src-tauri/src/db/mod.rs` (contoh: `schema_v2.sql`

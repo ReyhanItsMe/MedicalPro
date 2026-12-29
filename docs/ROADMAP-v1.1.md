@@ -65,3 +65,13 @@ tanda vital & rujukan pada `treatments`, `treatment_handlers`, kolom profil `vol
       (`https://…supabase.co` + `wss://…supabase.co`) sebagai persiapan sinkronisasi cloud.
 - [x] Skema cloud Supabase (31 tabel, RLS, storage, RPC) masuk repo di `supabase/`.
 
+## Tambahan v1.7.0 — Akses Online (cloud) dari aplikasi client
+
+- Halaman **Akses Online** di dalam APK (`src/components/pages/CloudPage`): login email sekolah,
+  gabung pakai kode lisensi, daftarkan sekolah, ringkasan, tambah pasien & kunjungan, daftar perangkat.
+- `src/services/cloud.ts` — klien Supabase berbasis `fetch` (kunci publishable, sesi disimpan lokal,
+  refresh token otomatis, pesan galat berbahasa Indonesia).
+- `src/stores/cloud.ts` — status sesi/sekolah + aksi; perangkat mendaftar sendiri sekali per sesi.
+- Pintu masuk: layar awal onboarding, layar *Hubungkan ke Host*, dan Pengaturan → Jaringan.
+- Perangkat client **tidak** butuh Akun Pusat lokal untuk mode ini (`status.mode === 'none'` + sesi cloud
+  langsung membuka layar Akses Online).

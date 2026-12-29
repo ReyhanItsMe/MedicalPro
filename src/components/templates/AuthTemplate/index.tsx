@@ -27,7 +27,7 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
 
         <div className="relative my-10 grid max-w-md gap-6">
           <h1 className="text-display text-white">
-            Pelayanan UKS cepat, rapi, dan 100% gratis tanpa server cloud.
+            Pelayanan UKS cepat dan rapi. Data tetap di perangkat sekolah, cloud hanya bila dibutuhkan.
           </h1>
           <div className="grid gap-4 text-white/90">
             <div className="flex items-start gap-3">
@@ -35,8 +35,8 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
                 <Icon as={ShieldCheck} size={18} />
               </span>
               <div>
-                <p className="font-semibold text-white">100% Local-First</p>
-                <p className="text-caption font-normal text-white/80">Data kesehatan siswa &amp; stok tersimpan aman di perangkat sekolah.</p>
+                <p className="font-semibold text-white">Local-First, cloud opsional</p>
+                <p className="text-caption font-normal text-white/80">Data kesehatan siswa &amp; stok tersimpan aman di perangkat sekolah; Akses Online dipakai bila perlu.</p>
               </div>
             </div>
             <div className="flex items-start gap-3">

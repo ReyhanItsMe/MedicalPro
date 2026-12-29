@@ -203,3 +203,21 @@ karena template-nya memakai ikon default Tauri.
   lisensi dan melakukan lintas periksa (tanpa build APK; APK dibangun workflow terpisah).
   Panduan: `docs/LISENSI.md`.
 - Status permintaan fitur ada di `docs/ROADMAP-v1.1.md` (termasuk tambahan v1.4).
+
+## Akses Online (Cloud) — v1.7.0
+
+Selain mode LAN (Host + Client lewat QR Pairing), aplikasi kini punya **mode cloud** untuk perangkat
+client yang tidak satu jaringan:
+
+| Langkah | Perangkat 1 (OWNER) | Perangkat 2+ (CLIENT) |
+| --- | --- | --- |
+| 1 | Layar awal → **Akses Online (Cloud)** → Daftar akun (email sekolah) | Sama: Daftar akun dengan email berbeda |
+| 2 | Tab **Daftarkan sekolah** → isi nama/tingkat/kota | Tab **Gabung pakai kode** → tempel kode lisensi |
+| 3 | Tab **Akun** → **Aktifkan kode lisensi** (SCHOOL/PMR) | Perangkat otomatis tercatat, masuk sebagai VOLUNTEER |
+| 4 | Tambah kelas, pasien, kunjungan dari tab yang tersedia | Bisa menambah pasien/kunjungan; panel lisensi tersembunyi |
+
+- Butuh internet; data lokal SQLite tidak terpengaruh.
+- Klien cloud: `src/services/cloud.ts`, state `src/stores/cloud.ts`, UI `src/components/pages/CloudPage`.
+- Hanya kunci `sb_publishable_...` yang dibundel; izin ditegakkan RLS Supabase (31 tabel).
+- Uji cepat tanpa aplikasi: `node --experimental-strip-types` pada skrip yang mengimpor
+  `src/services/cloud.ts` (lihat `supabase/README.md` bagian alur client).

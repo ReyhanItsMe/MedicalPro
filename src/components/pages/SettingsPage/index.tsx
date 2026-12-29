@@ -1,5 +1,6 @@
 import {
   Camera,
+  Cloud,
   DatabaseBackup,
   Download,
   Info,
@@ -34,14 +35,14 @@ import { call, restoreBackup, saveBackup } from '@/services/api'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { usePrefs } from '@/stores/prefs'
-import { ask, toast, useUi } from '@/stores/ui'
+import { ask, toast, useUi, openCloud } from '@/stores/ui'
 import type { PermissionState } from '@tauri-apps/api/core'
 import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, SettingsMap } from '@/types'
 
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.6.0'
+const APP_VERSION = '1.7.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 
@@ -577,6 +578,20 @@ export function SettingsPage() {
                 }
               >
                 Simpan
+              </Button>
+            </div>
+          </section>
+
+          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-h2">Akses Online (Cloud)</h2>
+                <p className="text-caption font-normal text-text-secondary">
+                  Buka data UKS lewat internet dari perangkat ini — tanpa Akun Pusat dan tanpa harus satu WiFi.
+                </p>
+              </div>
+              <Button variant="primary" icon={Cloud} onClick={openCloud}>
+                Buka Akses Online
               </Button>
             </div>
           </section>

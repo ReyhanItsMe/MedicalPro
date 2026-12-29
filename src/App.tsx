@@ -10,6 +10,7 @@ import { NetworkPanel } from '@/components/organisms/NetworkPanel'
 import { QrScannerOverlay } from '@/components/organisms/QrScannerOverlay'
 import { TreatmentForm } from '@/components/organisms/TreatmentForm'
 import { CashRabPage } from '@/components/pages/CashRabPage'
+import { CloudPage } from '@/components/pages/CloudPage'
 import { DashboardPage } from '@/components/pages/DashboardPage'
 import { DutyPage } from '@/components/pages/DutyPage'
 import { InventoryPage } from '@/components/pages/InventoryPage'
@@ -25,6 +26,7 @@ import { closeTopLayer } from '@/lib/hooks'
 import { call } from '@/services/api'
 import { run } from '@/services/query'
 import { startApp, useApp } from '@/stores/app'
+import { useCloud } from '@/stores/cloud'
 import { openTreatment, scanQr, toast, useUi, type Page } from '@/stores/ui'
 import type { AttendanceStatus, Patient } from '@/types'
 
@@ -55,6 +57,10 @@ export function App() {
   const fatal = useApp((s) => s.fatal)
   const refresh = useApp((s) => s.refresh)
   const page = useUi((s) => s.page)
+  const cloudOpen = useUi((s) => s.cloud)
+  const cloudSession = useCloud((s) => s.session)
+  // Perangkat client boleh memakai Akses Online tanpa Akun Pusat lokal sama sekali.
+  const showCloud = cloudOpen || (!!status && status.mode === 'none' && !!cloudSession)
 
   useEffect(() => startApp(), [])
 
@@ -121,9 +127,11 @@ export function App() {
         </div>
       )}
 
-      {status && !fatal && status.mode === 'none' && <OnboardingPage />}
+      {status && !fatal && showCloud && <CloudPage />}
 
-      {status && !fatal && status.mode !== 'none' && boot && (
+      {status && !fatal && !showCloud && status.mode === 'none' && <OnboardingPage />}
+
+      {status && !fatal && !showCloud && status.mode !== 'none' && boot && (
         <AppShellTemplate onQuickScan={() => void onQuickScan()}>
           <AnimatePresence mode="wait">
             <motion.div

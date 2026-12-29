@@ -1,4 +1,14 @@
-import { ArrowLeft, DatabaseBackup, KeyRound, Laptop, QrCode, Server, ShieldCheck, Wifi } from 'lucide-react'
+import {
+  ArrowLeft,
+  Cloud,
+  DatabaseBackup,
+  KeyRound,
+  Laptop,
+  QrCode,
+  Server,
+  ShieldCheck,
+  Wifi,
+} from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
@@ -10,7 +20,7 @@ import { useSfx } from '@/design-system/sound/useSfx'
 import { parsePairing } from '@/lib/format'
 import { call, restoreBackup } from '@/services/api'
 import { useApp } from '@/stores/app'
-import { scanQr, toast } from '@/stores/ui'
+import { openCloud, scanQr, toast } from '@/stores/ui'
 import type { AppStatus, LicenseStatus, SchoolLevel } from '@/types'
 
 type Step = 'choice' | 'login' | 'register' | 'connect'
@@ -264,6 +274,22 @@ export function OnboardingPage() {
               </div>
             </button>
 
+            <button
+              type="button"
+              onClick={openCloud}
+              className="flex items-start gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 text-left transition-colors hover:border-pmi-600 hover:bg-pmi-50/40"
+            >
+              <span className="grid size-10 shrink-0 place-items-center rounded-md bg-pmi-50 text-pmi-700">
+                <Cloud size={20} />
+              </span>
+              <div>
+                <p className="font-bold text-text-primary">Akses Online (Cloud)</p>
+                <p className="text-caption font-normal text-text-secondary">
+                  Masuk dengan email sekolah lewat internet. Tanpa Akun Pusat, tanpa satu WiFi — cocok untuk HP relawan di rumah.
+                </p>
+              </div>
+            </button>
+
             {!hasLocal && (
               <div className="border-t border-border-subtle pt-4">
                 <Button variant="ghost" icon={DatabaseBackup} loading={busy} onClick={() => void doRestore()} className="w-full">
@@ -465,6 +491,11 @@ export function OnboardingPage() {
             <Button type="submit" variant="primary" loading={busy} className="w-full">
               Hubungkan Sekarang
             </Button>
+            <div className="border-t border-border-subtle pt-4">
+              <Button variant="soft" icon={Cloud} onClick={openCloud} className="w-full">
+                Tidak satu jaringan? Pakai Akses Online (Cloud)
+              </Button>
+            </div>
           </form>
         )}
       </Shake>
