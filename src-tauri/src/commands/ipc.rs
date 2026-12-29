@@ -147,7 +147,8 @@ pub async fn restore_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppRe
         let mut buf: Vec<u8> = Vec::new();
         // Baca maksimal satu byte di atas batas agar berkas kebesaran bisa ditolak
         // tanpa menghabiskan memori perangkat.
-        src.by_ref()
+        // `by_ref` harus eksplisit dari `Read`: berkas plugin fs juga mengimplementasi `Write`.
+        std::io::Read::by_ref(&mut src)
             .take(MAX_FILE_BYTES as u64 + 1)
             .read_to_end(&mut buf)?;
         Ok(Some(buf))
