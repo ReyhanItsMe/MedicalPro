@@ -157,6 +157,11 @@ export function StatsPage() {
     [perDay],
   )
 
+  // Lebar chart harian mengikuti wadah nyata; di-scroll hanya bila titik hari
+  // benar-benar tidak muat (>= 26 px per hari).
+  const [dayBoxRef, dayBoxWidth] = useWidth<HTMLDivElement>()
+  const dayChartWidth = Math.max(dayBoxWidth || 0, 320, daySeries.length * 26)
+
   const markDoctor = async (patientId: number, name: string, note?: string) => {
     const res = await run('flag.save', { patient_id: patientId, kind: 'DOCTOR', note: note ?? 'Sering kembali ke UKS — sarankan periksa ke dokter' }, `Tanda periksa dokter dipasang: ${name}`)
     if (res) toast('info', 'Tindak lanjut dicatat', 'Tanda bisa dihapus setelah siswa berobat ke dokter.')
@@ -265,36 +270,40 @@ export function StatsPage() {
         <div className="grid gap-5">
           <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
             <p className="mb-2 text-h3">Kunjungan per Hari</p>
-            <HScroll hint={daySeries.length * 34 > 320 ? 'Geser ke samping untuk melihat hari lain' : 'Seluruh rentang tampil'}>
-              <div style={{ width: Math.max(320, daySeries.length * 34) }}>
-                <AreaChart width={Math.max(320, daySeries.length * 34)} height={230} data={daySeries} margin={{ top: 6, right: 12, bottom: 4, left: -20 }}>
-                  <defs>
-                    <linearGradient id="visitFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="var(--color-pmi-600)" stopOpacity={0.35} />
-                      <stop offset="100%" stopColor="var(--color-pmi-600)" stopOpacity={0.02} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-subtle)" vertical={false} />
-                  <XAxis
-                    dataKey="label"
-                    tickLine={false}
-                    axisLine={false}
-                    fontSize={11}
-                    minTickGap={12}
-                    interval={xInterval(daySeries.length, Math.max(320, daySeries.length * 34))}
-                    angle={daySeries.length > 14 ? -35 : 0}
-                    height={daySeries.length > 14 ? 44 : 24}
-                    textAnchor={daySeries.length > 14 ? 'end' : 'middle'}
-                  />
-                  <YAxis tickLine={false} axisLine={false} fontSize={11} allowDecimals={false} />
-                  <Tooltip
-                    labelFormatter={(_v, payload) => (payload?.[0]?.payload as { full?: string })?.full ?? ''}
-                    contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }}
-                  />
-                  <Area type="monotone" dataKey="count" name="Kunjungan" stroke="var(--color-pmi-600)" strokeWidth={2} fill="url(#visitFill)" />
-                </AreaChart>
-              </div>
-            </HScroll>
+            <div ref={dayBoxRef} className="w-full">
+              <HScroll
+                hint={dayBoxWidth > 0 && dayChartWidth > dayBoxWidth ? 'Geser ke samping untuk melihat hari lain' : 'Seluruh rentang tampil'}
+              >
+                <div style={{ width: dayChartWidth }}>
+                  <AreaChart width={dayChartWidth} height={230} data={daySeries} margin={{ top: 6, right: 12, bottom: 4, left: -20 }}>
+                    <defs>
+                      <linearGradient id="visitFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--color-pmi-600)" stopOpacity={0.35} />
+                        <stop offset="100%" stopColor="var(--color-pmi-600)" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-subtle)" vertical={false} />
+                    <XAxis
+                      dataKey="label"
+                      tickLine={false}
+                      axisLine={false}
+                      fontSize={11}
+                      minTickGap={12}
+                      interval={xInterval(daySeries.length, dayChartWidth)}
+                      angle={daySeries.length > 14 ? -35 : 0}
+                      height={daySeries.length > 14 ? 44 : 24}
+                      textAnchor={daySeries.length > 14 ? 'end' : 'middle'}
+                    />
+                    <YAxis tickLine={false} axisLine={false} fontSize={11} allowDecimals={false} />
+                    <Tooltip
+                      labelFormatter={(_v, payload) => (payload?.[0]?.payload as { full?: string })?.full ?? ''}
+                      contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }}
+                    />
+                    <Area type="monotone" dataKey="count" name="Kunjungan" stroke="var(--color-pmi-600)" strokeWidth={2} fill="url(#visitFill)" />
+                  </AreaChart>
+                </div>
+              </HScroll>
+            </div>
           </section>
 
           <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
