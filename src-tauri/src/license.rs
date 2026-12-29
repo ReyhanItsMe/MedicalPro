@@ -22,6 +22,27 @@ pub const EMBEDDED_PUBLIC_KEY: [u8; 32] = [
     0x71, 0x5e, 0x83, 0x30, 0x76, 0x3e, 0x26, 0x35,
 ];
 
+/// Menormalkan nama sekolah untuk perbandingan lisensi vs akun.
+///
+/// Langkah: trim → lowercase → rapikan spasi ganda → **buang tanda baca**
+/// (spasi, strip, titik, koma). Pembuangan tanda baca penting karena lisensi
+/// resmi memakai "SMK Al-Marwah Pamengpeuk" sedangkan akun sekolah sering
+/// ditulis "SMK Almarwah Pamengpeuk"; keduanya harus dianggap sama agar
+/// pengguna tidak terkunci dari lisensinya sendiri.
+pub fn normalize_school(name: &str) -> String {
+    name.trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+}
+
+/// `true` bila dua nama sekolah merujuk sekolah yang sama (setelah normalisasi).
+pub fn school_matches(a: &str, b: &str) -> bool {
+    let (na, nb) = (normalize_school(a), normalize_school(b));
+    !na.is_empty() && na == nb
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LicensePayload {
     pub school: String,
@@ -37,6 +58,9 @@ pub struct LicenseStatus {
     pub school: Option<String>,
     pub issued_at: Option<String>,
     pub id: Option<String>,
+    /// Alasan lisensi ditolak/tidak aktif (mis. nama sekolah tidak cocok).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl LicenseStatus {
@@ -47,6 +71,7 @@ impl LicenseStatus {
             school: None,
             issued_at: None,
             id: None,
+            reason: None,
         }
     }
 
@@ -57,6 +82,22 @@ impl LicenseStatus {
             school: Some(p.school),
             issued_at: Some(p.issued_at),
             id: Some(p.id),
+            reason: None,
+        }
+    }
+
+    /// Lisensi sah secara tanda tangan, tetapi nama sekolahnya tidak cocok
+    /// dengan Akun Pusat di perangkat ini.
+    pub fn school_mismatch(license_school: &str, account_school: &str) -> Self {
+        Self {
+            active: false,
+            tier: "NONE".to_string(),
+            school: Some(license_school.to_string()),
+            issued_at: None,
+            id: None,
+            reason: Some(format!(
+                "Lisensi ini diterbitkan untuk \"{license_school}\", sedangkan Akun Pusat di perangkat ini bernama \"{account_school}\"."
+            )),
         }
     }
 }
@@ -138,9 +179,27 @@ pub fn current_with_key(conn: &Connection, pub_bytes: &[u8; 32]) -> LicenseStatu
         return LicenseStatus::none();
     }
     match verify_with_key(&raw, &vk) {
-        Ok(p) => LicenseStatus::from_payload(p),
+        Ok(p) => {
+            // Signature sah, tetapi nama sekolah tetap harus cocok dengan Akun
+            // Pusat. Tanpa langkah ini lisensi sekolah lain bisa dipakai.
+            if let Some(acc) = account_school(conn) {
+                if !school_matches(&p.school, &acc) {
+                    return LicenseStatus::school_mismatch(&p.school, &acc);
+                }
+            }
+            LicenseStatus::from_payload(p)
+        }
         Err(_) => LicenseStatus::none(),
     }
+}
+
+/// Nama sekolah dari `school_account` (None bila akun belum dibuat).
+fn account_school(conn: &Connection) -> Option<String> {
+    crate::db::account::get(conn)
+        .ok()
+        .flatten()
+        .and_then(|a| a["school_name"].as_str().map(str::to_string))
+        .filter(|s| !s.trim().is_empty())
 }
 
 pub fn activate(conn: &Connection, key: &str) -> AppResult<LicenseStatus> {
@@ -154,6 +213,16 @@ pub fn activate_with_key(conn: &Connection, key: &str, pub_bytes: &[u8; 32]) -> 
         Ok(p) => p,
         Err(msg) => return biz(msg),
     };
+    // Lisensi harus milik sekolah yang sama dengan Akun Pusat di perangkat ini.
+    if let Some(acc) = account_school(conn) {
+        if !school_matches(&payload.school, &acc) {
+            return biz(format!(
+                "Lisensi ini untuk \"{}\" tetapi Akun Pusat di perangkat ini bernama \"{acc}\". \
+                 Aktifkan lisensi yang namanya sesuai; nama sekolah terkunci selama lisensi aktif.",
+                payload.school
+            ));
+        }
+    }
     settings::put(conn, LICENSE_SETTING_KEY, key.trim())?;
     Ok(LicenseStatus::from_payload(payload))
 }
@@ -308,6 +377,107 @@ mod tests {
         let tampered_status = current_with_key(&conn, &pub_bytes);
         assert!(!tampered_status.active);
         assert_eq!(tampered_status.tier, "NONE");
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Membuat DB sementara berisi Akun Pusat dengan nama sekolah tertentu.
+    fn db_with_account(school: &str) -> (std::path::PathBuf, Connection) {
+        let dir = std::env::temp_dir().join(format!("medpro-licacc-{}", crate::utils::random_token()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = crate::db::open(&dir.join("lic.db")).unwrap();
+        conn.execute(
+            "INSERT INTO school_account(id, school_name, school_level, username, password_hash, academic_year, created_at)
+             VALUES (1, ?1, 'SMK', 'demouks', 'x', '2026/2027', '2026-12-29T07:00:00')",
+            [school],
+        )
+        .unwrap();
+        (dir, conn)
+    }
+
+    #[test]
+    fn school_name_normalization_ignores_case_space_and_punctuation() {
+        assert!(school_matches("SMK Al-Marwah Pamengpeuk", "SMK Almarwah Pamengpeuk"));
+        assert!(school_matches("  smk   almarwah   pamengpeuk ", "SMK Almarwah Pamengpeuk"));
+        assert!(school_matches("SMK Negeri 1 Contoh", "smk negeri 1 contoh"));
+        // Sekolah berbeda tetap ditolak.
+        assert!(!school_matches("SMK Almarwah Pamengpeuk", "SMA Almarwah Pamengpeuk"));
+        assert!(!school_matches("", ""));
+    }
+
+    #[test]
+    fn activate_rejects_license_for_another_school() {
+        let sk = test_signing_key();
+        let pub_bytes = sk.verifying_key().to_bytes();
+        let (dir, conn) = db_with_account("SMK Almarwah Pamengpeuk");
+
+        let token = sign_payload(
+            &LicensePayload {
+                school: "SMA Harapan Bangsa".into(),
+                tier: "SCHOOL".into(),
+                issued_at: "2026-12-29".into(),
+                id: "lic_100".into(),
+            },
+            &sk,
+        );
+        let err = activate_with_key(&conn, &token, &pub_bytes).unwrap_err();
+        assert!(err.to_string().contains("Akun Pusat"), "err: {err}");
+        // Tidak tersimpan: status tetap tidak aktif.
+        assert!(!current_with_key(&conn, &pub_bytes).active);
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn activate_accepts_matching_school_written_differently() {
+        let sk = test_signing_key();
+        let pub_bytes = sk.verifying_key().to_bytes();
+        let (dir, conn) = db_with_account("SMK Almarwah Pamengpeuk");
+
+        let token = sign_payload(
+            &LicensePayload {
+                school: "SMK Al-Marwah Pamengpeuk".into(),
+                tier: "SCHOOL".into(),
+                issued_at: "2026-12-29".into(),
+                id: "lic_101".into(),
+            },
+            &sk,
+        );
+        let st = activate_with_key(&conn, &token, &pub_bytes).unwrap();
+        assert!(st.active);
+        assert_eq!(st.tier, "SCHOOL");
+        // Nama resmi yang tampil = nama pada lisensi.
+        assert_eq!(current_with_key(&conn, &pub_bytes).school.as_deref(), Some("SMK Al-Marwah Pamengpeuk"));
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn current_is_inactive_when_account_school_changed_after_activation() {
+        let sk = test_signing_key();
+        let pub_bytes = sk.verifying_key().to_bytes();
+        let (dir, conn) = db_with_account("SMK Almarwah Pamengpeuk");
+        let token = sign_payload(
+            &LicensePayload {
+                school: "SMK Almarwah Pamengpeuk".into(),
+                tier: "PMR".into(),
+                issued_at: "2026-12-29".into(),
+                id: "lic_102".into(),
+            },
+            &sk,
+        );
+        activate_with_key(&conn, &token, &pub_bytes).unwrap();
+        assert!(current_with_key(&conn, &pub_bytes).active);
+
+        // Menimpa nama sekolah langsung di DB (mis. lewat backup sekolah lain).
+        conn.execute("UPDATE school_account SET school_name = 'SMA Lain'", []).unwrap();
+        let st = current_with_key(&conn, &pub_bytes);
+        assert!(!st.active);
+        assert_eq!(st.tier, "NONE");
+        assert!(st.reason.unwrap_or_default().contains("SMA Lain"));
 
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);

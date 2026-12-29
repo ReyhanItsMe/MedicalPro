@@ -84,6 +84,33 @@ pub fn unpack(archive: &Path, stage: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// Membaca nama sekolah dari sebuah file database (dipakai sebelum menimpa data aktif).
+pub fn read_school_name(db_path: &Path) -> AppResult<String> {
+    let c = db::open(db_path)?;
+    let name: String = c.query_row("SELECT school_name FROM school_account", [], |r| r.get(0)).map_err(|_| {
+        AppError::Business("File backup tidak memuat Akun Pusat/nama sekolah".into())
+    })?;
+    if name.trim().is_empty() {
+        return biz("Nama sekolah di dalam backup kosong");
+    }
+    Ok(name)
+}
+
+/// Menolak restore bila lisensi aktif di perangkat ini diterbitkan untuk sekolah
+/// lain daripada sekolah di dalam file backup.
+pub fn ensure_same_school(active_license_school: Option<&str>, backup_school: &str) -> AppResult<()> {
+    let Some(lic) = active_license_school.filter(|s| !s.trim().is_empty()) else {
+        return Ok(());
+    };
+    if !crate::license::school_matches(lic, backup_school) {
+        return biz(format!(
+            "Backup ini milik \"{backup_school}\", sedangkan lisensi aktif di perangkat ini untuk \"{lic}\". \
+             Restore dibatalkan supaya data sekolah lain tidak menimpa data Anda."
+        ));
+    }
+    Ok(())
+}
+
 fn remove_db(dir: &Path) {
     for s in ["", "-wal", "-shm"] {
         let _ = fs::remove_file(dir.join(format!("{DB_NAME}{s}")));
@@ -114,4 +141,46 @@ pub fn swap(dir: &Path, stage: &Path) -> AppResult<()> {
     }
     let _ = fs::remove_dir_all(stage);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db(school: Option<&str>) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("medpro-backup-{}", crate::utils::random_token()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(DB_NAME);
+        let c = db::open(&path).unwrap();
+        if let Some(name) = school {
+            c.execute(
+                "INSERT INTO school_account(id, school_name, school_level, username, password_hash, academic_year, created_at)
+                 VALUES (1, ?1, 'SMK', 'demouks', 'x', '2026/2027', '2026-12-29T07:00:00')",
+                [name],
+            )
+            .unwrap();
+        }
+        drop(c);
+        (dir, path)
+    }
+
+    #[test]
+    fn reads_school_name_from_backup_database() {
+        let (dir, path) = temp_db(Some("SMK Almarwah Pamengpeuk"));
+        assert_eq!(read_school_name(&path).unwrap(), "SMK Almarwah Pamengpeuk");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_restore_from_other_school_when_license_active() {
+        let err = ensure_same_school(Some("SMK Almarwah Pamengpeuk"), "SMA Harapan Bangsa").unwrap_err();
+        assert!(err.to_string().contains("Restore dibatalkan"), "err: {err}");
+    }
+
+    #[test]
+    fn allows_restore_for_same_school_written_differently() {
+        assert!(ensure_same_school(Some("SMK Al-Marwah Pamengpeuk"), "SMK Almarwah Pamengpeuk").is_ok());
+        // Tanpa lisensi aktif: restore bebas.
+        assert!(ensure_same_school(None, "Sekolah Apa Saja").is_ok());
+    }
 }

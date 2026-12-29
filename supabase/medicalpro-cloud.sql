@@ -1069,3 +1069,103 @@ end;
 $$;
 
 grant execute on function public.register_device(text, text) to authenticated;
+
+-- ===========================================================================
+-- Bagian 11 (v1.10.0): klaim lisensi cloud tanpa login email + school_key().
+-- Sumber kebenaran: supabase/migrations/010_klaim_lisensi_cloud.sql
+-- ===========================================================================
+create or replace function public.school_key(p text)
+returns text language sql immutable as $$
+  select regexp_replace(lower(coalesce(p, '')), '[^a-z0-9]+', '', 'g');
+$$;
+
+create or replace function public.cloud_redeem_code(
+  p_code text,
+  p_offline_id text default null,
+  p_school_name text default null,
+  p_display text default null
+) returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  kode text := upper(trim(coalesce(p_code, '')));
+  off text := lower(trim(coalesce(p_offline_id, '')));
+  sid uuid;
+  nm text;
+  ada_owner boolean;
+begin
+  if uid is null then
+    raise exception 'harus login' using errcode = '42501';
+  end if;
+  if kode = '' and off = '' then
+    raise exception 'kode lisensi cloud kosong' using errcode = '22023';
+  end if;
+
+  -- 1. ID lisensi offline yang terdaftar pada sekolah (identitas paling kuat:
+  --    nilainya tertanam di dalam kode lisensi offline yang sudah diverifikasi
+  --    tanda tangannya di perangkat).
+  if off <> '' then
+    select id into sid from public.schools
+     where lower(trim(coalesce(offline_license_id, ''))) = off
+     limit 1;
+  end if;
+
+  -- 2. Kode lisensi offline yang sudah dicerminkan ke tabel `licenses`.
+  if sid is null and kode <> '' then
+    select school_id into sid from public.licenses
+     where upper(trim(code)) = kode and is_active
+     order by activated_at desc
+     limit 1;
+  end if;
+
+  -- 3. Kode lisensi cloud yang dibuat admin.
+  if sid is null and kode <> '' then
+    select school_id into sid from public.cloud_licenses
+     where (upper(trim(code)) = kode or lower(trim(coalesce(offline_license_id, ''))) = off)
+       and school_id is not null
+     order by expires_at desc nulls last
+     limit 1;
+  end if;
+
+  if sid is null then
+    return json_build_object('claimed', false);
+  end if;
+
+  select name into nm from public.schools where id = sid;
+
+  -- Nama sekolah wajib cocok supaya perangkat tidak masuk ke sekolah lain.
+  if coalesce(trim(p_school_name), '') <> '' and public.school_key(p_school_name) <> public.school_key(nm) then
+    raise exception 'nama sekolah tidak cocok dengan kode lisensi (%)', nm using errcode = '22023';
+  end if;
+
+  if not public.is_school_member(sid) then
+    select exists (
+      select 1 from public.school_members m
+       where m.school_id = sid and m.role = 'OWNER' and m.is_active
+    ) into ada_owner;
+
+    if ada_owner then
+      raise exception 'sekolah % sudah memiliki Akun Pusat lain; hubungi admin cloud untuk memindahkan perangkat ini', nm
+        using errcode = '42501';
+    end if;
+
+    insert into public.school_members (school_id, user_id, role, display_name)
+    values (
+      sid,
+      uid,
+      'OWNER',
+      coalesce(nullif(trim(coalesce(p_display, '')), ''), split_part(auth.email(), '@', 1))
+    )
+    on conflict (school_id, user_id) do nothing;
+  end if;
+
+  return json_build_object(
+    'claimed', true,
+    'school_id', sid,
+    'school_name', nm,
+    'role', case when public.is_supervisor(sid) then 'supervisor' else 'client' end
+  );
+end;
+$$;
+
+grant execute on function public.cloud_redeem_code(text, text, text, text) to authenticated;

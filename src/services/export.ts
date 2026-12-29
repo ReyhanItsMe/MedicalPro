@@ -14,6 +14,18 @@ const COMMUNITY_FOOTER = 'Edisi Komunitas — MedicalPro'
 
 const stamp = (r: Report) => `${r.from}_sd_${r.to}`
 
+/**
+ * Nama sekolah untuk kepala laporan & nama berkas.
+ * Lisensi aktif selalu diutamakan (nama sekolah terkunci oleh lisensi);
+ * tanpa lisensi pakai nama Akun Pusat.
+ */
+function schoolOf(r: Report, license?: LicenseStatus): string {
+  const fromLicense = license?.active ? license.school?.trim() : ''
+  return fromLicense || r.account.school_name
+}
+
+const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, '-')
+
 function addExcelCommunityFooter(sheet: ExcelJS.Worksheet, license?: LicenseStatus) {
   if (license?.tier !== 'PMR') return
   sheet.addRow([])
@@ -40,8 +52,12 @@ function styleHeader(sheet: ExcelJS.Worksheet) {
 
 export async function exportExcel(r: Report, license?: LicenseStatus): Promise<boolean> {
   const wb = new ExcelJS.Workbook()
+  const school = schoolOf(r, license)
   wb.creator = 'MedicalPro'
   wb.created = new Date()
+  wb.title = `Laporan UKS — ${school}`
+  wb.subject = `${r.account.school_level} · ${r.account.academic_year}`
+  wb.company = school
 
   // 1. Pasien & Berobat
   const sTreat = wb.addWorksheet('Kunjungan Berobat')
@@ -241,7 +257,7 @@ export async function exportExcel(r: Report, license?: LicenseStatus): Promise<b
 
   const buf = await wb.xlsx.writeBuffer()
   return saveFile(
-    `Laporan-MedicalPro-${stamp(r)}.xlsx`,
+    `Laporan-UKS-${fileSafe(school)}-${stamp(r)}.xlsx`,
     new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
   )
 }
@@ -256,7 +272,7 @@ export async function exportPdf(r: Report, license?: LicenseStatus): Promise<boo
   doc.setTextColor(255, 255, 255)
   doc.setFontSize(16)
   doc.setFont('helvetica', 'bold')
-  doc.text(`LAPORAN UKS — ${r.account.school_name}`, margin, 11)
+  doc.text(`LAPORAN UKS — ${schoolOf(r, license)}`, margin, 11)
   doc.setFontSize(10)
   doc.setFont('helvetica', 'normal')
   doc.text(

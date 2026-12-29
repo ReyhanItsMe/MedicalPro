@@ -42,8 +42,6 @@ export function CloudLicenseCard() {
   const cloud = status?.cloud
   const state = (status?.cloud_state ?? cloud?.status ?? 'NONE') as keyof typeof STATUS_TEXT
   const [busy, setBusy] = useState<string | null>(null)
-  const [email, setEmail] = useState(cloud?.email ?? '')
-  const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [plan, setPlan] = useState('SCHOOL')
   const [days, setDays] = useState(365)
@@ -55,7 +53,6 @@ export function CloudLicenseCard() {
       if (next && typeof next === 'object' && 'mode' in next) await setStatus(next)
       else await refresh()
       toast('success', ok)
-      setPassword('')
       setCode('')
     } catch (e) {
       toast('error', (e as { message: string }).message)
@@ -85,7 +82,7 @@ export function CloudLicenseCard() {
         <dl className="grid gap-1 rounded-md bg-bg-subtle p-3 text-caption sm:grid-cols-2">
           <div className="flex justify-between gap-3">
             <dt className="text-text-secondary">Akun cloud</dt>
-            <dd className="truncate font-semibold">{cloud.email}</dd>
+            <dd className="truncate font-semibold">Otomatis dari kode lisensi</dd>
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-text-secondary">Peran</dt>
@@ -133,23 +130,7 @@ export function CloudLicenseCard() {
         </AlertBanner>
       )}
 
-      {isHost && !cloud?.signed_in && (
-        <form
-          className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void run('login', 'cloud.login', { email, password }, 'Masuk akun cloud')
-          }}
-        >
-          <CustomInput label="Email akun cloud" type="email" placeholder="namasekolah@sch.id" value={email} onChange={setEmail} required />
-          <CustomInput label="Password cloud" type="password" value={password} onChange={setPassword} required />
-          <Button type="submit" variant="primary" icon={Cloud} loading={busy === 'login'} className="h-11">
-            Masuk
-          </Button>
-        </form>
-      )}
-
-      {isHost && cloud?.signed_in && (
+      {isHost && (
         <div className="grid gap-3">
           <form
             className="grid gap-3 sm:grid-cols-[1fr_140px_170px_auto] sm:items-end"
@@ -174,7 +155,9 @@ export function CloudLicenseCard() {
             </Button>
           </form>
           <p className="text-caption font-normal text-text-muted">
-            Verifikasi memakai lisensi offline yang aktif di perangkat ini, username Akun Pusat, dan nama sekolah yang terdaftar.
+            Tanpa login email. Cukup tempel <strong>Kode Lisensi Cloud</strong>: aplikasi membuat/memverifikasi akun cloud
+            sekolah secara otomatis dari kode tersebut, lalu memeriksa status langganan di server (nama sekolah, username,
+            dan lisensi offline ikut dicocokkan).
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -185,8 +168,13 @@ export function CloudLicenseCard() {
             >
               Perbarui Status Langganan
             </Button>
-            <Button variant="ghost" icon={CloudOff} loading={busy === 'logout'} onClick={() => void run('logout', 'cloud.logout', {}, 'Keluar dari akun cloud')}>
-              Keluar Akun Cloud
+            <Button
+              variant="ghost"
+              icon={CloudOff}
+              loading={busy === 'logout'}
+              onClick={() => void run('logout', 'cloud.logout', {}, 'Koneksi cloud di perangkat ini dilepas')}
+            >
+              Lepas Koneksi Cloud
             </Button>
           </div>
         </div>

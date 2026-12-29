@@ -66,8 +66,6 @@ export function OnboardingPage() {
 
   // Gabung lewat QR Cloud: token dari Host + akun cloud milik perangkat ini.
   const [cloudToken, setCloudToken] = useState<string | null>(null)
-  const [cloudEmail, setCloudEmail] = useState('')
-  const [cloudPw, setCloudPw] = useState('')
 
   const fail = (msg: string) => {
     setError(msg)
@@ -171,7 +169,7 @@ export function OnboardingPage() {
     if (cloudTok) {
       setCloudToken(cloudTok)
       setError(null)
-      toast('success', 'QR Cloud terbaca', 'Masukkan email & password akun cloud perangkat ini untuk bergabung.')
+      toast('success', 'QR Cloud terbaca', 'Tekan "Gabung lewat Cloud" — status langganan sekolah akan diperiksa otomatis.')
       return
     }
     const parsed = parsePairing(raw)
@@ -185,12 +183,11 @@ export function OnboardingPage() {
 
   const doCloudJoin = async () => {
     if (!cloudToken) return
-    if (!cloudEmail.includes('@')) return fail('Email akun cloud wajib diisi')
-    if (cloudPw.length < 6) return fail('Password cloud minimal 6 karakter')
     setError(null)
     setBusy(true)
     try {
-      await call('cloud.login', { email: cloudEmail, password: cloudPw })
+      // Tanpa login email: identitas cloud diturunkan dari token QR, lalu
+      // Rust memverifikasi keanggotaan + status langganan di Supabase.
       const info = await call<{ school_name: string }>('cloud.claim', {
         token: cloudToken,
         device_name: deviceName.trim() || 'Perangkat Client',
@@ -364,6 +361,12 @@ export function OnboardingPage() {
                 )}
               </div>
 
+              {!status?.license?.active && status?.license?.reason && (
+                <p className="rounded-md bg-warning-soft px-3 py-2 text-caption font-semibold text-warning">
+                  {status.license.reason}
+                </p>
+              )}
+
               {status?.license?.active && !editingLicense ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
                   <div>
@@ -424,6 +427,7 @@ export function OnboardingPage() {
                 placeholder="Contoh: SMK Contoh A"
                 value={schoolName}
                 onChange={setSchoolName}
+                disabled={!!status?.license?.active}
                 required
               />
               <CustomSelect
@@ -499,9 +503,11 @@ export function OnboardingPage() {
                   <Cloud size={16} className="text-pmi-600" />
                   <p className="text-caption font-bold text-text-primary">QR Cloud terbaca</p>
                 </div>
-                <CustomInput label="Email akun cloud" type="email" value={cloudEmail} onChange={setCloudEmail} required />
-                <CustomInput label="Password cloud" type="password" value={cloudPw} onChange={setCloudPw} required />
-                <Button variant="primary" loading={busy} onClick={() => void doCloudJoin()} className="w-full">
+                <p className="text-caption font-normal text-text-secondary">
+                  Tidak perlu email atau password tambahan. Aplikasi memakai token QR ini sebagai kredensial perangkat dan
+                  memeriksa status langganan sekolah langsung ke server MedicalPro.
+                </p>
+                <Button variant="primary" icon={Cloud} loading={busy} onClick={() => void doCloudJoin()} className="w-full">
                   Gabung lewat Cloud
                 </Button>
               </div>

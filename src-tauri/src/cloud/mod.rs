@@ -333,7 +333,115 @@ impl Cloud {
         Err(api_error(status, &value))
     }
 
+    // ---- Identitas cloud tanpa login email --------------------------------
+
+    /// Menurunkan kredensial cloud secara **deterministik** dari kode lisensi
+    /// cloud (Host) atau token QR Pairing (Client).
+    ///
+    /// Pengguna sekolah/relawan tidak pernah diminta mengisi email atau password
+    /// terpisah — kode lisensi/QR itulah kredensialnya. Karena diturunkan dari
+    /// rahasia yang sama, perangkat bisa masuk kembali kapan saja tanpa bantuan
+    /// admin, dan akun cloud otomatis mengikuti sekolah yang benar.
+    pub fn derived_credentials(scope: &str, secret: &str) -> (String, String) {
+        let material = format!("medicalpro-cloud-v1|{scope}|{}", secret.trim());
+        let digest = crate::utils::sha256(&material);
+        let local = &digest[..24];
+        let password = format!("MP{}", &digest[24..56]);
+        (format!("{local}@cloud.medicalpro.id"), password)
+    }
+
+    /// Masuk ke akun cloud; bila belum ada, daftar dulu (auto-confirm aktif).
+    async fn sign_in_or_sign_up(&self, email: &str, password: &str) -> AppResult<()> {
+        if self.sign_in(email, password).await.is_ok() {
+            return Ok(());
+        }
+        // Akun belum ada → daftar. Bila ternyata sudah ada (password berbeda),
+        // sign_up gagal dan sign_in berikutnya yang menentukan pesan galatnya.
+        let _ = self.sign_up(email, password).await;
+        self.sign_in(email, password).await.map(|_| ())
+    }
+
+    /// Aktivasi cloud dari **kode lisensi cloud** saja (Host).
+    ///
+    /// Langkah: turunkan identitas → masuk/daftar → pastikan sekolah ada di
+    /// cloud (`create_school` bila belum) → aktifkan lisensi lewat RPC yang juga
+    /// memverifikasi nama sekolah, username, dan ID lisensi offline.
+    pub async fn host_activate(
+        &self,
+        code: &str,
+        offline_license_id: &str,
+        username: &str,
+        school_name: &str,
+        level: &str,
+        academic_year: &str,
+        plan: &str,
+        days: i64,
+    ) -> AppResult<Value> {
+        let (email, password) = Self::derived_credentials("host", code);
+        self.sign_in_or_sign_up(&email, &password).await?;
+
+        // Verifikasi ke server: kode lisensi harus benar-benar terdaftar
+        // (cloud_licenses / licenses). Bila terdaftar, akun turunan langsung
+        // menjadi anggota sekolah tersebut — bukan membuat sekolah baru.
+        if !self.redeem_code(code, offline_license_id, school_name, username).await? {
+            // Kode belum ada di cloud: daftarkan sekolah baru dari data lokal
+            // (jalur aktivasi pertama), lalu server tetap memverifikasi kode.
+            self.rpc(
+                "create_school",
+                json!({
+                    "p_name": school_name.trim(),
+                    "p_level": level.trim(),
+                    "p_city": Value::Null,
+                    "p_advisor": Value::Null,
+                    "p_academic_year": academic_year.trim(),
+                }),
+            )
+            .await?;
+        }
+        self.activate(code, offline_license_id, username, school_name, plan, days).await
+    }
+
+    /// Client menukar **token QR Pairing Cloud** menjadi keanggotaan sekolah,
+    /// tanpa form email: identitas cloud diturunkan dari token tersebut.
+    pub async fn claim_with_token(&self, token: &str, device_name: &str, platform: &str) -> AppResult<Value> {
+        let (email, password) = Self::derived_credentials("client", token);
+        self.sign_in_or_sign_up(&email, &password).await?;
+        self.pair_claim(token, device_name, platform).await
+    }
+
     // ---- Lisensi cloud ----------------------------------------------------
+
+    /// Memverifikasi kode lisensi ke server dan mendaftarkan perangkat ini sebagai
+    /// anggota sekolah pemilik kode.
+    ///
+    /// `Ok(true)` = kode dikenali (keanggotaan terpasang), `Ok(false)` = kode belum
+    /// terdaftar di cloud (pemanggil boleh membuat sekolah baru).
+    pub async fn redeem_code(
+        &self,
+        code: &str,
+        offline_license_id: &str,
+        school_name: &str,
+        display: &str,
+    ) -> AppResult<bool> {
+        let v = self
+            .rpc(
+                "cloud_redeem_code",
+                json!({
+                    "p_code": code.trim(),
+                    "p_offline_id": offline_license_id.trim(),
+                    "p_school_name": school_name.trim(),
+                    "p_display": display.trim(),
+                }),
+            )
+            .await?;
+        if v["claimed"].as_bool().unwrap_or(false) {
+            // Simpan status langganan agar UI langsung menampilkan plan/GRACE.
+            let sub = self.rpc("cloud_subscription", json!({})).await.unwrap_or(Value::Null);
+            self.store_subscription(sub)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
 
     /// Aktivasi/perpanjangan lisensi cloud dari Host. Verifikasi lisensi offline lama,
     /// username, dan nama sekolah dilakukan server (RPC `cloud_activate_license`).

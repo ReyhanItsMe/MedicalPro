@@ -401,7 +401,6 @@ impl Core {
             }
             // ---- Cloud (Akses Online). Semua lewat pintu IPC yang sama. ----
             "cloud.status" => return Ok(self.cloud_payload()),
-            "cloud.login" => return self.cloud_login(a).await,
             "cloud.logout" => return self.cloud_logout(),
             "cloud.activate" => return self.cloud_activate(a).await,
             "cloud.refresh" => return self.cloud_refresh().await,
@@ -497,27 +496,6 @@ impl Core {
         let _ = self.with_db(|c| settings::put(c, "cloud_synced_at", &crate::utils::now_str()));
     }
 
-    async fn cloud_login(self: Arc<Self>, a: Value) -> AppResult<Value> {
-        let email = a.need_text("email", "Email akun cloud")?;
-        let pw = a.get("password").and_then(Value::as_str).unwrap_or("").to_string();
-        self.cloud.sign_in(&email, &pw).await?;
-        match self.cloud.refresh().await {
-            Ok(sub) => {
-                self.cache_cloud(&sub);
-                let aktif = sub["can_write"].as_bool().unwrap_or(false);
-                self.save_device(|d| d.cloud = aktif)?;
-            }
-            Err(e) => {
-                // Login berhasil tapi sekolah belum berlangganan cloud: bukan kegagalan.
-                self.emit(json!({ "type": "error", "message": e.to_string() }));
-            }
-        }
-        self.audit_cloud("cloud.login", "Masuk akun cloud");
-        self.emit(json!({ "type": "status" }));
-        self.emit(json!({ "type": "changed", "table": "app_settings" }));
-        Ok(self.cloud_payload())
-    }
-
     fn cloud_logout(&self) -> AppResult<Value> {
         self.cloud.forget()?;
         self.save_device(|d| d.cloud = false)?;
@@ -551,7 +529,14 @@ impl Core {
         let code = a.need_text("code", "Kode lisensi cloud")?;
         let plan = a.text("plan").unwrap_or_else(|| "SCHOOL".into());
         let days = a.int("duration_days").unwrap_or(365);
-        let sub = self.cloud.activate(&code, &offline_id, &username, &school_name, &plan, days).await?;
+        // Nama sekolah wajib sama dengan lisensi offline (sudah dicek di atas),
+        // dan akun cloud dibuat otomatis dari kode lisensi — tanpa form email.
+        let level = acc["school_level"].as_str().unwrap_or("SMK").to_string();
+        let year = acc["academic_year"].as_str().unwrap_or("2026/2027").to_string();
+        let sub = self
+            .cloud
+            .host_activate(&code, &offline_id, &username, &school_name, &level, &year, &plan, days)
+            .await?;
         self.cache_cloud(&sub);
         self.save_device(|d| d.cloud = true)?;
         self.audit_cloud("cloud.activate", &format!("Lisensi cloud aktif ({plan}, {days} hari)"));
@@ -589,7 +574,8 @@ impl Core {
         let token = a.need_text("token", "Token QR cloud")?;
         let name = a.text("device_name").unwrap_or_else(|| "Perangkat Client".into());
         let platform = if cfg!(target_os = "android") { "ANDROID" } else { "WINDOWS" };
-        let info = self.cloud.pair_claim(&token, &name, platform).await?;
+        // Tidak perlu login email: identitas cloud diturunkan dari token QR.
+        let info = self.cloud.claim_with_token(&token, &name, platform).await?;
         self.save_device(|d| d.cloud = true)?;
         self.emit(json!({ "type": "status" }));
         Ok(info)
@@ -1112,10 +1098,30 @@ impl Core {
 
     pub async fn restore(self: &Arc<Self>, archive: &Path) -> AppResult<()> {
         self.can_restore()?;
+        // Lisensi perangkat TIDAK boleh ikut tertimpa isi backup: kunci lisensi
+        // diambil dari perangkat ini dan dipasang kembali setelah penukaran data.
+        let license_key = self
+            .with_db(|c| settings::get(c, license::LICENSE_SETTING_KEY))
+            .ok()
+            .filter(|k| !k.trim().is_empty());
+        // Lisensi aktif → nama sekolah di backup wajib sama (cegah data sekolah lain).
+        let active_school = self.license_status().active.then(|| self.license_status().school).flatten();
         let (me, archive) = (self.clone(), archive.to_path_buf());
         tokio::task::spawn_blocking(move || {
             let stage = me.temp_path("restore-stage");
             if let Err(e) = backup::unpack(&archive, &stage) {
+                let _ = fs::remove_dir_all(&stage);
+                return Err(e);
+            }
+            // Baca nama sekolah di dalam backup SEBELUM data aktif disentuh.
+            let backup_school = match backup::read_school_name(&stage.join(backup::DB_NAME)) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = fs::remove_dir_all(&stage);
+                    return Err(e);
+                }
+            };
+            if let Err(e) = backup::ensure_same_school(active_school.as_deref(), &backup_school) {
                 let _ = fs::remove_dir_all(&stage);
                 return Err(e);
             }
@@ -1128,9 +1134,20 @@ impl Core {
             }
             swapped?;
             if let Some(c) = g.as_ref() {
+                // Kembalikan lisensi perangkat ini (atau bersihkan bila memang belum ada).
+                match license_key.as_deref() {
+                    Some(key) => settings::put(c, license::LICENSE_SETTING_KEY, key)?,
+                    None => {
+                        c.execute("DELETE FROM app_settings WHERE key = ?1", [license::LICENSE_SETTING_KEY])?;
+                    }
+                }
                 c.execute(
-                    "INSERT INTO audit_logs(device_name, action, target_table, summary, created_at) VALUES (?1,'backup.restore','*','Memulihkan data dari backup',?2)",
-                    params![lock(&me.device).device_name, now_str()],
+                    "INSERT INTO audit_logs(device_name, action, target_table, summary, created_at) VALUES (?1,'backup.restore','*',?2,?3)",
+                    params![
+                        lock(&me.device).device_name,
+                        format!("Memulihkan data dari backup sekolah {backup_school}"),
+                        now_str()
+                    ],
                 )?;
             }
             Ok(())

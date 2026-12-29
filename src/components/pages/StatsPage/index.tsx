@@ -32,6 +32,7 @@ import { VitalsChips } from '@/components/molecules/VitalsChips'
 import { DataTable } from '@/components/organisms/DataTable'
 import { ATTENDANCE, addDays, date, dateTime, duration, number, shortDate, today } from '@/lib/format'
 import { formatQty } from '@/lib/units'
+import { useWidth } from '@/lib/hooks'
 import { run, useQuery } from '@/services/query'
 import { go, toast } from '@/stores/ui'
 import type { StatsFull, Treatment, Triage } from '@/types'
@@ -60,7 +61,7 @@ const xInterval = (points: number, width: number) => {
   return Math.max(0, Math.ceil(34 / perPoint) - 1)
 }
 
-/** Wadah grafik yang bisa digeser ke samping bila datanya banyak. */
+/** Wadah grafik yang bisa digeser ke samping bila datanya benar-benar tak muat. */
 function HScroll({ children, hint }: { children: React.ReactNode; hint: string }) {
   return (
     <div className="grid gap-1">
@@ -70,45 +71,65 @@ function HScroll({ children, hint }: { children: React.ReactNode; hint: string }
   )
 }
 
-/** Grafik batang dengan lebar tetap per batang agar label tidak dipaksa sempit. */
+/**
+ * Grafik batang **adaptif**: lebar mengikuti wadah (jadi tetap penuh saat layar
+ * melebar), dan jarak/tebal batang dihitung proporsional. Bila layar cukup untuk
+ * satu grafik penuh tetapi belum bisa dua berdampingan, grafik memakai seluruh
+ * lebar dan batangnya melebar — bukan menyisakan ruang kosong. Baru ketika data
+ * terlalu padat, grafik bisa digeser ke samping.
+ */
 function Bars({
   data,
   tone = 'pmi',
   height = 200,
-  perBar = 46,
+  minPerBar = 34,
 }: {
   data: { label: string; count: number }[]
   tone?: 'pmi' | 'info' | 'warning'
   height?: number
-  perBar?: number
+  minPerBar?: number
 }) {
+  const [boxRef, boxWidth] = useWidth<HTMLDivElement>()
   const color = tone === 'info' ? 'var(--color-info-500)' : tone === 'warning' ? 'var(--color-warning-500)' : 'var(--color-pmi-600)'
-  const width = Math.max(320, data.length * perBar)
-  const angled = data.length > 7
+
+  // Lebar minimal agar label tidak bertumpuk; sisanya grafik mengisi wadah.
+  const minWidth = Math.max(240, data.length * minPerBar)
+  const available = Math.max(240, boxWidth || minWidth)
+  const width = Math.max(minWidth, available)
+  const perBar = width / Math.max(1, data.length)
+  const barSize = Math.max(10, Math.min(48, Math.round(perBar * 0.58)))
+  const angled = perBar < 44 || data.length > 10
+  const interval = Math.max(0, Math.ceil(34 / perBar) - 1)
+  const scrolls = width > available
+
   return (
-    <HScroll hint={data.length * perBar > 320 ? 'Geser grafik ke samping untuk melihat semua' : 'Semua data sudah tampil'}>
-      <div style={{ width }}>
-        <BarChart width={width} height={height} data={data} margin={{ top: 6, right: 10, bottom: 0, left: -16 }}>
+    <div ref={boxRef} className="grid gap-1">
+      <div className={scrolls ? 'overflow-x-auto pb-1' : 'pb-1'}>
+        <BarChart width={width} height={height} data={data} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-subtle)" vertical={false} />
           <XAxis
             dataKey="label"
             tickLine={false}
             axisLine={false}
             fontSize={11}
-            interval={0}
+            interval={interval}
+            minTickGap={8}
             angle={angled ? -35 : 0}
             height={angled ? 54 : 24}
             textAnchor={angled ? 'end' : 'middle'}
           />
-          <YAxis tickLine={false} axisLine={false} fontSize={11} allowDecimals={false} />
+          <YAxis tickLine={false} axisLine={false} fontSize={11} allowDecimals={false} width={34} />
           <Tooltip
             cursor={{ fill: 'var(--color-bg-subtle)' }}
             contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }}
           />
-          <Bar dataKey="count" name="Kunjungan" radius={[4, 4, 0, 0]} fill={color} />
+          <Bar dataKey="count" name="Kunjungan" radius={[4, 4, 0, 0]} fill={color} barSize={barSize} />
         </BarChart>
       </div>
-    </HScroll>
+      <p className="text-caption text-text-muted">
+        {scrolls ? 'Geser grafik ke samping untuk melihat semua' : 'Semua data sudah tampil'}
+      </p>
+    </div>
   )
 }
 
@@ -246,7 +267,7 @@ export function StatsPage() {
             <p className="mb-2 text-h3">Kunjungan per Hari</p>
             <HScroll hint={daySeries.length * 34 > 320 ? 'Geser ke samping untuk melihat hari lain' : 'Seluruh rentang tampil'}>
               <div style={{ width: Math.max(320, daySeries.length * 34) }}>
-                <AreaChart width={Math.max(320, daySeries.length * 34)} height={230} data={daySeries} margin={{ top: 6, right: 12, bottom: 4, left: -16 }}>
+                <AreaChart width={Math.max(320, daySeries.length * 34)} height={230} data={daySeries} margin={{ top: 6, right: 12, bottom: 4, left: -20 }}>
                   <defs>
                     <linearGradient id="visitFill" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="var(--color-pmi-600)" stopOpacity={0.35} />

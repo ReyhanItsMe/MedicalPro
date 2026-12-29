@@ -4,7 +4,12 @@
 //! untuk screenshot, demo, dan uji performa tanpa menyentuh data siswa asli.
 //!
 //! Pemakaian:
-//!   cargo run --no-default-features --example demobackup -- <keluaran.zip>
+//!   cargo run --no-default-features --example demobackup -- <keluaran.zip> [username] [password]
+//!
+//! Password akun demo **tidak pernah ditulis di kode**: ambil dari argumen ke-3
+//! atau variabel lingkungan `MEDPRO_DEMO_PASSWORD`. Di CI nilainya berasal dari
+//! GitHub Secrets. Tanpa keduanya, generator menolak jalan (supaya tidak ada
+//! backup demo dengan password bawaan yang bisa ditebak).
 //!
 //! Isi data: 6 kelas, 30 siswa, 1 relawan per kelas + pengurus, ~120 kunjungan
 //! dengan tanda vital (SpO₂, tekanan darah, suhu), obat hampir habis & kedaluwarsa,
@@ -47,17 +52,33 @@ const CLASSES: &[(&str, &str)] = &[
     ("XII MM 1", "XII"),
 ];
 
+/// Identitas sekolah contoh untuk backup demo.
+const DEMO_SCHOOL: &str = "SMK Almarwah Pamengpeuk";
+const DEMO_USERNAME: &str = "demouks";
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = std::env::args().nth(1).unwrap_or_else(|| "demo.medpro-backup.zip".into());
+    let username = std::env::args().nth(2).unwrap_or_else(|| DEMO_USERNAME.to_string());
+    let password = std::env::args()
+        .nth(3)
+        .or_else(|| std::env::var("MEDPRO_DEMO_PASSWORD").ok())
+        .unwrap_or_default();
+    if password.chars().count() < 6 {
+        eprintln!(
+            "Password akun demo belum diisi. Jalankan dengan:\n  \
+             MEDPRO_DEMO_PASSWORD='<password>' cargo run --no-default-features --example demobackup -- <keluaran.zip>"
+        );
+        std::process::exit(2);
+    }
     let dir = std::env::temp_dir().join(format!("medpro-demo-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("photos"))?;
     let db_path = dir.join(backup::DB_NAME);
     let mut c = db::open(&db_path)?;
-    seed(&mut c)?;
+    seed(&mut c, &username, &password)?;
     let bytes = backup::create(&c, &dir.join("photos"), &dir.join("snapshot.tmp"))?;
     fs::write(&out, &bytes)?;
-    println!("demo backup: {out} ({} byte)", bytes.len());
+    println!("demo backup: {out} ({} byte) — sekolah demo {DEMO_SCHOOL}, akun {username}", bytes.len());
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
@@ -69,12 +90,14 @@ fn stamp(day_offset: i64, hour: u32) -> String {
     format!("{}T{:02}:{:02}:00", now.format("%Y-%m-%d"), hour, (hour * 7) % 60)
 }
 
-fn seed(c: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
-    // Akun pusat fiktif (password tidak dipakai; demo hanya untuk dilihat).
+fn seed(c: &mut Connection, username: &str, password: &str) -> Result<(), Box<dyn std::error::Error>> {
+    // Akun pusat demo: password di-hash Argon2 seperti akun sungguhan sehingga
+    // backup demo benar-benar bisa dipakai masuk ke aplikasi.
+    let hash = medicalpro_lib::utils::hash_password(password)?;
     c.execute(
         "INSERT INTO school_account(id, school_name, school_level, username, password_hash, academic_year, advisor_name, created_at)
-         VALUES (1,'SMK Nusantara Sehat (DEMO)','SMK','demouks','demo-bukan-hash','2026/2027','Bu Ratna Prameswari',?1)",
-        params![stamp(-200, 8)],
+         VALUES (1,?1,'SMK',?2,?3,'2026/2027','Bu Ratna Prameswari',?4)",
+        params![DEMO_SCHOOL, username, hash, stamp(-200, 8)],
     )?;
 
     for (name, grade) in CLASSES {

@@ -11,6 +11,8 @@ export interface LicenseStatus {
   school: string | null
   issued_at: string | null
   id: string | null
+  /** Alasan lisensi ditolak (mis. nama sekolah Akun Pusat berubah). */
+  reason?: string | null
 }
 
 export interface CloudInfo {

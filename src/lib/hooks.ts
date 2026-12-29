@@ -53,3 +53,24 @@ export function useDebounced<T>(v: T, ms = 150) {
   }, [v, ms])
   return d
 }
+
+/**
+ * Lebar elemen terkini (px) via `ResizeObserver`.
+ *
+ * Dipakai grafik supaya lebar batang & jaraknya bisa dihitung dari ruang nyata
+ * yang tersedia — bukan lebar tetap yang menyisakan celah kosong.
+ */
+export function useWidth<T extends HTMLElement = HTMLDivElement>() {
+  const ref = useRef<T | null>(null)
+  const [width, setWidth] = useState(0)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const set = () => setWidth(Math.round(el.getBoundingClientRect().width))
+    set()
+    const ro = new ResizeObserver(set)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return [ref, width] as const
+}

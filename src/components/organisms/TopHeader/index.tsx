@@ -119,9 +119,12 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
               className="flex h-11 items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-bg-subtle"
               aria-label="Profil sekolah"
             >
-              <Avatar name={boot?.account.school_name ?? 'UKS'} className="size-8 text-caption" />
+              <Avatar
+                name={boot?.license?.school ?? boot?.account.school_name ?? 'UKS'}
+                className="size-8 text-caption"
+              />
               <span className="hidden max-w-36 truncate text-caption font-semibold text-text-primary xl:block">
-                {boot?.account.school_name ?? 'MedicalPro'}
+                {boot?.license?.school ?? boot?.account.school_name ?? 'MedicalPro'}
               </span>
             </button>
           </div>

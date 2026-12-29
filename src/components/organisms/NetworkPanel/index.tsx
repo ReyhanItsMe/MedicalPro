@@ -111,7 +111,7 @@ export function NetworkPanel() {
                 ips={status.server.ips}
                 port={status.server.port}
                 username={boot.account.username}
-                schoolName={boot.account.school_name}
+                schoolName={boot.license?.school ?? boot.account.school_name}
               />
             ) : (
               <AlertBanner tone="info" icon={Server} title="Berjalan Offline Lokal">

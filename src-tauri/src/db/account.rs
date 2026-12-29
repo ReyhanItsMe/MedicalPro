@@ -55,6 +55,14 @@ pub fn register(c: &Connection, a: &Value) -> AppResult<Done> {
     valid_level(&level)?;
     valid_username(&user)?;
     let hash = hash_password(a.get("password").and_then(Value::as_str).unwrap_or(""))?;
+    // Bila lisensi sudah aktif (diaktivasi sebelum akun dibuat), nama sekolah
+    // WAJIB mengikuti lisensi supaya tidak pernah ada ketidakcocokan.
+    let lic = crate::license::current(c);
+    let name = if lic.active {
+        lic.school.clone().unwrap_or(name)
+    } else {
+        name
+    };
     c.execute(
         "INSERT INTO school_account(id, school_name, school_level, username, password_hash, academic_year, advisor_name, created_at)
          VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -73,6 +81,17 @@ pub fn update(c: &Connection, a: &Value) -> AppResult<Done> {
     let (user, year) = (a.need_text("username", "Username")?, a.need_text("academic_year", "Tahun ajaran")?);
     valid_level(&level)?;
     valid_username(&user)?;
+    // Nama sekolah terkunci selama lisensi aktif: lisensi mengikat nama sekolah,
+    // jadi mengubahnya akan membuat lisensi tidak valid (dan print/ekspor salah).
+    let lic = crate::license::current(c);
+    if lic.active {
+        let current: String = c.query_row("SELECT school_name FROM school_account", [], |r| r.get(0))?;
+        if name.trim() != current.trim() {
+            return biz(
+                "Nama sekolah terkunci karena lisensi aktif. Hubungi penerbit lisensi bila memang perlu diubah.",
+            );
+        }
+    }
     c.execute(
         "UPDATE school_account SET school_name = ?1, school_level = ?2, username = ?3, academic_year = ?4, advisor_name = ?5",
         params![name, level, user, year, a.text("advisor_name")],

@@ -89,9 +89,19 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
       - uses: dtolnay/rust-toolchain@stable
+      # Password akun demo diambil dari GitHub Secrets (repo ini publik, jadi
+      # plaintext TIDAK boleh ditulis di kode/workflow).
       - name: Buat data sekolah fiktif
         working-directory: src-tauri
-        run: cargo run --no-default-features --example demobackup -- "$GITHUB_WORKSPACE/demo.medpro-backup.zip"
+        env:
+          MEDPRO_DEMO_PASSWORD: ${{ secrets.DEMO_BACKUP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MEDPRO_DEMO_PASSWORD}" ]; then
+            echo "::error::Secret DEMO_BACKUP_PASSWORD belum dipasang di repositori."
+            exit 1
+          fi
+          cargo run --no-default-features --example demobackup -- "$GITHUB_WORKSPACE/demo.medpro-backup.zip" demouks "$MEDPRO_DEMO_PASSWORD"
       - name: Ringkas isi backup
         run: |
           set -euo pipefail

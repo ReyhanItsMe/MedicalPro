@@ -9,6 +9,7 @@ import {
   LogOut,
   Plus,
   School,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   Upload,
@@ -54,7 +55,7 @@ import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, Settings
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.9.0'
+const APP_VERSION = '1.10.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 
@@ -356,7 +357,20 @@ export function SettingsPage() {
           <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
             <h2 className="text-h2">Profil Sekolah &amp; Akun</h2>
             <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
-              <CustomInput label="Nama Sekolah" value={schoolName} onChange={setSchoolName} disabled={!isHost} />
+              <div className="grid gap-1.5">
+                <CustomInput
+                  label="Nama Sekolah"
+                  value={schoolName}
+                  onChange={setSchoolName}
+                  disabled={!isHost || !!license?.active}
+                />
+                {license?.active && (
+                  <p className="text-caption text-text-muted">
+                    Terkunci lisensi <span className="font-semibold">{license.school}</span>. Ubah nama sekolah berarti
+                    mengajukan lisensi baru.
+                  </p>
+                )}
+              </div>
               <CustomSelect
                 label="Tingkat"
                 value={schoolLevel}
@@ -400,6 +414,12 @@ export function SettingsPage() {
                 <Badge tone="warning">Tidak Aktif</Badge>
               )}
             </div>
+
+            {!license?.active && license?.reason && (
+              <AlertBanner tone="warning" icon={ShieldAlert} title="Lisensi tidak berlaku di perangkat ini">
+                {license.reason}
+              </AlertBanner>
+            )}
 
             {license?.active && (
               <dl className="grid gap-2 rounded-md border border-border-subtle bg-bg-subtle p-3 text-body sm:grid-cols-3">
