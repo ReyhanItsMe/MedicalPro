@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, RefreshCw } from 'lucide-react'
+import { AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/atoms/Button'
 import { Logo } from '@/components/atoms/Logo'
@@ -20,12 +20,12 @@ import { SettingsPage } from '@/components/pages/SettingsPage'
 import { StatsPage } from '@/components/pages/StatsPage'
 import { AppShellTemplate } from '@/components/templates/AppShellTemplate'
 import { ease, ReducedMotion } from '@/design-system/motion'
-import { ATTENDANCE, parsePairing } from '@/lib/format'
+import { ATTENDANCE, parsePairing, SITE_URL } from '@/lib/format'
 import { closeTopLayer } from '@/lib/hooks'
 import { call } from '@/services/api'
 import { run } from '@/services/query'
 import { startApp, useApp } from '@/stores/app'
-import { openTreatment, scanQr, toast, useUi, type Page } from '@/stores/ui'
+import { go, openTreatment, scanQr, toast, useUi, type Page } from '@/stores/ui'
 import type { AttendanceStatus, Patient } from '@/types'
 
 function ActivePage({ page }: { page: Page }) {
@@ -67,6 +67,9 @@ export function App() {
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
+
+  // Host/lokal wajib berlisensi; Client (QR Pairing) tetap bebas.
+  const licenseLocked = Boolean(status && status.mode === 'host' && !status.license?.active)
 
   const onQuickScan = async () => {
     const picked = await scanQr(
@@ -125,6 +128,33 @@ export function App() {
 
       {status && !fatal && status.mode !== 'none' && boot && (
         <AppShellTemplate onQuickScan={() => void onQuickScan()}>
+          {licenseLocked && (
+            <div className="mb-4 flex flex-col gap-3 rounded-lg border border-warning/40 bg-warning-soft p-3 text-body sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2">
+                <ShieldAlert size={20} className="mt-0.5 shrink-0 text-warning" />
+                <div className="min-w-0">
+                  <p className="font-semibold text-text-primary">Lisensi sekolah belum aktif</p>
+                  <p className="text-caption text-text-secondary">
+                    Mode Akun Pusat (lokal) terkunci untuk penambahan data sampai lisensi diaktifkan. Perangkat Client
+                    tetap bisa memindai QR Pairing ke Host yang berlisensi.
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button size="sm" variant="primary" onClick={() => go('settings', 'profile')}>
+                  Aktifkan Lisensi
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => window.open(SITE_URL, '_blank', 'noopener,noreferrer')}
+                >
+                  Buka Situs Resmi
+                </Button>
+              </div>
+            </div>
+          )}
+
           <AnimatePresence mode="wait">
             <motion.div
               key={page}

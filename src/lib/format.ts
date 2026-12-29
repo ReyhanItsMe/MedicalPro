@@ -1,5 +1,7 @@
 import type { AttendanceStatus, MutationType, RabStatus, SanctionLevel } from '@/types'
 
+export const SITE_URL = 'https://medicalpro.prixmastudio.web.id'
+
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -27,6 +29,20 @@ export const daysUntil = (s: string) => Math.round((parseDate(s.slice(0, 10)).ge
 
 const num = new Intl.NumberFormat('id-ID')
 export const number = (n: number) => num.format(n)
+
+/**
+ * Angka desimal bersih tanpa artefak floating-point.
+ *
+ * `decimal(34.5000000004)` → `"34.5"` (bukan `"34.5000000004"`), `decimal(1.005, 2)`
+ * → `"1.01"`. Dipakai untuk suhu, jumlah stok, persentase, dan rata-rata statistik.
+ */
+export const decimal = (n: number | null | undefined, digits = 2): string => {
+  if (n == null || !Number.isFinite(n)) return '–'
+  const factor = 10 ** Math.max(0, Math.min(6, digits))
+  const rounded = Math.round((n + Number.EPSILON) * factor) / factor
+  // Buang nol di belakang koma: 34.50 -> 34.5, 36.00 -> 36
+  return String(Number(rounded.toFixed(Math.max(0, Math.min(6, digits)))))
+}
 export const rupiah = (n: number) => `${n < 0 ? '-' : ''}Rp${num.format(Math.abs(n))}`
 export const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
 export const DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu']
@@ -35,6 +51,11 @@ export const date = (s: string) => {
   return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`
 }
 export const time = (s: string) => s.slice(11, 16)
+/** Tanggal ringkas `29/12` — untuk label sumbu grafik agar tidak bertumpuk. */
+export const shortDate = (iso: string) => {
+  const d = parseDate(iso)
+  return `${d.getDate()}/${d.getMonth() + 1}`
+}
 export const dateTime = (s: string) => `${date(s)}, ${time(s)}`
 export const duration = (m: number) => (m < 60 ? `${m} mnt` : `${Math.floor(m / 60)} jam${m % 60 ? ` ${m % 60} mnt` : ''}`)
 export const clock = (sec: number) => `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}`

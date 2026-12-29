@@ -16,6 +16,32 @@ export async function ensureNotifyPermission(): Promise<boolean> {
   return granted
 }
 
+/**
+ * Status izin notifikasi tanpa memunculkan dialog (untuk halaman Perangkat).
+ * `null` = tidak tersedia (desktop/browser tanpa plugin).
+ */
+export async function notifyPermission(): Promise<'granted' | 'denied' | 'prompt' | null> {
+  if (!inTauri) return null
+  try {
+    return (await isPermissionGranted()) ? 'granted' : 'prompt'
+  } catch {
+    return null
+  }
+}
+
+/** Meminta izin notifikasi secara eksplisit (tombol di halaman Perangkat). */
+export async function requestNotify(): Promise<'granted' | 'denied' | 'prompt' | null> {
+  const state = await notifyPermission()
+  if (state === null || state === 'granted') return state
+  try {
+    const res = await requestPermission()
+    granted = res === 'granted'
+    return res === 'granted' ? 'granted' : 'denied'
+  } catch {
+    return null
+  }
+}
+
 /** Menampilkan notifikasi sistem. Gagal senyap bila izin ditolak. */
 export async function pushNative(title: string, body: string): Promise<void> {
   if (!(await ensureNotifyPermission())) return

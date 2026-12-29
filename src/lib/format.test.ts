@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, clock, duration, isoNow, pairingUri, parsePairing, rupiah } from './format'
+import { addMonths, clock, decimal, duration, isoNow, pairingUri, parsePairing, rupiah, shortDate } from './format'
 
 describe('format', () => {
   it('menjepit akhir bulan', () => {
@@ -12,6 +12,18 @@ describe('format', () => {
     expect(duration(125)).toBe('2 jam 5 mnt')
     expect(clock(3725)).toBe('01:02:05')
     expect(rupiah(-15000)).toBe('-Rp15.000')
+  })
+  it('desimal tanpa ekor floating-point', () => {
+    expect(decimal(34.5000000004, 1)).toBe('34.5')
+    expect(decimal(36.6 + 0.30000000000000004, 1)).toBe('36.9')
+    expect(decimal(1.2399999, 2)).toBe('1.24')
+    expect(decimal(12, 1)).toBe('12')
+    expect(decimal(null)).toBe('–')
+    expect(decimal(Number.NaN)).toBe('–')
+  })
+  it('tanggal ringkas untuk label grafik', () => {
+    expect(shortDate('2026-12-29')).toBe('29/12')
+    expect(shortDate('2026-01-05T07:08:09')).toBe('5/1')
   })
   it('QR pairing bolak-balik', () => {
     expect(parsePairing(pairingUri('192.168.43.1', 4127, 'ukssekolahA'))).toBe('192.168.43.1:4127@ukssekolahA')

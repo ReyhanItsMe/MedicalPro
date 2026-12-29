@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Cloud,
   DatabaseBackup,
+  ExternalLink,
   KeyRound,
   Laptop,
   QrCode,
@@ -17,7 +18,7 @@ import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { AuthTemplate } from '@/components/templates/AuthTemplate'
 import { Shake } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
-import { parseCloudPairing, parsePairing } from '@/lib/format'
+import { parseCloudPairing, parsePairing, SITE_URL } from '@/lib/format'
 import { call, restoreBackup } from '@/services/api'
 import { useApp } from '@/stores/app'
 import { scanQr, toast } from '@/stores/ui'
@@ -380,6 +381,15 @@ export function OnboardingPage() {
                   <p className="text-caption font-normal text-text-secondary">
                     Masukkan kode lisensi <code className="font-mono">MEDPRO....</code> untuk mengaktifkan Host. Client HP relawan tidak perlu lisensi, cukup Scan QR dari Host.
                   </p>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={ExternalLink}
+                    className="w-fit"
+                    onClick={() => window.open(SITE_URL, '_blank', 'noopener,noreferrer')}
+                  >
+                    Belum punya lisensi? Buka situs resmi
+                  </Button>
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <CustomInput
                       placeholder="MEDPRO.eyJzY2hvb2wi..."

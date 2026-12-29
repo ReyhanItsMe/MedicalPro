@@ -13,6 +13,8 @@ use crate::{
 };
 
 const KINDS: [&str; 3] = ["WARNING", "INFO", "SUCCESS"];
+/// Batas jam pasien boleh berstatus RESTING sebelum diingatkan.
+pub const LONG_REST_HOURS: i64 = 7;
 
 pub fn list(c: &Connection) -> AppResult<Value> {
     Ok(json!({
@@ -23,9 +25,8 @@ pub fn list(c: &Connection) -> AppResult<Value> {
     }))
 }
 
-fn push(c: &Connection, key: &str, kind: &str, title: &str, body: &str, page: Option<&str>) -> AppResult<bool> {
-    let dedupe = format!("{key}:{}", today_str());
-    let exists = int(c, "SELECT COUNT(*) FROM notifications WHERE dedupe_key = ?1", [&dedupe])? > 0;
+fn push_with(c: &Connection, dedupe: &str, kind: &str, title: &str, body: &str, page: Option<&str>) -> AppResult<bool> {
+    let exists = int(c, "SELECT COUNT(*) FROM notifications WHERE dedupe_key = ?1", [dedupe])? > 0;
     if exists {
         return Ok(false);
     }
@@ -34,6 +35,11 @@ fn push(c: &Connection, key: &str, kind: &str, title: &str, body: &str, page: Op
         params![kind, title, body, page, dedupe, now_str()],
     )?;
     Ok(true)
+}
+
+/// Sekali per kondisi per hari (dipakai notifikasi harian seperti stok/agenda).
+fn push(c: &Connection, key: &str, kind: &str, title: &str, body: &str, page: Option<&str>) -> AppResult<bool> {
+    push_with(c, &format!("{key}:{}", today_str()), kind, title, body, page)
 }
 
 /// Memeriksa kondisi dan membuat notifikasi baru. Mengembalikan daftar yang baru dibuat.
@@ -63,6 +69,30 @@ pub fn sync(c: &Connection) -> AppResult<Done> {
         )?
     {
         created.push(json!({ "title": "Ruang UKS hampir penuh", "body": format!("{occupied} pasien dari kapasitas {capacity}") }));
+    }
+
+    // Pasien berstatus istirahat terlalu lama: khawatir tertinggal di UKS / lupa
+    // di-check-out. Dideduplikasi per kunjungan (bukan per hari) agar tidak spam.
+    for v in rows(
+        c,
+        "SELECT t.id, t.check_in_at, p.full_name FROM treatments t
+           JOIN patients p ON p.id = t.patient_id WHERE t.status = 'RESTING'
+           ORDER BY t.check_in_at LIMIT 20",
+        [],
+    )? {
+        let (Some(id), Some(name)) = (v["id"].as_i64(), v["full_name"].as_str()) else { continue };
+        let Some(check_in) = v["check_in_at"].as_str() else { continue };
+        let Ok(start) = crate::utils::parse_dt(check_in) else { continue };
+        let minutes = (crate::utils::now() - start).num_minutes();
+        if minutes < LONG_REST_HOURS * 60 {
+            continue;
+        }
+        let hours = minutes / 60;
+        let title = format!("{name} sudah {hours} jam istirahat di UKS");
+        let body = format!("Masuk pukul {}. Cek kondisi siswa lalu check-out bila sudah pulih.", &check_in.replace('T', " ")[11..16.min(check_in.len())]);
+        if push_with(c, &format!("resting-long-{id}"), "WARNING", &title, &body, Some("patients"))? {
+            created.push(json!({ "title": title, "body": body }));
+        }
     }
 
     let low = rows(

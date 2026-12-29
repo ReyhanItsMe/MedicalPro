@@ -1,5 +1,5 @@
 import { Badge } from '@/components/atoms/Badge'
-import { cx } from '@/lib/format'
+import { cx, decimal } from '@/lib/format'
 import type { Treatment } from '@/types'
 
 const TRIAGE: Record<NonNullable<Treatment['triage']>, [string, 'success' | 'warning' | 'danger']> = {
@@ -18,7 +18,7 @@ export function VitalsChips({ t, className }: { t: Treatment; className?: string
   if (t.systolic != null || t.diastolic != null)
     chips.push({ key: 'td', text: `TD ${t.systolic ?? '–'}/${t.diastolic ?? '–'}` })
   if (t.pulse != null) chips.push({ key: 'nadi', text: `Nadi ${t.pulse}` })
-  if (t.temperature != null) chips.push({ key: 'suhu', text: `Suhu ${t.temperature}°C` })
+  if (t.temperature != null) chips.push({ key: 'suhu', text: `Suhu ${decimal(t.temperature, 1)}°C` })
   if (t.respiration != null) chips.push({ key: 'napas', text: `Napas ${t.respiration}` })
 
   const triage = t.triage ? TRIAGE[t.triage] : null

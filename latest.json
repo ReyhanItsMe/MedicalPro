@@ -1,6 +1,6 @@
 {
-  "version": "1.8.0",
+  "version": "1.9.0",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
-  "changelog": "Editor foto (potong/putar/balik) sebelum simpan dengan kompresi maks 1 MB, data siswa bisa langsung didaftarkan jadi relawan, aturan GRACE/EXPIRED (Host kembali ke QR lokal + tetap bisa backup, Client auto-logout), antrean sinkronisasi pull-then-push, backup Cloud ke .medpro-backup, serta perbaikan UI teks panjang.",
+  "changelog": "Lisensi kini ditegakkan: mode Akun Pusat tanpa lisensi tidak bisa menambah/mengubah data (Client QR Pairing tetap gratis) dengan tautan situs resmi; notifikasi otomatis pasien istirahat >7 jam; editor foto dengan bingkai potong 4 handle + area luar gelap; angka desimal rapi (34.5 bukan 34.5000000004); label grafik tidak lagi bertabrakan; kartu statistik bisa diklik ke halaman terkait; toast maksimal 3; status bar Android gelap dengan ikon terang; halaman Perangkat punya izin Notifikasi & tombol Periksa Update.",
   "published_at": "2026-12-29"
 }

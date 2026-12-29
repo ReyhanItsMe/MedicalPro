@@ -374,6 +374,7 @@ export type CoreEvent =
   | { type: 'cloud_locked'; cloud_state: 'GRACE' | 'EXPIRED'; message: string }
   | { type: 'cloud_local_fallback'; cloud_state: 'GRACE' | 'EXPIRED'; message: string }
   | { type: 'absent'; count: number }
+  | { type: 'notify'; items: { title: string; body: string }[] }
   | { type: 'sync_error'; message: string }
   | { type: 'update'; update: { version: string; current: string; download_url: string; changelog: string } }
   | { type: 'error'; message: string }

@@ -69,6 +69,25 @@ pub fn upper_bound(to: &str) -> String {
 }
 
 /// Menjalankan query dan memetakan tiap baris menjadi objek JSON sesuai nama kolom.
+/// Membulatkan nilai desimal agar tidak ada artefak floating-point di UI/ekspor.
+///
+/// `temperature` dibulatkan ke 1 desimal (suhu tubuh), nilai lain ke 6 desimal —
+/// cukup untuk menghapus sisa hitungan seperti `34.5000000004` tanpa merusak
+/// presisi jumlah stok.
+fn tidy_decimals(row: &mut Map<String, Value>) {
+    for (key, v) in row.iter_mut() {
+        let Some(raw) = v.as_f64() else { continue };
+        if !raw.is_finite() {
+            continue;
+        }
+        let digits = if key == "temperature" { 10.0 } else { 1_000_000.0 };
+        let rounded = (raw * digits).round() / digits;
+        if (rounded - raw).abs() > f64::EPSILON {
+            *v = serde_json::json!(rounded);
+        }
+    }
+}
+
 pub fn rows(c: &Connection, sql: &str, p: impl Params) -> AppResult<Vec<Value>> {
     let mut st = c.prepare_cached(sql)?;
     let names: Vec<String> = st.column_names().map(str::to_string).collect();
@@ -85,6 +104,7 @@ pub fn rows(c: &Connection, sql: &str, p: impl Params) -> AppResult<Vec<Value>> 
             };
             m.insert(n.clone(), v);
         }
+        tidy_decimals(&mut m);
         out.push(Value::Object(m));
     }
     Ok(out)

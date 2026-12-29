@@ -3,6 +3,7 @@ import {
   CloudDownload,
   DatabaseBackup,
   Download,
+  ExternalLink,
   Info,
   KeyRound,
   LogOut,
@@ -30,11 +31,19 @@ import { CloudLicenseCard } from '@/components/organisms/CloudLicenseCard'
 import { UpdateBanner } from '@/components/organisms/UpdateBanner'
 import { CloudPairingCard } from '@/components/organisms/CloudPairingCard'
 import { QrPairingCard } from '@/components/organisms/QrPairingCard'
-import { cameraPermission, openCameraSettings, permissionLabel, requestCamera } from '@/services/permissions'
+import {
+  cameraPermission,
+  openCameraSettings,
+  openSystemSettings,
+  permissionLabel,
+  requestCamera,
+} from '@/services/permissions'
+import { notifyPermission, requestNotify } from '@/services/notify'
 import { isAndroid } from '@/services/platform'
 import { useSfx } from '@/design-system/sound/useSfx'
-import { dateTime, NETWORK_MODES } from '@/lib/format'
+import { dateTime, NETWORK_MODES, SITE_URL } from '@/lib/format'
 import { call, restoreBackup, saveBackup, saveCloudBackup } from '@/services/api'
+import { openExternal } from '@/services/links'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { usePrefs } from '@/stores/prefs'
@@ -45,7 +54,7 @@ import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, Settings
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.8.0'
+const APP_VERSION = '1.9.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 
@@ -64,10 +73,13 @@ export function SettingsPage() {
       : 'profile') as Section,
   )
 
+  const [notifyState, setNotifyState] = useState<'granted' | 'denied' | 'prompt' | null>(null)
+  const [checking, setChecking] = useState(false)
   const [camState, setCamState] = useState<PermissionState | null>(null)
 
-  // Status izin kamera dibaca ulang setiap tab Perangkat dibuka.
+  // Status izin kamera & notifikasi dibaca ulang setiap tab Perangkat dibuka.
   useEffect(() => {
+    void notifyPermission().then(setNotifyState)
     if (!isAndroid) return
     void cameraPermission().then(setCamState)
   }, [sec])
@@ -95,6 +107,25 @@ export function SettingsPage() {
   const [rules, setRules] = useState<SettingsMap | null>(boot?.settings ?? null)
   const [deviceName, setDeviceName] = useState(status?.device_name ?? '')
   const [busy, setBusy] = useState(false)
+  // Periksa update manual (tombol di tab Perangkat). `app.update` memaksa
+  // pengecekan ulang ke latest.json GitHub, bukan menunggu cache 12 jam.
+  const checkUpdate = async () => {
+    setChecking(true)
+    try {
+      const info = await call<{ version: string; current: string; download_url: string } | null>('app.update')
+      if (info && info.version) {
+        toast('info', `Versi ${info.version} tersedia`, 'Versi terpasang ' + info.current + '.')
+        if (info.download_url) await openExternal(info.download_url)
+      } else {
+        toast('success', 'Aplikasi sudah terbaru', `Versi terpasang ${APP_VERSION}.`)
+      }
+    } catch (e) {
+      toast('error', 'Gagal memeriksa update', e instanceof Error ? e.message : 'Periksa koneksi internet lalu coba lagi.')
+    } finally {
+      setChecking(false)
+    }
+  }
+
   const [licenseKey, setLicenseKey] = useState('')
   const [showLicenseForm, setShowLicenseForm] = useState(false)
   const license = boot?.license ?? status?.license
@@ -388,6 +419,20 @@ export function SettingsPage() {
                 </div>
               </dl>
             )}
+
+            <div className="flex flex-col gap-2 rounded-md border border-border-subtle bg-bg-subtle p-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-caption text-text-secondary">
+                Belum punya kode lisensi? Minta ke pengelola sekolah lewat situs resmi MedicalPro.
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={ExternalLink}
+                onClick={() => window.open(SITE_URL, '_blank', 'noopener,noreferrer')}
+              >
+                medicalpro.prixmastudio.web.id
+              </Button>
+            </div>
 
             {isHost && (!license?.active || showLicenseForm) && (
               <div className="grid gap-2">
@@ -805,6 +850,49 @@ export function SettingsPage() {
             )}
           </section>
 
+          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-h2">Izin Notifikasi</h2>
+                <p className="text-caption text-text-secondary">
+                  Dipakai untuk pengingat pasien yang terlalu lama istirahat di UKS (&gt;7 jam), stok menipis, dan
+                  pengingat agenda. Tanpa izin ini, pengingat hanya muncul di halaman Notifikasi aplikasi.
+                </p>
+              </div>
+              <Badge
+                tone={
+                  notifyState === 'granted' ? 'success' : notifyState === 'denied' ? 'danger' : notifyState === null ? 'neutral' : 'warning'
+                }
+              >
+                {notifyState === 'granted'
+                  ? 'Diizinkan'
+                  : notifyState === 'denied'
+                    ? 'Ditolak'
+                    : notifyState === null
+                      ? 'Tidak tersedia'
+                      : 'Belum diminta'}
+              </Badge>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="primary"
+                icon={Volume2}
+                onClick={() => void requestNotify().then((v) => v && setNotifyState(v))}
+                disabled={notifyState === null}
+              >
+                Minta Izin Notifikasi
+              </Button>
+              <Button variant="secondary" onClick={() => void openSystemSettings()} disabled={!isAndroid}>
+                Buka Pengaturan Android
+              </Button>
+            </div>
+            <AlertBanner tone="info" icon={Info} title="Izin runtime lain">
+              MedicalPro hanya memakai dua izin runtime: <span className="font-semibold">Kamera</span> (pindai QR) dan{' '}
+              <span className="font-semibold">Notifikasi</span>. Berkas foto &amp; cadangan memakai pemilih berkas sistem, jadi
+              tidak perlu izin penyimpanan tambahan.
+            </AlertBanner>
+          </section>
+
           <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
             <h2 className="text-h2">Tentang Aplikasi</h2>
             <dl className="grid gap-2 text-body">
@@ -821,6 +909,17 @@ export function SettingsPage() {
                 <dd className="font-semibold">{isHost ? 'Akun Pusat (Host)' : 'Perangkat Terhubung (Client)'}</dd>
               </div>
             </dl>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" icon={CloudDownload} loading={checking} onClick={() => void checkUpdate()}>
+                Periksa Update
+              </Button>
+              <Button variant="ghost" icon={ExternalLink} onClick={() => void openExternal(`${SITE_URL}#harga`)}>
+                Harga &amp; Lisensi Resmi
+              </Button>
+            </div>
+            <p className="text-caption text-text-secondary">
+              Pemeriksaan memakai <span className="font-mono">latest.json</span> resmi di GitHub Releases — bukan Supabase.
+            </p>
           </section>
         </div>
       )}

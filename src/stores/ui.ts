@@ -35,9 +35,19 @@ export const go = (page: Page, section?: string) => {
 
 let nextId = 1
 export const dismiss = (id: number) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+/**
+ * Menampilkan toast ber-timer. Maksimal **3** tampil bersamaan: saat toast ke-4
+ * muncul, toast paling lama (paling atas) langsung dibuang. Judul yang sama
+ * tidak diduplikasi, hanya diperbarui.
+ */
+export const MAX_TOASTS = 3
 export const toast = (kind: ToastKind, title: string, text?: string) => {
   if (kind !== 'info') sound.play(kind)
-  set((s) => ({ toasts: [...s.toasts.filter((t) => t.title !== title), { id: nextId++, kind, title, text }].slice(-4) }))
+  set((s) => {
+    const kept = s.toasts.filter((t) => t.title !== title)
+    const next = [...kept, { id: nextId++, kind, title, text }]
+    return { toasts: next.length > MAX_TOASTS ? next.slice(next.length - MAX_TOASTS) : next }
+  })
 }
 
 /** Pengganti window.confirm berbasis CustomModal. */

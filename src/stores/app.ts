@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { call, onEvent } from '@/services/api'
+import { pushNative } from '@/services/notify'
 import type { AppStatus, Bootstrap } from '@/types'
 import { toast, useUi } from './ui'
 
@@ -74,6 +75,14 @@ export const startApp = () => {
     }
     if (e.type === 'absent') toast('warning', `${e.count} relawan tercatat tidak hadir`, 'Lihat halaman Jaga & Presensi.')
     if (e.type === 'update') toast('info', `Versi ${e.update.version} tersedia`, 'Buka Pengaturan untuk halaman unduh.')
+    // Notifikasi berkala dari inti Rust (mis. pasien istirahat > 7 jam):
+    // tampilkan di OS + segarkan halaman Notifikasi.
+    if (e.type === 'notify') {
+      const first = e.items[0]
+      if (first) toast('warning', first.title, first.body)
+      for (const it of e.items.slice(0, 3)) void pushNative(it.title, it.body)
+      bump()
+    }
     if (e.type === 'sync_error') toast('error', 'Sinkronisasi Cloud tertunda', e.message)
     if (e.type === 'error') toast('error', e.message)
   })

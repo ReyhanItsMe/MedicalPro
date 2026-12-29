@@ -204,6 +204,29 @@ karena template-nya memakai ikon default Tauri.
   Panduan: `docs/LISENSI.md`.
 - Status permintaan fitur ada di `docs/ROADMAP-v1.1.md` (termasuk tambahan v1.4).
 
+## Ringkasan v1.9.0 (perbaikan bug & UX)
+
+- **Lisensi ditegakkan**: mode **Akun Pusat** tanpa lisensi aktif tidak bisa menambah/mengubah data
+  (pesan jelas + tombol ke `https://medicalpro.prixmastudio.web.id`), sedangkan **Client QR Pairing
+  tetap gratis** karena hanya menumpang Host berlisensi.
+- **Angka desimal rapi**: suhu tampil `34.5` (bukan `34.5000000004`); Rust menormalkan kolom `REAL`
+  di `rows()` sehingga UI, Excel, PDF, CSV, dan JSON ikut bersih.
+- **Notifikasi pasien lama**: pasien berstatus `RESTING` lebih dari **7 jam** memicu notifikasi
+  (halaman Notifikasi + notifikasi OS), dicek tiap 5 menit dengan dedupe sekali per kunjungan.
+- **Editor foto**: bingkai potong dengan **4 handle pojok** + area luar gelap, garis sepertiga,
+  tombol *Seluruh Foto*, hasil tetap JPEG ≤1 MB.
+- **Grafik & responsivitas**: label sumbu X memakai `29/12` dengan jarak adaptif (tidak bertumpuk),
+  teks audit panjang dipotong aman, dan kartu statistik punya area sentuh ≥44 px.
+- **Navigasi dari kartu statistik**: kartu Dashboard/Statistik bisa diklik ke halaman sumber datanya
+  (Kas → Kas & RAB, Inventaris → Inventaris, Sanksi/Presensi → Jaga & Presensi, dst.).
+- **Toast maksimal 3**; toast ke-4 membuang yang paling lama.
+- **Android**: status bar & navigation bar **gelap dengan ikon terang** (tema XML + `MainActivity.kt`
+  lewat `scripts/prepare-android-assets.mjs`).
+- **Halaman Perangkat**: status & tombol izin **Notifikasi**, penjelasan izin runtime lain, serta
+  tombol **Periksa Update** (`latest.json` GitHub Releases).
+- Perbaikan bug: format waktu backup `2026-12-29 07:49:00` kini diterima (`parse_dt` menerima spasi
+  maupun `T`), dan bug sesi `/addschoolpage` di repo web (cookie sesi tertimpa) sudah diperbaiki.
+
 ## Ringkasan v1.8.0 (rilis Android universal)
 
 - **Editor foto** sebelum simpan (potong, putar 90°, balik H/V) untuk foto obat & foto relawan;

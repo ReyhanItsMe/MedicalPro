@@ -30,10 +30,10 @@ import { EmptyState } from '@/components/molecules/EmptyState'
 import { StatCard } from '@/components/molecules/StatCard'
 import { VitalsChips } from '@/components/molecules/VitalsChips'
 import { DataTable } from '@/components/organisms/DataTable'
-import { ATTENDANCE, addDays, date, dateTime, duration, number, today } from '@/lib/format'
+import { ATTENDANCE, addDays, date, dateTime, duration, number, shortDate, today } from '@/lib/format'
 import { formatQty } from '@/lib/units'
 import { run, useQuery } from '@/services/query'
-import { toast } from '@/stores/ui'
+import { go, toast } from '@/stores/ui'
 import type { StatsFull, Treatment, Triage } from '@/types'
 
 const TRIAGE_TONE: Record<Triage | 'BELUM', 'success' | 'warning' | 'danger' | 'neutral'> = {
@@ -49,6 +49,16 @@ const TRIAGE_LABEL: Record<Triage | 'BELUM', string> = {
   BELUM: 'Belum dinilai',
 }
 const DOW = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
+
+/**
+ * Jarak label sumbu X agar tidak saling menimpa: label `29/12` butuh ~34 px,
+ * jadi bila ruang per titik lebih sempit dari itu, sebagian label dilewati.
+ */
+const xInterval = (points: number, width: number) => {
+  if (points <= 1) return 0
+  const perPoint = width / points
+  return Math.max(0, Math.ceil(34 / perPoint) - 1)
+}
 
 /** Wadah grafik yang bisa digeser ke samping bila datanya banyak. */
 function HScroll({ children, hint }: { children: React.ReactNode; hint: string }) {
@@ -119,7 +129,10 @@ export function StatsPage() {
     [s?.treatments],
   )
   const daySeries = useMemo(
-    () => Object.entries(perDay).sort(([a], [b]) => a.localeCompare(b)).map(([d, count]) => ({ label: date(d).slice(0, 6), count })),
+    () =>
+      Object.entries(perDay)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([d, count]) => ({ label: shortDate(d), full: date(d), count })),
     [perDay],
   )
 
@@ -174,10 +187,42 @@ export function StatsPage() {
 
       {s && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-          <StatCard label="Total Kunjungan" value={number(s.totals.visits)} note={`${date(s.from)} – ${date(s.to)}`} icon={HeartPulse} tone="pmi" />
-          <StatCard label="Siswa Dilayani" value={number(s.totals.patients_served)} note={`dari ${number(s.totals.patients_total)} siswa terdaftar`} icon={Users} tone="info" />
-          <StatCard label="Sedang Istirahat" value={number(s.totals.resting)} note={`kapasitas ${capacity?.limit ?? '-'} orang`} icon={Clock} tone={capacity?.level === 'HIGH' ? 'danger' : 'warning'} />
-          <StatCard label="Rata-rata Durasi" value={duration(s.totals.avg_rest_minutes)} note={`terlama ${duration(s.totals.longest_rest)}`} icon={Activity} tone="neutral" />
+          <StatCard
+            label="Total Kunjungan"
+            value={number(s.totals.visits)}
+            note={`${date(s.from)} – ${date(s.to)}`}
+            icon={HeartPulse}
+            tone="pmi"
+            actionLabel="Lihat Kunjungan"
+            onClick={() => go('patients')}
+          />
+          <StatCard
+            label="Siswa Dilayani"
+            value={number(s.totals.patients_served)}
+            note={`dari ${number(s.totals.patients_total)} siswa terdaftar`}
+            icon={Users}
+            tone="info"
+            actionLabel="Buka Data Pasien"
+            onClick={() => go('patients')}
+          />
+          <StatCard
+            label="Sedang Istirahat"
+            value={number(s.totals.resting)}
+            note={`kapasitas ${capacity?.limit ?? '-'} orang`}
+            icon={Clock}
+            tone={capacity?.level === 'HIGH' ? 'danger' : 'warning'}
+            actionLabel="Pantau Ruang UKS"
+            onClick={() => go('patients')}
+          />
+          <StatCard
+            label="Rata-rata Durasi"
+            value={duration(s.totals.avg_rest_minutes)}
+            note={`terlama ${duration(s.totals.longest_rest)}`}
+            icon={Activity}
+            tone="neutral"
+            actionLabel="Data Transparan"
+            onClick={() => setTab('transparan')}
+          />
         </div>
       )}
 
@@ -201,7 +246,7 @@ export function StatsPage() {
             <p className="mb-2 text-h3">Kunjungan per Hari</p>
             <HScroll hint={daySeries.length * 34 > 320 ? 'Geser ke samping untuk melihat hari lain' : 'Seluruh rentang tampil'}>
               <div style={{ width: Math.max(320, daySeries.length * 34) }}>
-                <AreaChart width={Math.max(320, daySeries.length * 34)} height={220} data={daySeries} margin={{ top: 6, right: 10, bottom: 0, left: -16 }}>
+                <AreaChart width={Math.max(320, daySeries.length * 34)} height={230} data={daySeries} margin={{ top: 6, right: 12, bottom: 4, left: -16 }}>
                   <defs>
                     <linearGradient id="visitFill" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="var(--color-pmi-600)" stopOpacity={0.35} />
@@ -209,9 +254,22 @@ export function StatsPage() {
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-subtle)" vertical={false} />
-                  <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} />
+                  <XAxis
+                    dataKey="label"
+                    tickLine={false}
+                    axisLine={false}
+                    fontSize={11}
+                    minTickGap={12}
+                    interval={xInterval(daySeries.length, Math.max(320, daySeries.length * 34))}
+                    angle={daySeries.length > 14 ? -35 : 0}
+                    height={daySeries.length > 14 ? 44 : 24}
+                    textAnchor={daySeries.length > 14 ? 'end' : 'middle'}
+                  />
                   <YAxis tickLine={false} axisLine={false} fontSize={11} allowDecimals={false} />
-                  <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }} />
+                  <Tooltip
+                    labelFormatter={(_v, payload) => (payload?.[0]?.payload as { full?: string })?.full ?? ''}
+                    contentStyle={{ borderRadius: 10, border: '1px solid var(--color-border-subtle)', fontSize: 12 }}
+                  />
                   <Area type="monotone" dataKey="count" name="Kunjungan" stroke="var(--color-pmi-600)" strokeWidth={2} fill="url(#visitFill)" />
                 </AreaChart>
               </div>
@@ -258,7 +316,12 @@ export function StatsPage() {
             </section>
             <section className="grid gap-4">
               <div className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
-                <p className="mb-2 text-h3">Relawan Penanganan</p>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-h3">Relawan Penanganan</p>
+                  <Button size="sm" variant="ghost" onClick={() => go('duty')}>
+                    Buka Relawan
+                  </Button>
+                </div>
                 {s.handlers.length ? (
                   <ul className="grid gap-1.5">
                     {s.handlers.map((h) => (
@@ -275,7 +338,12 @@ export function StatsPage() {
                 )}
               </div>
               <div className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
-                <p className="mb-2 text-h3">Pemakaian Obat / Alat</p>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-h3">Pemakaian Obat / Alat</p>
+                  <Button size="sm" variant="ghost" onClick={() => go('inventory')}>
+                    Buka Inventaris
+                  </Button>
+                </div>
                 {s.medicines.length ? (
                   <ul className="grid gap-1.5">
                     {s.medicines.slice(0, 12).map((m) => (
@@ -295,14 +363,24 @@ export function StatsPage() {
           </div>
 
           <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
-            <p className="mb-2 text-h3">Presensi Relawan</p>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-h3">Presensi Relawan</p>
+              <Button size="sm" variant="ghost" onClick={() => go('duty')}>
+                Buka Relawan
+              </Button>
+            </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               {s.duty.by_status.length ? (
                 s.duty.by_status.map((d) => (
-                  <div key={d.status} className="rounded-md border border-border-subtle bg-bg-subtle px-3 py-2">
+                  <button
+                    key={d.status}
+                    type="button"
+                    onClick={() => go('duty')}
+                    className="min-h-11 rounded-md border border-border-subtle bg-bg-subtle px-3 py-2 text-left transition-colors select-none hover:border-border-strong hover:bg-bg-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pmi-600"
+                  >
                     <p className="text-caption text-text-secondary">{ATTENDANCE[d.status][0]}</p>
                     <p className="tnum text-h2">{number(d.count)}</p>
-                  </div>
+                  </button>
                 ))
               ) : (
                 <p className="col-span-full text-caption text-text-muted">Belum ada data presensi.</p>
@@ -315,10 +393,42 @@ export function StatsPage() {
       {s && !empty && tab === 'tindak' && (
         <div className="grid gap-5">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard label="SpO₂ Rendah (<94%)" value={number(s.vitals.spo2_low)} note="indikasi kekurangan oksigen" icon={Stethoscope} tone={s.vitals.spo2_low ? 'danger' : 'neutral'} />
-            <StatCard label="Demam (≥37,5°C)" value={number(s.vitals.fever)} note="perlu pemantauan" icon={Thermometer} tone={s.vitals.fever ? 'warning' : 'neutral'} />
-            <StatCard label="Tekanan Darah Tinggi" value={number(s.vitals.hypertension)} note="sistolik ≥140" icon={Activity} tone={s.vitals.hypertension ? 'warning' : 'neutral'} />
-            <StatCard label="Tanda Vital Terukur" value={number(s.vitals.measured)} note={`dari ${number(s.totals.visits)} kunjungan`} icon={Syringe} tone="info" />
+            <StatCard
+              label="SpO₂ Rendah (<94%)"
+              value={number(s.vitals.spo2_low)}
+              note="indikasi kekurangan oksigen"
+              icon={Stethoscope}
+              tone={s.vitals.spo2_low ? 'danger' : 'neutral'}
+              actionLabel="Lihat Data Mentah"
+              onClick={() => setTab('transparan')}
+            />
+            <StatCard
+              label="Demam (≥37,5°C)"
+              value={number(s.vitals.fever)}
+              note="perlu pemantauan"
+              icon={Thermometer}
+              tone={s.vitals.fever ? 'warning' : 'neutral'}
+              actionLabel="Lihat Data Mentah"
+              onClick={() => setTab('transparan')}
+            />
+            <StatCard
+              label="Tekanan Darah Tinggi"
+              value={number(s.vitals.hypertension)}
+              note="sistolik ≥140"
+              icon={Activity}
+              tone={s.vitals.hypertension ? 'warning' : 'neutral'}
+              actionLabel="Lihat Data Mentah"
+              onClick={() => setTab('transparan')}
+            />
+            <StatCard
+              label="Tanda Vital Terukur"
+              value={number(s.vitals.measured)}
+              note={`dari ${number(s.totals.visits)} kunjungan`}
+              icon={Syringe}
+              tone="info"
+              actionLabel="Lihat Data Mentah"
+              onClick={() => setTab('transparan')}
+            />
           </div>
 
           <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">

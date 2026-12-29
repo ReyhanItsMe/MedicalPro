@@ -1,4 +1,4 @@
-//! Keadaan aplikasi: mode perangkat (Host/Client), database, server, dan event UI.
+/// Keadaan aplikasi: mode perangkat (Host/Client), database, server, dan event UI.
 //! Tidak bergantung pada Tauri supaya bisa diuji penuh tanpa WebView.
 use std::{
     fs,
@@ -26,6 +26,12 @@ use crate::{
     updates,
     utils::{self, args::Args, ip::local_ips, now_str},
 };
+
+/// Perintah yang tetap boleh walau lisensi belum aktif (aktivasi, onboarding,
+/// Cloud, antrean, dan pembaruan status) — sisanya butuh lisensi.
+fn license_exempt(cmd: &str) -> bool {
+    ["app.", "license.", "cloud.", "queue.", "notify.read"].iter().any(|p| cmd.starts_with(p))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -208,6 +214,23 @@ impl Core {
                 self.emit(json!({ "type": "changed", "table": "duty_attendances" }));
                 self.emit(json!({ "type": "absent", "count": added.unwrap_or(0) }));
             }
+            // Pemindaian notifikasi berkala (stok, kapasitas UKS, pasien istirahat
+            // > 7 jam, agenda) tiap 5 menit. Yang baru dibuat dikirim ke UI agar
+            // muncul di halaman Notifikasi sekaligus sebagai notifikasi native OS.
+            if beat % 5 == 0 {
+                let fresh = self.with_db(|c| {
+                    let tx = c.transaction()?;
+                    let done = db::notify::sync(&tx)?;
+                    tx.commit()?;
+                    Ok(done.value.get("created").cloned().unwrap_or_else(|| json!([])))
+                });
+                if let Ok(items) = fresh {
+                    if items.as_array().is_some_and(|a| !a.is_empty()) {
+                        self.emit(json!({ "type": "notify", "items": items }));
+                        self.emit(json!({ "type": "changed", "table": "notifications" }));
+                    }
+                }
+            }
         }
     }
 
@@ -297,6 +320,16 @@ impl Core {
     // ---- Akses data ----
 
     pub async fn run_local(self: &Arc<Self>, cmd: String, args: Value, request_id: Option<String>, remote: Option<String>) -> AppResult<Value> {
+        // Lisensi sekolah wajib aktif untuk menulis data di perangkat Akun Pusat.
+        // Perangkat Client tetap gratis — ia hanya menumpang Host yang berlisensi.
+        // Membaca data, aktivasi lisensi, onboarding, dan fitur Cloud tetap terbuka
+        // supaya pengguna bisa masuk lalu mengaktifkan lisensinya.
+        if !commands::is_read(&cmd) && !license_exempt(&cmd) && !self.license_status().active {
+            return biz(
+                "Lisensi sekolah belum aktif. Aktivasi kode lisensi di Pengaturan > Profil Sekolah \
+                 (atau buka https://medicalpro.prixmastudio.web.id) sebelum menambah data.",
+            );
+        }
         let me = self.clone();
         let out: AppResult<(Value, Option<&'static str>)> = tokio::task::spawn_blocking(move || {
             let ctx = Ctx {

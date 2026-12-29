@@ -30,10 +30,39 @@ pub fn today_str() -> String {
     now().date().to_string()
 }
 
+/// Format waktu yang diterima aplikasi.
+///
+/// Data bisa datang dengan huruf **`T`** (format internal `DT`) atau **spasi**
+/// (mis. isi `demo.medpro-backup` lama, ekspor SQLite, atau tempelan manual),
+/// dengan/tanpa detik, serta RFC 3339 berzona (`...+07:00`/`...Z`).
+pub const DT_FORMATS: &[&str] = &[
+    DT,
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M",
+    "%Y-%m-%d %H:%M",
+    "%Y-%m-%dT%H:%M:%S%.f",
+    "%Y-%m-%d %H:%M:%S%.f",
+];
+
 pub fn parse_dt(s: &str) -> AppResult<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(s, DT)
-        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M"))
-        .or_else(|_| biz(format!("Format waktu tidak valid: {s}")))
+    let text = s.trim();
+    if text.is_empty() {
+        return biz("Format waktu tidak valid: kosong");
+    }
+    for f in DT_FORMATS {
+        if let Ok(dt) = NaiveDateTime::parse_from_str(text, f) {
+            return Ok(dt);
+        }
+    }
+    // RFC 3339 (mis. baris dari Cloud): buang zona waktunya.
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(text) {
+        return Ok(dt.naive_local());
+    }
+    // Tanggal saja (mis. `2026-12-29`) dianggap tengah malam.
+    if let Ok(d) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+        return Ok(d.and_hms_opt(0, 0, 0).unwrap_or_default());
+    }
+    biz(format!("Format waktu tidak valid: {s}"))
 }
 
 pub fn parse_date(s: &str) -> AppResult<NaiveDate> {

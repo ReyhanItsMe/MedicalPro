@@ -18,7 +18,7 @@ import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
 import { StatCard } from '@/components/molecules/StatCard'
-import { addDays, ATTENDANCE, date, daysUntil, number, rupiah, today } from '@/lib/format'
+import { addDays, ATTENDANCE, date, daysUntil, number, rupiah, shortDate, today } from '@/lib/format'
 import { formatQty } from '@/lib/units'
 import { call } from '@/services/api'
 import { exportCsv, exportExcel, exportJson, exportPdf } from '@/services/export'
@@ -44,7 +44,10 @@ export function DashboardPage() {
   const chartData = useMemo(
     () =>
       (stats?.visit_series ?? []).map((d) => ({
-        label: date(d.date).slice(0, 6),
+        // `29/12` lebih ringkas dari `29 Des` sehingga label tidak bertumpuk
+        // saat grafik menyempit di HP.
+        label: shortDate(d.date),
+        full: date(d.date),
         count: d.count,
       })),
     [stats?.visit_series],
@@ -160,6 +163,8 @@ export function DashboardPage() {
             note={`${stats.visits.resting} sedang istirahat · ${stats.visits.month} bulan ini`}
             icon={HeartPulse}
             tone="pmi"
+            actionLabel="Buka Data Pasien"
+            onClick={() => go('patients')}
           />
           <StatCard
             label="Total Inventaris"
@@ -167,6 +172,8 @@ export function DashboardPage() {
             note={`Nilai aset ${rupiah(stats.inventory.asset_value)}`}
             icon={Package}
             tone="info"
+            actionLabel="Buka Inventaris"
+            onClick={() => go('inventory')}
           />
           <StatCard
             label="Saldo Kas UKS"
@@ -174,6 +181,8 @@ export function DashboardPage() {
             note={`+${rupiah(stats.cash.income)} / -${rupiah(stats.cash.expense)}`}
             icon={Wallet}
             tone="success"
+            actionLabel="Buka Kas UKS"
+            onClick={() => go('cash')}
           />
           <StatCard
             label="Sanksi Jaga Aktif"
@@ -181,6 +190,8 @@ export function DashboardPage() {
             note={`${stats.inventory.expiring.length} mendekati kedaluwarsa`}
             icon={ShieldAlert}
             tone={stats.duty.active_sanctions > 0 ? 'warning' : 'neutral'}
+            actionLabel="Buka Relawan & Jaga"
+            onClick={() => go('duty')}
           />
         </div>
       )}
@@ -242,9 +253,16 @@ export function DashboardPage() {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-subtle)" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} tickLine={false} axisLine={false} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
+                  tickLine={false}
+                  axisLine={false}
+                  minTickGap={14}
+                />
                 <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} tickLine={false} axisLine={false} />
                 <Tooltip
+                  labelFormatter={(_v, payload) => (payload?.[0]?.payload as { full?: string })?.full ?? ''}
                   contentStyle={{
                     borderRadius: 12,
                     border: '1px solid var(--color-border-subtle)',

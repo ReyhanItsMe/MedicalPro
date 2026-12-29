@@ -34,6 +34,11 @@ export async function openCameraSettings(): Promise<void> {
   }
 }
 
+/** Membuka halaman pengaturan aplikasi Android (izin apa pun, bukan hanya kamera). */
+export async function openSystemSettings(): Promise<void> {
+  await openCameraSettings()
+}
+
 /** Label manusiawi untuk status izin. */
 export const permissionLabel = (state: PermissionState | null): string => {
   if (state === null) return 'Tidak tersedia di perangkat ini'

@@ -62,9 +62,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Cap waktu demo memakai format internal aplikasi (`YYYY-MM-DDTHH:MM:SS`)
+/// supaya check-out/edit data demo tidak gagal karena beda pemisah tanggal.
 fn stamp(day_offset: i64, hour: u32) -> String {
-    let now = chrono::Utc::now() + chrono::Duration::days(day_offset);
-    format!("{} {:02}:{:02}:00", now.format("%Y-%m-%d"), hour, (hour * 7) % 60)
+    let now = chrono::Local::now().naive_local() + chrono::Duration::days(day_offset);
+    format!("{}T{:02}:{:02}:00", now.format("%Y-%m-%d"), hour, (hour * 7) % 60)
 }
 
 fn seed(c: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {

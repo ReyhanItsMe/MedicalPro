@@ -29,15 +29,21 @@ export function AuditLogTimeline({ logs }: { logs: AuditLog[] }) {
             className="absolute top-4 -left-[25px] grid size-2.5 rounded-full border-2 border-bg-canvas bg-pmi-600"
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="neutral">{ACTION_LABEL[l.action] ?? l.action}</Badge>
-              <span className="text-caption font-semibold text-text-secondary">{l.device_name}</span>
+            {/* Nama perintah panjang (mis. account.change_password) dipotong agar
+                tidak mendorong waktu ke luar kartu di HP kecil. */}
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Badge tone="neutral" className="max-w-[52vw] sm:max-w-none">
+                <span className="truncate">{ACTION_LABEL[l.action] ?? l.action}</span>
+              </Badge>
+              <span className="min-w-0 max-w-full truncate text-caption font-semibold text-text-secondary">
+                {l.device_name}
+              </span>
             </div>
-            <time className="tnum text-caption font-normal text-text-muted">{dateTime(l.created_at)}</time>
+            <time className="tnum shrink-0 text-caption font-normal text-text-muted">{dateTime(l.created_at)}</time>
           </div>
           <p className="mt-1.5 flex items-start gap-1.5 text-body text-text-primary">
             <Icon as={History} size={14} className="mt-1 shrink-0 text-text-muted" />
-            <span>{l.summary}</span>
+            <span className="min-w-0 break-words">{l.summary}</span>
           </p>
         </li>
       ))}
