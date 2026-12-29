@@ -1,6 +1,8 @@
 import { motion } from 'framer-motion'
 import {
   Activity,
+  Bell,
+  CalendarDays,
   ChartColumn,
   DatabaseBackup,
   HeartPulse,
@@ -17,7 +19,7 @@ import { Icon } from '@/components/atoms/Icon'
 import { spring } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
 import { cx } from '@/lib/format'
-import { go, openNetwork, useUi, type Page } from '@/stores/ui'
+import { go, openCalendar, openNetwork, useUi, type Page } from '@/stores/ui'
 import { CustomModal } from '../CustomModal'
 
 const TAB_ITEMS: { id: Page; label: string; icon: typeof Activity }[] = [
@@ -58,7 +60,7 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
     )
   }
 
-  const moreActive = page === 'duty' || page === 'cash' || page === 'stats' || page === 'settings'
+  const moreActive = page === 'duty' || page === 'cash' || page === 'stats' || page === 'notify' || page === 'settings'
 
   return (
     <>
@@ -105,6 +107,12 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
       <CustomModal open={more} onClose={() => setMore(false)} title="Menu Lainnya" size="sm">
         <div className="grid gap-2">
           {[
+            {
+              icon: Bell,
+              title: 'Notifikasi',
+              text: 'Peringatan kapasitas, stok, kedaluwarsa & pengingat',
+              onClick: () => pick('notify'),
+            },
             { icon: ChartColumn, title: 'Statistik Lengkap', text: 'Semua kunjungan, tanda vital, relawan & rujukan', onClick: () => pick('stats') },
             { icon: Users, title: 'Jaga & Presensi', text: 'Jadwal relawan, scan hadir & sanksi', onClick: () => pick('duty') },
             { icon: Wallet, title: 'Kas & RAB', text: 'Buku kas UKS, rencana belanja & realisasi', onClick: () => pick('cash') },
@@ -115,6 +123,15 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
               onClick: () => {
                 setMore(false)
                 openNetwork(true)
+              },
+            },
+            {
+              icon: CalendarDays,
+              title: 'Kalender & Pengingat',
+              text: 'Agenda, hari libur & pengingat kedaluwarsa',
+              onClick: () => {
+                setMore(false)
+                openCalendar(true)
               },
             },
             { icon: DatabaseBackup, title: 'Backup & Restore', text: 'Arsip .zip database & foto lokal', onClick: () => pick('settings', 'backup') },

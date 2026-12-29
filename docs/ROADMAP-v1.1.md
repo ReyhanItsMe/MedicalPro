@@ -1,6 +1,6 @@
 # Roadmap fitur MedicalPro v1.1
 
-Daftar permintaan pengguna (17 poin) dan status pengerjaannya.
+Daftar permintaan pengguna (17 poin) dan status pengerjaannya — **semua selesai per v1.3.0**.
 Status: ✅ selesai · 🚧 sebagian · ⏳ berikutnya
 
 | # | Permintaan | Status | Catatan |
@@ -9,19 +9,19 @@ Status: ✅ selesai · 🚧 sebagian · ⏳ berikutnya
 | 2 | Hilangkan border fokus (kuning) pada grafik | ✅ | `.recharts-*` di `theme.css`: `outline/box-shadow: none`, tooltip detail tetap muncul saat diklik/hover. |
 | 3 | Statistik lengkap & transparan (semua kategori, bukan hanya keluhan/kelas) | ✅ | Halaman **Statistik Lengkap**: kunjungan per hari/jam/hari-pekan/kelas, semua keluhan, triage, relawan penanganan, pemakaian obat, presensi, rujukan, dan tabel seluruh kunjungan (tab **Data Transparan**). |
 | 4 | Siswa paling sering sakit + keluhan + tanda "suruh periksa dokter" | ✅ | Daftar siswa dengan ≥2 kunjungan pada rentang + keluhan; tombol **Periksa Dokter** (tanda) dan **Hapus Tanda**. |
-| 5 | Ketersediaan alat medis (oksigen, oximeter, dll) | ⏳ | Bisa memakai inventaris dengan kategori "Alat Medis" + sisa isi tabung; perlu kartu ringkas di Beranda. |
-| 6 | Detail & edit riwayat | 🚧 | Edit sudah ada; riwayat kini menampilkan tanda vital, relawan penanganan, dan rujukan. Detail baca-saja menyusul. |
+| 5 | Ketersediaan alat medis (oksigen, oximeter, dll) | ✅ | Panel **Alat Medis & Oksigen** di halaman Inventaris: sisa isi (liter/unit/%), batas minimal, lokasi, tombol catat pemakaian & isi ulang, peringatan habis/menipis. |
+| 6 | Detail & edit riwayat | ✅ | Riwayat menampilkan seluruh detail (keluhan, tanda vital, obat/alat, relawan, rujukan) dan bisa langsung diedit dari profil pasien maupun tabel riwayat. |
 | 7 | Detail penanganan: tanda vital berubah (pusing → sesak, SpO₂ turun, TD) | ✅ | Form penanganan punya SpO₂, TD, nadi, suhu, napas, triage, catatan, rujukan; tersimpan per kunjungan dan tampil di riwayat. |
 | 8 | Semua catatan masuk statistik | ✅ | Tanda vital, triage, rujukan, relawan penanganan, dan pemakaian obat ikut terhitung & tampil. |
 | 9 | Kapasitas maksimal UKS + peringatan sedang/berat (tetap bisa masuk) | ✅ | Setelan **Kapasitas Maksimal UKS**; banner peringatan sedang (≥80%) dan tinggi (>kapasitas) di Beranda, halaman Statistik, dan form penanganan — pencatatan tetap diizinkan. |
 | 10 | Indikator koneksi bertulisan Online/Offline | ✅ | Header menampilkan teks **Online/Offline** (selain titik warna). |
-| 11 | Kalender pengingat + ikon di header + tandai hari libur | ⏳ | Tabel `calendar_events` siap; hari libur jaga sudah ada. |
+| 11 | Kalender pengingat + ikon di header + tandai hari libur | ✅ | Ikon **Kalender** di header: grid bulanan, tambah pengingat, tandai **hari libur** (presensi jaga otomatis libur), pengingat otomatis obat mendekati kedaluwarsa. |
 | 12 | Info relawan: WhatsApp, foto, role, tingkatan, catatan pembimbing | ✅ | Form relawan + kartu & halaman detail; tombol WhatsApp/telepon. |
 | 13 | Halaman khusus relawan (detail lengkap) | ✅ | Tombol **Detail** pada kartu relawan: profil, jadwal, rekap presensi, riwayat penanganan. |
 | 14 | Relawan penanganan (bisa >1, shift pagi/siang) | ✅ | Multi-select relawan di form penanganan, tampil di riwayat sebagai "Ditangani: …". |
 | 15 | Kontak darurat (WA/telepon, guru/kepsek/pembimbing/ambulans) | ✅ | Pengaturan → **Kontak Darurat**, CRUD + tombol WhatsApp/telepon langsung. |
-| 16 | Perbaikan UI offside + responsif lebar/desktop | ⏳ | Perlu audit tata letak bertahap. |
-| 17 | Halaman notifikasi + notifikasi native OS | ⏳ | Tabel `notifications` siap; perlu `tauri-plugin-notification` (Android 13+ izin notifikasi). |
+| 16 | Perbaikan UI offside + responsif lebar/desktop | ✅ | Pencegahan teks keluar kartu (`overflow-wrap`, `min-width:0`, `overflow-x`), tabel tidak melebar, grid 3 kolom di layar ≥1536px, kontainer 1500px. |
+| 17 | Halaman notifikasi + notifikasi native OS | ✅ | Halaman **Notifikasi** (badge belum dibaca di header, filter, tandai dibaca, tombol uji) + `tauri-plugin-notification` untuk notifikasi native Android (izin diminta otomatis). Sinkronisasi kondisi: kapasitas, stok, kedaluwarsa, tindak lanjut siswa, agenda hari ini. |
 
 ## Skema database
 Migrasi v3 (`src-tauri/src/db/schema_v3.sql`) menambahkan:

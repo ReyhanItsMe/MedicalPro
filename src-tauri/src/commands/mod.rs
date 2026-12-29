@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 
 use crate::{
-    db::{account, cash, contacts, duty, flags, inventory, patients, rab, settings, stats},
+    db::{account, assets, calendar, cash, contacts, duty, flags, inventory, notify, patients, rab, settings, stats},
     error::{biz, AppResult},
     utils::{self, args::Args, now_str},
 };
@@ -41,7 +41,7 @@ impl Done {
 const READS: &[&str] = &[
     "bootstrap", "class.list", "item.list", "item.detail", "photo.get", "patient.list", "patient.by_qr", "patient.detail",
     "treatment.list", "duty.day", "volunteer.list", "volunteer.detail", "contact.list", "flag.list",
-    "stats.full", "sanction.list", "cash.list", "rab.list", "stats.summary", "stats.report",
+    "stats.full", "asset.list", "calendar.list", "notify.list", "sanction.list", "cash.list", "rab.list", "stats.summary", "stats.report",
     "audit.list", "session.list",
 ];
 
@@ -112,6 +112,9 @@ fn read(c: &Connection, ctx: &Ctx, cmd: &str, a: &Value) -> AppResult<Value> {
         "rab.list" => rab::list(c)?.into(),
         "stats.summary" => stats::summary(c, a)?,
         "stats.full" => stats::full(c, a)?,
+        "asset.list" => assets::list(c)?.into(),
+        "calendar.list" => calendar::list(c, a)?,
+        "notify.list" => notify::list(c)?,
         "flag.list" => flags::list(c, a)?.into(),
         "stats.report" => stats::report(c, a)?,
         "audit.list" => account::audit_list(c, a)?.into(),
@@ -144,6 +147,15 @@ fn write(c: &Connection, ctx: &Ctx, cmd: &str, a: &Value) -> AppResult<Done> {
         "contact.delete" => contacts::delete(c, a),
         "flag.save" => flags::save(c, a),
         "flag.clear" => flags::clear(c, a),
+        "asset.save" => assets::save(c, a),
+        "asset.adjust" => assets::adjust(c, a),
+        "asset.delete" => assets::delete(c, a),
+        "calendar.save" => calendar::save(c, a),
+        "calendar.toggle" => calendar::toggle(c, a),
+        "calendar.delete" => calendar::delete(c, a),
+        "notify.sync" => notify::sync(c),
+        "notify.read" => notify::read(c, a),
+        "notify.save" => notify::save(c, a),
         "volunteer.delete" => duty::delete_volunteer(c, a),
         "duty.scan" => duty::scan(c, a),
         "duty.mark" => duty::mark(c, a),

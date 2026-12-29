@@ -155,6 +155,37 @@ html.scanning .qr-scanner-root * {
   visibility: visible !important;
 }
 
+/* Kesamaan tata letak: teks & kartu tidak boleh mendorong halaman melebar.
+   `min-width: 0` wajib pada anak flex agar `truncate` benar-benar bekerja. */
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+main,
+section,
+article,
+aside,
+header,
+footer,
+nav {
+  min-width: 0;
+}
+h1,
+h2,
+h3,
+p,
+li,
+dt,
+dd,
+code {
+  overflow-wrap: anywhere;
+}
+.recharts-wrapper,
+.recharts-responsive-container {
+  min-width: 0 !important;
+}
+
 /* Grafik (Recharts): klik/hover pada titik tidak boleh memunculkan kotak fokus
    kuning bawaan peramban. Detail tetap muncul lewat tooltip. */
 .recharts-wrapper,

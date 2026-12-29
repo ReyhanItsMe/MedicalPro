@@ -192,7 +192,7 @@ export function StatsPage() {
             </div>
           </section>
 
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
             <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
               <p className="mb-2 text-h3">Kunjungan per Kelas</p>
               <Bars data={s.by_class.slice(0, 12).map((c) => ({ label: c.name, count: c.count }))} />

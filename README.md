@@ -171,4 +171,10 @@ karena template-nya memakai ikon default Tauri.
   (dengan tanda **Periksa Dokter**), dan tabel seluruh kunjungan untuk audit.
 - **Kapasitas UKS** diatur di Pengaturan → Operasional. Peringatan *sedang* muncul saat ruang
   terisi ≥80% dan *tinggi* saat melebihi kapasitas; pasien baru tetap boleh dicatat.
-- Roadmap fitur berikutnya ada di `docs/ROADMAP-v1.1.md`.
+- Panel **Alat Medis & Oksigen** (Inventaris) memantau sisa isi tabung oksigen/alat medis beserta batas minimal.
+- **Kalender UKS** (ikon di header) untuk pengingat & penanda hari libur; hari libur otomatis
+  meliburkan presensi jaga. Pengingat obat mendekati kedaluwarsa muncul otomatis.
+- Halaman **Notifikasi** (ikon lonceng + badge) berisi peringatan kapasitas, stok, kedaluwarsa,
+  tindak lanjut siswa, dan agenda hari ini. Notifikasi juga dikirim ke sistem operasi lewat
+  `@tauri-apps/plugin-notification` (izin diminta saat pertama dipakai).
+- Status 17 permintaan fitur ada di `docs/ROADMAP-v1.1.md`.

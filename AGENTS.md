@@ -162,3 +162,12 @@ Saat menerima tugas pengembangan fitur atau perbaikan bug:
   `patient_flags`, `calendar_events`, dan `notifications`.
 - Membuka tautan luar (WhatsApp/telepon) memakai `@tauri-apps/plugin-opener` lewat
   `src/services/links.ts`; jangan memakai `window.open` langsung sebagai jalur utama.
+
+## v1.3 — alat medis, kalender, notifikasi
+
+- `schema_v4.sql`: tabel `medical_assets` + kolom `notifications.dedupe_key` (unik per hari).
+- Modul DB baru: `assets.rs` (alat medis/oksigen), `calendar.rs` (pengingat & hari libur yang
+  tersinkron ke `duty_holidays`), `notify.rs` (inbox + `sync` yang membuat notifikasi dari
+  kondisi nyata: kapasitas, stok menipis, kedaluwarsa, tanda dokter, agenda hari ini).
+- Notifikasi native memakai `@tauri-apps/plugin-notification` lewat `src/services/notify.ts`;
+  jangan memanggil plugin langsung dari komponen agar izin & kegagalan ditangani satu tempat.

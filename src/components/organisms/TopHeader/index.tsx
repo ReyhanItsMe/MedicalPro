@@ -1,16 +1,19 @@
-import { DatabaseBackup, QrCode } from 'lucide-react'
+import { Bell, CalendarDays, DatabaseBackup, QrCode } from 'lucide-react'
 import { Avatar } from '@/components/atoms/Avatar'
 import { Button } from '@/components/atoms/Button'
 import { Icon } from '@/components/atoms/Icon'
 import { ConnectionPill, useConnection } from '@/components/molecules/ConnectionPill'
 import { cx, daysUntil } from '@/lib/format'
 import { useApp } from '@/stores/app'
-import { go, openNetwork, useUi, type Page } from '@/stores/ui'
+import { go, openCalendar, openNetwork, useUi, type Page } from '@/stores/ui'
+import { useQuery } from '@/services/query'
+import type { NotifyInbox } from '@/types'
 
 const TITLES: Record<Page, [string, string]> = {
   dashboard: ['Beranda & Statistik', 'Ringkasan operasional UKS'],
   patients: ['Pasien & Berobat', 'Layanan kunjungan dan istirahat'],
   stats: ['Statistik Lengkap', 'Semua data kunjungan, tanda vital, relawan & tindak lanjut'],
+  notify: ['Notifikasi', 'Peringatan sistem, pengingat & notifikasi perangkat'],
   inventory: ['Inventaris', 'Obat, alat P3K & bahan habis pakai'],
   duty: ['Jaga & Presensi', 'Jadwal relawan, absensi QR & sanksi'],
   cash: ['Kas & RAB', 'Buku kas dan rencana anggaran biaya'],
@@ -22,6 +25,8 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
   const boot = useApp((s) => s.boot)
   const status = useApp((s) => s.status)
   const conn = useConnection()
+  const inbox = useQuery<NotifyInbox>('notify.list')
+  const unread = inbox.data?.unread ?? 0
   const [title, sub] = TITLES[page]
 
   const last = boot?.settings.last_backup_at
@@ -49,6 +54,31 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
               <span className="absolute top-2 right-2 size-2 rounded-full bg-warning" aria-hidden />
             </button>
           )}
+
+          {/* Kalender & pengingat */}
+          <button
+            type="button"
+            onClick={() => openCalendar(true)}
+            aria-label="Buka kalender & pengingat"
+            className="grid size-11 place-items-center rounded-md border border-border-subtle text-text-secondary transition-colors hover:bg-bg-subtle"
+          >
+            <Icon as={CalendarDays} size={18} />
+          </button>
+
+          {/* Notifikasi */}
+          <button
+            type="button"
+            onClick={() => go('notify')}
+            aria-label={unread ? `Notifikasi, ${unread} belum dibaca` : 'Notifikasi'}
+            className="relative grid size-11 place-items-center rounded-md border border-border-subtle text-text-secondary transition-colors hover:bg-bg-subtle"
+          >
+            <Icon as={Bell} size={18} />
+            {unread > 0 && (
+              <span className="tnum absolute -top-1 -right-1 grid min-w-5 place-items-center rounded-full bg-pmi-600 px-1 text-caption font-bold text-white">
+                {unread > 9 ? '9+' : unread}
+              </span>
+            )}
+          </button>
 
           {/* Mobile compact connection dot */}
           <button

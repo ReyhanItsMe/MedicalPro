@@ -1,10 +1,13 @@
 //! Koneksi SQLite, migrasi otomatis, dan pembantu query.
 pub mod account;
+pub mod assets;
+pub mod calendar;
 pub mod cash;
 pub mod contacts;
 pub mod duty;
 pub mod flags;
 pub mod inventory;
+pub mod notify;
 pub mod patients;
 pub mod rab;
 pub mod settings;
@@ -23,6 +26,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_v1.sql"),
     include_str!("schema_v2.sql"),
     include_str!("schema_v3.sql"),
+    include_str!("schema_v4.sql"),
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

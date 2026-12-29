@@ -25,6 +25,7 @@ import { SearchBar } from '@/components/molecules/SearchBar'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { CustomModal } from '@/components/organisms/CustomModal'
 import { InventoryForm } from '@/components/organisms/InventoryForm'
+import { MedicalAssets } from '@/components/organisms/MedicalAssets'
 import { date, dateTime, daysUntil, MUTATION, number, rupiah } from '@/lib/format'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
@@ -195,6 +196,9 @@ export function InventoryPage() {
 
   return (
     <div className="grid gap-5">
+      {/* Alat medis & oksigen: ketersediaan dipantau terpisah dari obat habis pakai */}
+      <MedicalAssets />
+
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SearchBar value={search} onChange={setSearch} placeholder="Cari nama obat atau alat..." className="min-w-60 flex-1" />

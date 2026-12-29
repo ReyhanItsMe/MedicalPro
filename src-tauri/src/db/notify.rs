@@ -1,0 +1,172 @@
+//! Notifikasi dalam aplikasi + pemicu notifikasi native OS.
+//! `sync` memeriksa kondisi penting (kapasitas UKS, stok menipis, obat kedaluwarsa,
+//! siswa bertanda dokter, agenda hari ini) lalu menyimpan notifikasi baru sekali
+//! per kondisi per hari sehingga tidak menumpuk.
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+
+use super::{int, rows, settings};
+use crate::{
+    commands::Done,
+    error::{biz, AppResult},
+    utils::{args::Args, now_str, today_str},
+};
+
+const KINDS: [&str; 3] = ["WARNING", "INFO", "SUCCESS"];
+
+pub fn list(c: &Connection) -> AppResult<Value> {
+    Ok(json!({
+        "unread": int(c, "SELECT COUNT(*) FROM notifications WHERE read_at IS NULL", [])?,
+        "items": rows(c,
+            "SELECT id, kind, title, body, page, read_at, created_at FROM notifications
+             ORDER BY (read_at IS NOT NULL), created_at DESC, id DESC LIMIT 100", [])?,
+    }))
+}
+
+fn push(c: &Connection, key: &str, kind: &str, title: &str, body: &str, page: Option<&str>) -> AppResult<bool> {
+    let dedupe = format!("{key}:{}", today_str());
+    let exists = int(c, "SELECT COUNT(*) FROM notifications WHERE dedupe_key = ?1", [&dedupe])? > 0;
+    if exists {
+        return Ok(false);
+    }
+    c.execute(
+        "INSERT INTO notifications(kind, title, body, page, dedupe_key, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![kind, title, body, page, dedupe, now_str()],
+    )?;
+    Ok(true)
+}
+
+/// Memeriksa kondisi dan membuat notifikasi baru. Mengembalikan daftar yang baru dibuat.
+pub fn sync(c: &Connection) -> AppResult<Done> {
+    let mut created: Vec<Value> = Vec::new();
+    let capacity = settings::get_int(c, "uks_capacity")?.max(1);
+    let occupied = int(c, "SELECT COUNT(*) FROM treatments WHERE status = 'RESTING'", [])?;
+    if occupied as f64 > capacity as f64 {
+        if push(
+            c,
+            "capacity-high",
+            "WARNING",
+            &format!("Kapasitas UKS terlampaui ({occupied}/{capacity})"),
+            "Pasien tetap bisa dicatat. Siapkan rujukan dan hubungi kontak darurat bila perlu.",
+            Some("patients"),
+        )? {
+            created.push(json!({ "title": "Kapasitas UKS terlampaui", "body": format!("{occupied} pasien dari kapasitas {capacity}") }));
+        }
+    } else if occupied as f64 >= capacity as f64 * 0.8 {
+        if push(
+            c,
+            "capacity-medium",
+            "WARNING",
+            &format!("Ruang UKS hampir penuh ({occupied}/{capacity})"),
+            "Pulangkan pasien yang sudah membaik agar ruang tetap tersedia.",
+            Some("patients"),
+        )? {
+            created.push(json!({ "title": "Ruang UKS hampir penuh", "body": format!("{occupied} pasien dari kapasitas {capacity}") }));
+        }
+    }
+
+    let low = rows(
+        c,
+        "SELECT i.name FROM inventory_items i WHERE i.is_deleted = 0 AND i.min_stock > 0
+           AND (SELECT COALESCE(SUM(b.qty_remaining),0) FROM inventory_batches b WHERE b.item_id = i.id) < i.min_stock",
+        [],
+    )?;
+    if !low.is_empty() {
+        let names: Vec<String> = low.iter().filter_map(|v| v["name"].as_str().map(String::from)).collect();
+        if push(
+            c,
+            "stock-low",
+            "WARNING",
+            &format!("{} obat/alat stok menipis", names.len()),
+            &names.join(", "),
+            Some("inventory"),
+        )? {
+            created.push(json!({ "title": "Stok menipis", "body": names.join(", ") }));
+        }
+    }
+
+    let warn_days = settings::get_int(c, "expiry_warning_days")?;
+    let near = int(
+        c,
+        "SELECT COUNT(*) FROM inventory_batches WHERE qty_remaining > 0 AND expired_date IS NOT NULL AND expired_date <> ''
+           AND expired_date <= date(?1, '+' || ?2 || ' day')",
+        params![today_str(), warn_days],
+    )?;
+    if near > 0
+        && push(
+            c,
+            "expiring",
+            "INFO",
+            &format!("{near} batch obat mendekati kedaluwarsa"),
+            &format!("Periksa inventaris; stok akan dibuang otomatis setelah lewat tanggal."),
+            Some("inventory"),
+        )?
+    {
+        created.push(json!({ "title": "Obat mendekati kedaluwarsa", "body": format!("{near} batch") }));
+    }
+
+    let flagged = int(c, "SELECT COUNT(*) FROM patient_flags WHERE cleared_at IS NULL", [])?;
+    if flagged > 0
+        && push(
+            c,
+            "flag-doctor",
+            "INFO",
+            &format!("{flagged} siswa perlu tindak lanjut dokter"),
+            "Buka Statistik → Tanda Vital & Tindak Lanjut untuk detail.",
+            Some("stats"),
+        )?
+    {
+        created.push(json!({ "title": "Tindak lanjut dokter", "body": format!("{flagged} siswa bertanda") }));
+    }
+
+    let agenda = rows(
+        c,
+        "SELECT title FROM calendar_events WHERE date = ?1 AND kind = 'REMINDER' AND done = 0 ORDER BY id LIMIT 5",
+        [today_str()],
+    )?;
+    if !agenda.is_empty() {
+        let titles: Vec<String> = agenda.iter().filter_map(|v| v["title"].as_str().map(String::from)).collect();
+        if push(
+            c,
+            "agenda-today",
+            "INFO",
+            &format!("{} pengingat hari ini", titles.len()),
+            &titles.join(", "),
+            Some("calendar"),
+        )? {
+            created.push(json!({ "title": "Pengingat hari ini", "body": titles.join(", ") }));
+        }
+    }
+
+    let mut out = list(c)?;
+    out["created"] = json!(created);
+    Done::ok(out, "notifications", None, format!("Sinkronisasi notifikasi ({} baru)", created.len()))
+}
+
+/// Menandai satu atau semua notifikasi sebagai sudah dibaca.
+pub fn read(c: &Connection, a: &Value) -> AppResult<Done> {
+    match a.int("id") {
+        Some(id) => {
+            c.execute("UPDATE notifications SET read_at = ?1 WHERE id = ?2 AND read_at IS NULL", params![now_str(), id])?;
+        }
+        None => {
+            c.execute("UPDATE notifications SET read_at = ?1 WHERE read_at IS NULL", [now_str()])?;
+        }
+    }
+    Done::ok(json!(null), "notifications", None, "Menandai notifikasi dibaca")
+}
+
+/// Menyimpan notifikasi manual (dipakai tombol uji & modul lain).
+pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
+    let title = a.need_text("title", "Judul notifikasi")?;
+    let kind = a.text("kind").unwrap_or_else(|| "INFO".into());
+    if !KINDS.contains(&kind.as_str()) {
+        return biz("Jenis notifikasi tidak dikenal");
+    }
+    c.execute(
+        "INSERT INTO notifications(kind, title, body, page, created_at) VALUES (?1,?2,?3,?4,?5)",
+        params![kind, title, a.text("body"), a.text("page"), now_str()],
+    )?;
+    let id = c.last_insert_rowid();
+    Done::ok(json!({ "id": id }), "notifications", Some(id), format!("Membuat notifikasi {title}"))
+}

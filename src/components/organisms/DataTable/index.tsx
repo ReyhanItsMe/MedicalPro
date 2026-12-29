@@ -55,7 +55,7 @@ export function DataTable<T>({ rows, columns, rowKey, onRowClick, mobileCard, em
         </div>
       )}
       <div className={cx('overflow-x-auto rounded-lg border border-border-subtle bg-bg-elevated shadow-xs', mobileCard && 'hidden lg:block')}>
-        <table className="w-full border-collapse text-left text-body">
+        <table className="w-full min-w-full table-auto border-collapse text-left text-body">
           <thead>
             <tr className="border-b border-border-subtle bg-bg-subtle">
               {columns.map((c) => (

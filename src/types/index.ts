@@ -270,6 +270,51 @@ export interface Report {
   rabs: Rab[]
 }
 
+export interface MedicalAsset {
+  id: Id
+  name: string
+  kind: 'OKSIGEN' | 'ALAT' | 'LAIN'
+  qty: number
+  unit: string
+  min_qty: number
+  capacity_note: string | null
+  location: string | null
+  note: string | null
+  last_checked_at: string | null
+  updated_at: string
+  status: 0 | 1 | 2
+}
+export interface CalendarEvent {
+  id: Id
+  date: string
+  title: string
+  kind: 'HOLIDAY' | 'REMINDER'
+  note: string | null
+  done: 0 | 1
+}
+export interface CalendarMonth {
+  from: string
+  to: string
+  events: CalendarEvent[]
+  expiring: { name: string; expired_date: string; qty_remaining: number; unit: string }[]
+  holidays: { date: string; note: string | null }[]
+  today: string
+}
+export type NotifyKind = 'WARNING' | 'INFO' | 'SUCCESS'
+export interface AppNotification {
+  id: Id
+  kind: NotifyKind
+  title: string
+  body: string | null
+  page: string | null
+  read_at: string | null
+  created_at: string
+}
+export interface NotifyInbox {
+  unread: number
+  items: AppNotification[]
+  created?: { title: string; body: string }[]
+}
 export interface Session { id: Id; device_name: string; ip_address: string; connected_at: string; last_seen_at: string }
 export interface AuditLog { id: Id; device_name: string; action: string; target_table: string; summary: string; created_at: string }
 export interface QueueEntry { id: Id; cmd: string; args: string; created_at: string; status: 'PENDING' | 'FAILED'; error: string | null }

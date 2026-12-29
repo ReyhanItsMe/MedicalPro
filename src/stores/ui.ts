@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { sound } from '@/design-system/sound/SoundEngine'
 import type { Patient, Treatment } from '@/types'
 
-export type Page = 'dashboard' | 'patients' | 'inventory' | 'duty' | 'cash' | 'stats' | 'settings'
+export type Page = 'dashboard' | 'patients' | 'inventory' | 'duty' | 'cash' | 'stats' | 'notify' | 'settings'
 export type ToastKind = 'success' | 'warning' | 'error' | 'info'
 export interface Toast { id: number; kind: ToastKind; title: string; text?: string }
 export interface ConfirmOptions { title: string; text: string; action: string; danger?: boolean }
@@ -20,10 +20,11 @@ interface Ui {
   scan: { title: string; hint?: string; mode: ScanMode; allowMode: boolean; done: (r: ScanResult | null) => void } | null
   treatment: TreatmentDraft | null
   network: boolean
+  calendar: boolean
 }
 
 export const useUi = create<Ui>()(() => ({
-  page: 'dashboard', toasts: [], confirm: null, scan: null, treatment: null, network: false,
+  page: 'dashboard', toasts: [], confirm: null, scan: null, treatment: null, network: false, calendar: false,
 }))
 const set = useUi.setState
 
@@ -70,3 +71,4 @@ export const setScanMode = (mode: ScanMode) =>
 export const openTreatment = (treatment: TreatmentDraft) => set({ treatment })
 export const closeTreatment = () => set({ treatment: null })
 export const openNetwork = (network: boolean) => set({ network })
+export const openCalendar = (calendar: boolean) => set({ calendar })

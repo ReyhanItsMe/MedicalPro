@@ -5,6 +5,7 @@ import { Button } from '@/components/atoms/Button'
 import { Logo } from '@/components/atoms/Logo'
 import { ConfirmDialog } from '@/components/organisms/ConfirmDialog'
 import { CustomToast } from '@/components/organisms/CustomToast'
+import { CalendarSheet } from '@/components/organisms/CalendarSheet'
 import { NetworkPanel } from '@/components/organisms/NetworkPanel'
 import { QrScannerOverlay } from '@/components/organisms/QrScannerOverlay'
 import { TreatmentForm } from '@/components/organisms/TreatmentForm'
@@ -12,6 +13,7 @@ import { CashRabPage } from '@/components/pages/CashRabPage'
 import { DashboardPage } from '@/components/pages/DashboardPage'
 import { DutyPage } from '@/components/pages/DutyPage'
 import { InventoryPage } from '@/components/pages/InventoryPage'
+import { NotificationsPage } from '@/components/pages/NotificationsPage'
 import { OnboardingPage } from '@/components/pages/OnboardingPage'
 import { PatientsPage } from '@/components/pages/PatientsPage'
 import { SettingsPage } from '@/components/pages/SettingsPage'
@@ -34,6 +36,8 @@ function ActivePage({ page }: { page: Page }) {
       return <PatientsPage />
     case 'stats':
       return <StatsPage />
+    case 'notify':
+      return <NotificationsPage />
     case 'inventory':
       return <InventoryPage />
     case 'duty':
@@ -139,6 +143,7 @@ export function App() {
       <TreatmentForm />
       <NetworkPanel />
       <QrScannerOverlay />
+      <CalendarSheet />
       <ConfirmDialog />
       <CustomToast />
     </ReducedMotion>
