@@ -48,7 +48,7 @@ pub fn migrate(c: &mut Connection) -> AppResult<()> {
     let v: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let v = usize::try_from(v).unwrap_or(usize::MAX);
     if v > MIGRATIONS.len() {
-        return biz("Database dibuat oleh versi MedicalPro yang lebih baru. Perbarui aplikasi terlebih dahulu.");
+        return biz("Data sekolah ini dibuat oleh versi MedicalPro yang lebih baru. Perbarui aplikasi terlebih dahulu.");
     }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(v) {
         let tx = c.transaction()?;

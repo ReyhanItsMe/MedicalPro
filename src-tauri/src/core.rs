@@ -510,15 +510,18 @@ impl Core {
         Ok(self.cloud_payload())
     }
 
-    /// Aktivasi / perpanjangan lisensi cloud. Hanya Host; verifikasi lisensi offline
-    /// lama, username, dan nama sekolah diambil dari data lokal lalu diperiksa server.
+    /// **Verifikasi token Cloud** (tombol "Verifikasi" di Setelan). Hanya Host.
+    ///
+    /// Tidak ada paket/durasi yang dikirim dari aplikasi: masa aktif dan paket
+    /// sepenuhnya ditetapkan admin saat menerbitkan token, lalu diperiksa Server
+    /// Pusat (nama sekolah + ID lisensi offline + masa berlaku).
     async fn cloud_activate(self: Arc<Self>, a: Value) -> AppResult<Value> {
         if lock(&self.device).mode != Mode::Host {
-            return biz("Aktivasi lisensi cloud hanya bisa dilakukan di perangkat Akun Pusat (Host)");
+            return biz("Verifikasi Cloud hanya bisa dilakukan di perangkat Akun Pusat (Host)");
         }
         let lic = self.license_status();
         if !lic.active {
-            return biz("Aktifkan lisensi offline MedicalPro terlebih dahulu sebelum lisensi cloud");
+            return biz("Aktifkan kode lisensi MedicalPro terlebih dahulu, lalu verifikasi token Cloud");
         }
         let offline_id = a.text("offline_license_id").or(lic.id).unwrap_or_default();
         let acc = self
@@ -526,29 +529,21 @@ impl Core {
             .ok_or_else(|| AppError::Business("Akun Pusat belum dibuat di perangkat ini".into()))?;
         let username = a.text("username").or_else(|| acc["username"].as_str().map(String::from)).unwrap_or_default();
         let school_name = a.text("school_name").or_else(|| acc["school_name"].as_str().map(String::from)).unwrap_or_default();
-        let code = a.need_text("code", "Kode lisensi cloud")?;
-        let plan = a.text("plan").unwrap_or_else(|| "SCHOOL".into());
-        let days = a.int("duration_days").unwrap_or(365);
-        // Nama sekolah wajib sama dengan lisensi offline (sudah dicek di atas),
-        // dan akun cloud dibuat otomatis dari kode lisensi — tanpa form email.
-        let level = acc["school_level"].as_str().unwrap_or("SMK").to_string();
-        let year = acc["academic_year"].as_str().unwrap_or("2026/2027").to_string();
+        let token = a.need_text("code", "Token Cloud")?;
         let sub = self
             .cloud
-            .host_activate(crate::cloud::HostActivate {
-                code: &code,
+            .verify_code(crate::cloud::CloudVerify {
+                code: &token,
                 offline_license_id: &offline_id,
                 username: &username,
                 school_name: &school_name,
-                level: &level,
-                academic_year: &year,
-                plan: &plan,
-                days,
             })
             .await?;
+        let aktif = sub["can_write"].as_bool().unwrap_or(false) || sub["status"].as_str() == Some("GRACE");
         self.cache_cloud(&sub);
-        self.save_device(|d| d.cloud = true)?;
-        self.audit_cloud("cloud.activate", &format!("Lisensi cloud aktif ({plan}, {days} hari)"));
+        self.save_device(|d| d.cloud = aktif)?;
+        let plan = sub["plan"].as_str().unwrap_or("CLOUD").to_string();
+        self.audit_cloud("cloud.verify", &format!("Token Cloud diverifikasi ({plan})"));
         self.emit(json!({ "type": "status" }));
         self.emit(json!({ "type": "changed", "table": "app_settings" }));
         let mut out = self.cloud_payload();
@@ -905,7 +900,7 @@ impl Core {
             if g.is_none() {
                 *g = Some(db::open(&me.dir.join(backup::DB_NAME))?);
             }
-            let Some(c) = g.as_mut() else { return biz("Database tidak bisa dibuka") };
+            let Some(c) = g.as_mut() else { return biz("Data sekolah di perangkat ini tidak bisa dibuka") };
             let tx = c.transaction()?;
             let st = license::activate_with_key(&tx, &key, &me.verifying_key)?;
             let summary = format!(
@@ -933,7 +928,7 @@ impl Core {
             if g.is_none() {
                 *g = Some(db::open(&me.dir.join(backup::DB_NAME))?);
             }
-            let Some(c) = g.as_mut() else { return biz("Database tidak bisa dibuka") };
+            let Some(c) = g.as_mut() else { return biz("Data sekolah di perangkat ini tidak bisa dibuka") };
             if !license::current_with_key(c, &me.verifying_key).active {
                 return biz("Lisensi MedicalPro belum aktif. Aktivasi kode lisensi terlebih dahulu untuk membuat Akun Pusat (Host). Perangkat Client tidak memerlukan lisensi.");
             }

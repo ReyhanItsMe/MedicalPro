@@ -66,7 +66,7 @@ impl IntoResponse for AppError {
 pub async fn start(core: Arc<Core>, port: u16) -> AppResult<Handle> {
     let listener = TcpListener::bind(("0.0.0.0", port))
         .await
-        .map_err(|e| AppError::Business(format!("Port {port} tidak bisa dipakai: {e}")))?;
+        .map_err(|e| AppError::Business(format!("Nomor jaringan {port} tidak bisa dipakai ({e}). Pilih nomor lain di Pengaturan.")))?;
     let port = listener.local_addr()?.port();
     let (stop, rx) = watch::channel(false);
     let srv = Srv { core, stop: rx.clone(), failures: Arc::default() };
@@ -114,7 +114,7 @@ async fn auth(s: &Srv, h: &HeaderMap) -> AppResult<String> {
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or_else(|| AppError::Unauthorized("Sesi tidak valid".into()))?
+        .ok_or_else(|| AppError::Unauthorized("Sesi berakhir. Silakan masuk kembali.".into()))?
         .to_string();
     let core = s.core.clone();
     tokio::task::spawn_blocking(move || core.check_session(&token)).await?

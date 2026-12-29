@@ -83,17 +83,12 @@ fn api_error(status: reqwest::StatusCode, body: &Value) -> AppError {
     }
 }
 
-/// Argumen aktivasi cloud dari Host (dibundel supaya tanda tangan fungsi tetap
-/// ringkas dan tidak melewati batas clippy).
-pub struct HostActivate<'a> {
+/// Data yang dibutuhkan untuk memverifikasi token Cloud di perangkat Host.
+pub struct CloudVerify<'a> {
     pub code: &'a str,
     pub offline_license_id: &'a str,
     pub username: &'a str,
     pub school_name: &'a str,
-    pub level: &'a str,
-    pub academic_year: &'a str,
-    pub plan: &'a str,
-    pub days: i64,
 }
 
 impl Cloud {
@@ -222,7 +217,7 @@ impl Cloud {
         let access = v["access_token"].as_str().unwrap_or("").to_string();
         let refresh = v["refresh_token"].as_str().unwrap_or("").to_string();
         if access.is_empty() || refresh.is_empty() {
-            return biz("Balasan login cloud tidak berisi token");
+            return biz("Server Pusat tidak mengirim sesi. Periksa koneksi internet lalu coba lagi.");
         }
         let ttl = v["expires_in"].as_i64().unwrap_or(3600);
         let session = Session {
@@ -242,7 +237,7 @@ impl Cloud {
     /// Memastikan token masih sah; memperbarui otomatis bila hampir kedaluwarsa.
     async fn token(&self) -> AppResult<String> {
         let Some(s) = self.session() else {
-            return Err(AppError::Unauthorized("Belum masuk ke akun cloud".into()));
+            return Err(AppError::Unauthorized("Belum tersambung ke Server Pusat".into()));
         };
         if s.expires_at - now_ms() > 60_000 {
             return Ok(s.access_token);
@@ -259,7 +254,7 @@ impl Cloud {
             Err(_) => {
                 // Refresh token ditolak = sesi berakhir (mis. diputus Host).
                 self.forget()?;
-                Err(AppError::Unauthorized("Sesi cloud berakhir. Silakan masuk kembali.".into()))
+                Err(AppError::Unauthorized("Sesi berakhir. Silakan sambungkan ulang.".into()))
             }
         }
     }
@@ -375,42 +370,32 @@ impl Cloud {
         self.sign_in(email, password).await.map(|_| ())
     }
 
-    /// Aktivasi cloud dari **kode lisensi cloud** saja (Host).
+    /// **Memverifikasi token Cloud** dari perangkat Akun Pusat (Host).
     ///
-    /// Langkah: turunkan identitas → masuk/daftar → pastikan sekolah ada di
-    /// cloud (`create_school` bila belum) → aktifkan lisensi lewat RPC yang juga
-    /// memverifikasi nama sekolah, username, dan ID lisensi offline.
-    pub async fn host_activate(&self, a: HostActivate<'_>) -> AppResult<Value> {
-        let (email, password) = Self::derived_credentials("host", a.code);
+    /// Alur: identitas cloud diturunkan dari token → masuk/daftar otomatis →
+    /// server memeriksa bahwa token memang terdaftar untuk sekolah ini (nama
+    /// sekolah dan ID lisensi offline ikut dicocokkan) → status langganan
+    /// (paket, tanggal berakhir, masa tenggang) dibaca ulang dari Server Pusat.
+    ///
+    /// Fungsi ini **tidak** mengubah masa aktif: durasi dan paket hanya bisa
+    /// ditetapkan admin lewat halaman penerbitan lisensi Cloud.
+    pub async fn verify_code(&self, v: CloudVerify<'_>) -> AppResult<Value> {
+        let (email, password) = Self::derived_credentials("host", v.code);
         self.sign_in_or_sign_up(&email, &password).await?;
-
-        // Verifikasi ke server: kode lisensi harus benar-benar terdaftar
-        // (cloud_licenses / licenses). Bila terdaftar, akun turunan langsung
-        // menjadi anggota sekolah tersebut — bukan membuat sekolah baru.
-        if !self.redeem_code(a.code, a.offline_license_id, a.school_name, a.username).await? {
-            // Kode belum ada di cloud: daftarkan sekolah baru dari data lokal
-            // (jalur aktivasi pertama), lalu server tetap memverifikasi kode.
-            self.rpc(
-                "create_school",
-                json!({
-                    "p_name": a.school_name.trim(),
-                    "p_level": a.level.trim(),
-                    "p_city": Value::Null,
-                    "p_advisor": Value::Null,
-                    "p_academic_year": a.academic_year.trim(),
-                }),
-            )
-            .await?;
+        if !self
+            .redeem_code(v.code, v.offline_license_id, v.school_name, v.username)
+            .await?
+        {
+            return biz(
+                "Token Cloud tidak dikenali. Pastikan admin sudah menerbitkan langganan Cloud untuk sekolah ini, \
+                 lalu salin token dengan benar.",
+            );
         }
-        self.activate(
-            a.code,
-            a.offline_license_id,
-            a.username,
-            a.school_name,
-            a.plan,
-            a.days,
-        )
-        .await
+        // redeem_code sudah menyimpan status langganan; ambil sekali lagi agar
+        // pemanggil mendapat data terbaru (termasuk masa tenggang).
+        let sub = self.rpc("cloud_subscription", json!({})).await?;
+        self.store_subscription(sub.clone())?;
+        Ok(sub)
     }
 
     /// Client menukar **token QR Pairing Cloud** menjadi keanggotaan sekolah,
@@ -453,22 +438,6 @@ impl Cloud {
             return Ok(true);
         }
         Ok(false)
-    }
-
-    /// Aktivasi/perpanjangan lisensi cloud dari Host. Verifikasi lisensi offline lama,
-    /// username, dan nama sekolah dilakukan server (RPC `cloud_activate_license`).
-    pub async fn activate(&self, code: &str, offline_license_id: &str, username: &str, school_name: &str, plan: &str, days: i64) -> AppResult<Value> {
-        let args = json!({
-            "p_code": code.trim(),
-            "p_offline_license_id": offline_license_id.trim(),
-            "p_username": username.trim(),
-            "p_school_name": school_name.trim(),
-            "p_plan": plan,
-            "p_duration_days": days,
-        });
-        let v = self.rpc("cloud_activate_license", args).await?;
-        self.store_subscription(v.clone())?;
-        Ok(v)
     }
 
     /// Cek ulang status langganan ke server (tombol "Perbarui Status Langganan").

@@ -285,7 +285,7 @@ export function OnboardingPage() {
                 <div>
                   <p className="font-bold text-text-primary">Buat Akun Pusat Baru (Host)</p>
                   <p className="text-caption font-normal text-text-secondary">
-                    Perangkat utama penyimpan database SQLite dan server jaringan lokal.
+                    Perangkat utama tempat data sekolah disimpan dan dibagikan ke HP relawan lewat jaringan lokal.
                   </p>
                 </div>
               </button>
@@ -344,7 +344,7 @@ export function OnboardingPage() {
             }}
             className="grid gap-4"
           >
-            {backHeader('Buat Akun Pusat', 'Inisialisasi database SQLite lokal untuk UKS sekolah Anda.')}
+            {backHeader('Buat Akun Pusat', 'Siapkan data sekolah di perangkat ini untuk UKS Anda.')}
 
             <div className="grid gap-3 rounded-lg border border-border-subtle bg-bg-subtle p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -480,7 +480,7 @@ export function OnboardingPage() {
             />
             {error && <p className="rounded-md bg-danger-soft px-3 py-2 text-caption font-semibold text-danger">{error}</p>}
             <Button type="submit" variant="primary" loading={busy} disabled={!status?.license?.active} className="w-full">
-              Buat Database &amp; Mulai
+              Buat Data &amp; Mulai
             </Button>
           </form>
         )}

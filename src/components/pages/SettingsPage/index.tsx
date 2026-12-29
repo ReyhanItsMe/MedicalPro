@@ -319,7 +319,7 @@ export function SettingsPage() {
     const ok = await ask({
       title: 'Keluar dari perangkat ini?',
       text: isHost
-        ? 'Server lokal akan dimatikan. Database lokal tetap aman di perangkat ini.'
+        ? 'Pembagian data lokal akan dimatikan. Data sekolah tetap aman di perangkat ini.'
         : 'Perangkat ini akan terputus dari Akun Pusat.',
       action: 'Keluar',
       danger: true,
@@ -337,12 +337,12 @@ export function SettingsPage() {
         onChange={setSec}
         tabs={[
           { value: 'profile', label: 'Profil Sekolah' },
-          { value: 'classes', label: 'Master Kelas' },
+          { value: 'classes', label: 'Daftar Kelas' },
           { value: 'rules', label: 'Operasional & Sanksi' },
           { value: 'contacts', label: 'Kontak Darurat' },
           { value: 'network', label: 'Jaringan & Audit' },
-          { value: 'audio', label: 'Suara (SFX)' },
-          { value: 'backup', label: 'Backup & Restore' },
+          { value: 'audio', label: 'Efek Suara' },
+          { value: 'backup', label: 'Cadangan & Pemulihan' },
           { value: 'device', label: 'Perangkat' },
         ]}
       />
@@ -514,7 +514,7 @@ export function SettingsPage() {
       {sec === 'classes' && (
         <div className="grid gap-5">
           <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
-            <h2 className="text-h2">Master Daftar Kelas</h2>
+            <h2 className="text-h2">Daftar Kelas</h2>
             <p className="text-caption text-text-secondary">
               Daftar ini menjadi satu-satunya sumber dropdown Kelas pada form pasien agar statistik tetap rapi.
             </p>
@@ -636,7 +636,7 @@ export function SettingsPage() {
               onChange={(v) => setRules({ ...rules, backup_interval_days: v ?? 7 })}
             />
             <NumberInput
-              label="Port Server Lokal"
+              label="Nomor Jaringan Server Lokal"
               value={rules.host_port}
               onChange={(v) => setRules({ ...rules, host_port: v ?? 4127 })}
             />
@@ -745,9 +745,9 @@ export function SettingsPage() {
           <div className="flex items-center gap-3">
             <Volume2 size={22} className="text-pmi-600" />
             <div>
-              <h2 className="text-h2">Efek Suara (SFX) Offline</h2>
+              <h2 className="text-h2">Efek Suara Offline</h2>
               <p className="text-caption text-text-secondary">
-                Dibangkitkan secara sintetis lewat Web Audio API (0 KB file audio).
+                Dibuat langsung oleh aplikasi, tanpa file audio tambahan (0 KB).
               </p>
             </div>
           </div>
@@ -755,17 +755,17 @@ export function SettingsPage() {
           <CustomToggle
             checked={prefs.sfx}
             onChange={(sfx) => prefs.set({ sfx })}
-            label="Aktifkan Efek Suara (SFX)"
+            label="Aktifkan Efek Suara"
             hint="Bunyi halus untuk klik, simpan data, peringatan, dan scan QR berhasil."
           />
 
           <div className="grid gap-2">
             <div className="flex items-center justify-between text-caption">
-              <span className="font-semibold text-text-secondary">Volume SFX</span>
+              <span className="font-semibold text-text-secondary">Volume Efek Suara</span>
               <span className="tnum font-semibold text-text-primary">{prefs.volume}%</span>
             </div>
             <CustomSlider
-              label="Volume SFX"
+              label="Volume Efek Suara"
               value={prefs.volume}
               onChange={(volume) => prefs.set({ volume })}
               onCommit={() => play('scan_ok')}
@@ -786,10 +786,10 @@ export function SettingsPage() {
           <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-h2">Backup &amp; Restore</h2>
+                <h2 className="text-h2">Cadangan &amp; Pemulihan Data</h2>
                 <p className="text-caption text-text-secondary">
-                  Backup Lokal mengemas database SQLite + seluruh foto ke 1 arsip. Backup Cloud menarik data sekolah dari
-                  Supabase dulu, lalu menyimpannya dalam format `.medpro-backup` yang sama.
+                  Backup Lokal membungkus data sekolah + seluruh foto ke 1 arsip. Backup Online mengambil data sekolah
+                  dari Server Pusat lebih dulu, lalu menyimpannya dalam format `.medpro-backup` yang sama.
                 </p>
               </div>
               {boot?.settings.last_backup_at ? (
@@ -817,7 +817,7 @@ export function SettingsPage() {
               </div>
             ) : (
               <AlertBanner tone="info" icon={DatabaseBackup} title="Hanya dari Akun Pusat">
-                Backup dan restore database dilakukan dari perangkat Akun Pusat (Host).
+                Backup dan pemulihan data hanya bisa dilakukan dari perangkat Akun Pusat (Host).
               </AlertBanner>
             )}
           </section>
@@ -826,7 +826,7 @@ export function SettingsPage() {
             <div>
               <h3 className="text-h3">Sesi Perangkat</h3>
               <p className="text-caption text-text-secondary">
-                {isHost ? 'Keluar untuk kembali ke layar masuk tanpa menghapus database lokal.' : 'Putuskan perangkat ini dari Akun Pusat.'}
+                {isHost ? 'Keluar untuk kembali ke layar masuk tanpa menghapus data sekolah di perangkat ini.' : 'Putuskan perangkat ini dari Akun Pusat.'}
               </p>
             </div>
             <Button variant="danger" icon={LogOut} onClick={() => void logout()}>
@@ -938,7 +938,7 @@ export function SettingsPage() {
               </Button>
             </div>
             <p className="text-caption text-text-secondary">
-              Pemeriksaan memakai <span className="font-mono">latest.json</span> resmi di GitHub Releases — bukan Supabase.
+              Pembaruan diperiksa dari halaman rilis resmi MedicalPro (GitHub Releases), bukan dari server lain.
             </p>
           </section>
         </div>

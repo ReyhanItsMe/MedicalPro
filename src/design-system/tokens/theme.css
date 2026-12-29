@@ -214,3 +214,52 @@ code {
   border-radius: var(--radius-xl);
   box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--color-text-primary) 82%, transparent);
 }
+
+/* ==========================================================================
+   Rasa aplikasi native (bukan halaman webview)
+   --------------------------------------------------------------------------
+   Teks tidak bisa diseleksi dan gambar tidak bisa di-drag seperti di peramban.
+   Pengecualian: kolom isian dan teks yang memang perlu disalin pengguna
+   (kode lisensi, token pairing, alamat jaringan IP:PORT@username, kode QR).
+   ========================================================================== */
+html,
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Teks yang tetap bisa dipilih & disalin */
+input,
+textarea,
+select,
+option,
+[contenteditable='true'],
+[contenteditable='true'] *,
+code,
+pre,
+kbd,
+samp,
+.font-mono,
+.select-text,
+[data-selectable],
+/* tabel data: pengguna sering menyalin satu baris untuk laporan manual */
+table,
+td,
+th {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Ikon & gambar tidak ikut terseret saat kursor menggeser */
+img,
+svg,
+canvas,
+video,
+a img,
+[role='img'] {
+  -webkit-user-drag: none;
+  user-drag: none;
+  -webkit-user-select: none;
+  user-select: none;
+}

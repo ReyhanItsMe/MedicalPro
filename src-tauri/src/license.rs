@@ -104,7 +104,7 @@ impl LicenseStatus {
 
 pub fn verify(key: &str) -> Result<LicensePayload, String> {
     let vk = VerifyingKey::from_bytes(&EMBEDDED_PUBLIC_KEY)
-        .map_err(|_| "Public key lisensi tidak valid".to_string())?;
+        .map_err(|_| "Kode lisensi tidak valid".to_string())?;
     verify_with_key(key, &vk)
 }
 
@@ -118,13 +118,13 @@ pub fn verify_with_key(key: &str, vk: &VerifyingKey) -> Result<LicensePayload, S
         return Err("Format kode lisensi tidak valid".into());
     };
     if prefix != "MEDPRO" {
-        return Err("Prefix kode lisensi harus MEDPRO.".into());
+        return Err("Kode lisensi harus diawali MEDPRO.".into());
     }
     let Some(payload_b64) = parts.next() else {
         return Err("Kode lisensi tidak lengkap".into());
     };
     let Some(sig_b64) = parts.next() else {
-        return Err("Tanda tangan lisensi tidak ditemukan".into());
+        return Err("Kode lisensi tidak lengkap".into());
     };
     if parts.next().is_some() || payload_b64.is_empty() || sig_b64.is_empty() {
         return Err("Format kode lisensi tidak valid".into());
@@ -132,20 +132,20 @@ pub fn verify_with_key(key: &str, vk: &VerifyingKey) -> Result<LicensePayload, S
 
     let payload_bytes = URL_SAFE_NO_PAD
         .decode(payload_b64)
-        .map_err(|_| "Payload lisensi bukan base64url yang valid".to_string())?;
+        .map_err(|_| "Kode lisensi tidak valid atau sudah diubah".to_string())?;
     let sig_bytes = URL_SAFE_NO_PAD
         .decode(sig_b64)
-        .map_err(|_| "Tanda tangan lisensi bukan base64url yang valid".to_string())?;
+        .map_err(|_| "Kode lisensi tidak valid atau sudah diubah".to_string())?;
     let sig_arr: [u8; 64] = sig_bytes
         .try_into()
-        .map_err(|_| "Panjang tanda tangan Ed25519 tidak valid".to_string())?;
+        .map_err(|_| "Kode lisensi tidak valid atau tidak cocok".to_string())?;
     let sig = Signature::from_bytes(&sig_arr);
 
     vk.verify_strict(&payload_bytes, &sig)
-        .map_err(|_| "Tanda tangan lisensi tidak valid atau kode telah diubah".to_string())?;
+        .map_err(|_| "Kode lisensi tidak valid atau tidak cocok dengan perangkat ini".to_string())?;
 
     let mut payload: LicensePayload = serde_json::from_slice(&payload_bytes)
-        .map_err(|_| "Payload JSON lisensi tidak valid".to_string())?;
+        .map_err(|_| "Isi kode lisensi tidak bisa dibaca".to_string())?;
     payload.school = payload.school.trim().to_string();
     payload.tier = payload.tier.trim().to_string();
     payload.issued_at = payload.issued_at.trim().to_string();
@@ -158,7 +158,7 @@ pub fn verify_with_key(key: &str, vk: &VerifyingKey) -> Result<LicensePayload, S
         return Err("ID lisensi kosong".into());
     }
     if payload.tier != "SCHOOL" && payload.tier != "PMR" {
-        return Err(format!("Tier lisensi '{}' tidak dikenal", payload.tier));
+        return Err(format!("Jenis lisensi '{}' tidak dikenal", payload.tier));
     }
 
     Ok(payload)
@@ -208,7 +208,7 @@ pub fn activate(conn: &Connection, key: &str) -> AppResult<LicenseStatus> {
 
 pub fn activate_with_key(conn: &Connection, key: &str, pub_bytes: &[u8; 32]) -> AppResult<LicenseStatus> {
     let vk = VerifyingKey::from_bytes(pub_bytes)
-        .map_err(|_| crate::error::AppError::Internal("Public key lisensi tidak valid".into()))?;
+        .map_err(|_| crate::error::AppError::Internal("Kode lisensi tidak valid".into()))?;
     let payload = match verify_with_key(key, &vk) {
         Ok(p) => p,
         Err(msg) => return biz(msg),

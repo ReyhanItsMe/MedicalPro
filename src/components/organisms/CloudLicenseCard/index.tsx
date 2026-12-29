@@ -4,7 +4,6 @@ import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput } from '@/components/atoms/CustomInput'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
-import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { date } from '@/lib/format'
 import { call } from '@/services/api'
 import { useApp } from '@/stores/app'
@@ -15,17 +14,6 @@ import type { AppStatus } from '@/types'
  * Kartu Lisensi Cloud di dalam halaman **Profil Sekolah** (bukan halaman baru).
  * Semua aksi diteruskan ke Rust lewat `core_invoke`; tidak ada panggilan Supabase dari UI.
  */
-const PLANS = [
-  { value: 'SCHOOL', label: 'SCHOOL' },
-  { value: 'PMR', label: 'PMR' },
-]
-const DURATIONS = [
-  { value: 30, label: '30 hari (1 bulan)' },
-  { value: 90, label: '90 hari (3 bulan)' },
-  { value: 180, label: '180 hari (6 bulan)' },
-  { value: 365, label: '365 hari (1 tahun)' },
-]
-
 const STATUS_TONE = { ACTIVE: 'success', GRACE: 'warning', EXPIRED: 'danger', NONE: 'neutral' } as const
 const STATUS_TEXT = {
   ACTIVE: 'Cloud aktif',
@@ -43,8 +31,6 @@ export function CloudLicenseCard() {
   const state = (status?.cloud_state ?? cloud?.status ?? 'NONE') as keyof typeof STATUS_TEXT
   const [busy, setBusy] = useState<string | null>(null)
   const [code, setCode] = useState('')
-  const [plan, setPlan] = useState('SCHOOL')
-  const [days, setDays] = useState(365)
 
   const run = async (key: string, cmd: string, args: object, ok: string) => {
     setBusy(key)
@@ -133,31 +119,28 @@ export function CloudLicenseCard() {
       {isHost && (
         <div className="grid gap-3">
           <form
-            className="grid gap-3 sm:grid-cols-[1fr_140px_170px_auto] sm:items-end"
+            className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end"
             onSubmit={(e) => {
               e.preventDefault()
-              void run('activate', 'cloud.activate', { code, plan, duration_days: days }, state === 'NONE' ? 'Lisensi cloud aktif' : 'Lisensi cloud diperpanjang')
+              void run('verify', 'cloud.activate', { code }, 'Token Cloud berhasil diverifikasi')
             }}
           >
             <CustomInput
-              label={state === 'NONE' ? 'Kode Lisensi Cloud' : 'Kode lisensi cloud baru'}
-              placeholder="MEDCLOUD-xxxxx"
+              label="Token / Kode Cloud"
+              placeholder="CLOUD-XXXX-XXXX-XXXX"
               value={code}
               onChange={setCode}
               icon={KeyRound}
               mono
               required
             />
-            <CustomSelect label="Paket" value={plan} onChange={setPlan} options={PLANS} />
-            <CustomSelect label="Durasi" value={days} onChange={setDays} options={DURATIONS} />
-            <Button type="submit" variant="primary" loading={busy === 'activate'} className="h-11">
-              {state === 'NONE' ? 'Aktifkan' : 'Perpanjang'}
+            <Button type="submit" variant="primary" loading={busy === 'verify'} className="h-11">
+              Verifikasi
             </Button>
           </form>
           <p className="text-caption font-normal text-text-muted">
-            Tanpa login email. Cukup tempel <strong>Kode Lisensi Cloud</strong>: aplikasi membuat/memverifikasi akun cloud
-            sekolah secara otomatis dari kode tersebut, lalu memeriksa status langganan di server (nama sekolah, username,
-            dan lisensi offline ikut dicocokkan).
+            Tempel <strong>token Cloud</strong> yang diberikan admin. Aplikasi langsung memeriksa nama sekolah, masa aktif,
+            dan sisa harinya ke Server Pusat — paket dan durasi diatur admin, jadi tidak perlu dipilih di sini.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button

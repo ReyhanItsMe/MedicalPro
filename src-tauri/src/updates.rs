@@ -49,7 +49,7 @@ pub async fn check(client: &reqwest::Client) -> AppResult<Option<Value>> {
         .header("accept", "application/json")
         .send()
         .await
-        .map_err(|e| AppError::Network(format!("Cek versi gagal: {e}")))?;
+        .map_err(|_| AppError::Network("Pemeriksaan pembaruan gagal. Periksa koneksi internet lalu coba lagi.".into()))?;
     if !rs.status().is_success() {
         return Ok(None);
     }

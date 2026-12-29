@@ -119,7 +119,7 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
             {
               icon: Wifi,
               title: 'Jaringan & QR Pairing',
-              text: 'Host LAN/Hotspot, status koneksi & antrean',
+              text: 'Akun Pusat, jaringan lokal, status koneksi & data tertunda',
               onClick: () => {
                 setMore(false)
                 openNetwork(true)
@@ -134,8 +134,8 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
                 openCalendar(true)
               },
             },
-            { icon: DatabaseBackup, title: 'Backup & Restore', text: 'Arsip .zip database & foto lokal', onClick: () => pick('settings', 'backup') },
-            { icon: Settings, title: 'Pengaturan', text: 'Profil sekolah, kelas, sanksi & SFX', onClick: () => pick('settings') },
+            { icon: DatabaseBackup, title: 'Cadangan & Pemulihan', text: 'Arsip cadangan data & foto di perangkat ini', onClick: () => pick('settings', 'backup') },
+            { icon: Settings, title: 'Pengaturan', text: 'Profil sekolah, kelas, sanksi & efek suara', onClick: () => pick('settings') },
           ].map((m) => (
             <button
               key={m.title}

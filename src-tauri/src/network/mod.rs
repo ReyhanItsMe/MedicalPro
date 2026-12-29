@@ -7,7 +7,7 @@ pub const DEFAULT_PORT: u16 = 4127;
 
 /// Alamat pairing `IP[:PORT]@username`.
 pub fn parse_address(s: &str) -> AppResult<(String, u16, String)> {
-    let hint = "Format alamat: IP[:PORT]@username, contoh 192.168.43.1@ukssekolahA";
+    let hint = "Tulis alamat Akun Pusat seperti ini: 192.168.43.1@ukssekolahA (boleh ditambah nomor jaringan, contoh 192.168.43.1:4127@ukssekolahA)";
     let Some((host, user)) = s.trim().split_once('@') else {
         return biz(hint);
     };

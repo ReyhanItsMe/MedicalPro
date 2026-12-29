@@ -225,7 +225,7 @@ export function DashboardPage() {
             CSV
           </Button>
           <Button size="sm" variant="secondary" loading={exporting === 'json'} onClick={() => void doExport('json')}>
-            JSON
+            Berkas Data
           </Button>
         </div>
       </div>
