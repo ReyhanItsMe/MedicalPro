@@ -138,6 +138,38 @@ pub fn sync(c: &Connection) -> AppResult<Done> {
         }
     }
 
+    // Lisensi cloud: pengingat H-7 & H-3 sebelum berakhir, lalu masa tenggang/berakhir.
+    // Sumber data adalah salinan status terakhir yang ditulis lapisan cloud Rust.
+    if let Ok(raw) = settings::get(c, "cloud_subscription") {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let expires = v["expires_at"].as_str().unwrap_or("");
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(expires) {
+                use chrono::Utc;
+                let days = (dt.with_timezone(&Utc) - Utc::now()).num_days();
+                let hit = if (-7..0).contains(&days) {
+                    Some(("cloud-grace", "WARNING", format!("Langganan Cloud dalam masa tenggang ({}) hari", -days),
+                          "Penulisan data ke Cloud ditolak. Backup & ekspor masih bisa dilakukan; perpanjang lisensi cloud di Profil Sekolah."))
+                } else if days < -7 {
+                    Some(("cloud-expired", "WARNING", "Langganan Cloud berakhir".to_string(),
+                          "Akses Cloud dikunci dan aplikasi kembali ke mode Lokal/LAN. Perpanjang lisensi cloud untuk mengaktifkan lagi."))
+                } else if (0..=3).contains(&days) {
+                    Some(("cloud-h3", "WARNING", format!("Langganan Cloud berakhir dalam {days} hari"),
+                          "Perpanjang lisensi cloud sekarang agar relawan tetap bisa mengakses data dari mana saja."))
+                } else if (4..=7).contains(&days) {
+                    Some(("cloud-h7", "INFO", format!("Langganan Cloud tersisa {days} hari"),
+                          "Siapkan kode lisensi cloud baru untuk memperpanjang tanpa menghapus data sekolah."))
+                } else {
+                    None
+                };
+                if let Some((key, kind, title, body)) = hit {
+                    if push(c, key, kind, &title, &body, Some("settings"))? {
+                        created.push(json!({ "title": title, "body": body }));
+                    }
+                }
+            }
+        }
+    }
+
     let mut out = list(c)?;
     out["created"] = json!(created);
     Done::ok(out, "notifications", None, format!("Sinkronisasi notifikasi ({} baru)", created.len()))

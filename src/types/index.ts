@@ -13,8 +13,29 @@ export interface LicenseStatus {
   id: string | null
 }
 
+export interface CloudInfo {
+  signed_in: boolean
+  email?: string | null
+  school_id?: string | null
+  role?: 'supervisor' | 'client' | null
+  plan?: string | null
+  status?: 'ACTIVE' | 'GRACE' | 'EXPIRED' | 'NONE'
+  cloud_active?: boolean
+  in_grace?: boolean
+  can_write?: boolean
+  starts_at?: string | null
+  expires_at?: string | null
+  grace_until?: string | null
+  days_left?: number
+  grace_days_left?: number
+}
+
 export interface AppStatus {
   mode: Mode
+  cloud_enabled?: boolean
+  cloud_state?: 'ACTIVE' | 'GRACE' | 'EXPIRED' | 'NONE'
+  cloud_days_left?: number
+  cloud?: CloudInfo
   device_name: string
   local_account: { school_name: string; username: string } | null
   server: { running: boolean; port: number | null; ips: string[] }

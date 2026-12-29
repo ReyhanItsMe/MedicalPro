@@ -1,6 +1,5 @@
 import {
   Camera,
-  Cloud,
   DatabaseBackup,
   Download,
   Info,
@@ -26,6 +25,8 @@ import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { AuditLogTimeline } from '@/components/organisms/AuditLogTimeline'
 import { EmergencyContactList } from '@/components/organisms/EmergencyContactList'
+import { CloudLicenseCard } from '@/components/organisms/CloudLicenseCard'
+import { CloudPairingCard } from '@/components/organisms/CloudPairingCard'
 import { QrPairingCard } from '@/components/organisms/QrPairingCard'
 import { cameraPermission, openCameraSettings, permissionLabel, requestCamera } from '@/services/permissions'
 import { isAndroid } from '@/services/platform'
@@ -35,7 +36,7 @@ import { call, restoreBackup, saveBackup } from '@/services/api'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { usePrefs } from '@/stores/prefs'
-import { ask, toast, useUi, openCloud } from '@/stores/ui'
+import { ask, toast, useUi } from '@/stores/ui'
 import type { PermissionState } from '@tauri-apps/api/core'
 import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, SettingsMap } from '@/types'
 
@@ -403,6 +404,8 @@ export function SettingsPage() {
             )}
           </section>
 
+          <CloudLicenseCard />
+
           {isHost && (
             <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
               <div>
@@ -582,19 +585,6 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-h2">Akses Online (Cloud)</h2>
-                <p className="text-caption font-normal text-text-secondary">
-                  Buka data UKS lewat internet dari perangkat ini — tanpa Akun Pusat dan tanpa harus satu WiFi.
-                </p>
-              </div>
-              <Button variant="primary" icon={Cloud} onClick={openCloud}>
-                Buka Akses Online
-              </Button>
-            </div>
-          </section>
 
           {isHost && boot && (
             <>
@@ -604,11 +594,11 @@ export function SettingsPage() {
                   onChange={(v) => void toggleServer(v)}
                   disabled={busy}
                   tone="success"
-                  label="Server Lokal Akun Pusat"
+                  label="Server Akun Pusat"
                   hint="Nyalakan agar perangkat anggota dapat terhubung dalam 1 jaringan."
                 />
                 <div className="flex flex-wrap gap-2">
-                  {(['LAN', 'HOTSPOT', 'WIFI'] as const).map((m) => (
+                  {(['LAN', 'HOTSPOT', 'WIFI', 'CLOUD'] as const).map((m) => (
                     <Chip
                       key={m}
                       on={boot.settings.network_mode === m}
@@ -618,7 +608,9 @@ export function SettingsPage() {
                     </Chip>
                   ))}
                 </div>
-                {status?.server.running && status.server.port && (
+                {status?.cloud_enabled && <CloudPairingCard />}
+
+                {!status?.cloud_enabled && status?.server.running && status.server.port && (
                   <QrPairingCard
                     ips={status.server.ips}
                     port={status.server.port}

@@ -21,18 +21,12 @@ interface Ui {
   treatment: TreatmentDraft | null
   network: boolean
   calendar: boolean
-  /** Layar Akses Online (cloud) sedang dibuka. */
-  cloud: boolean
 }
 
 export const useUi = create<Ui>()(() => ({
-  page: 'dashboard', toasts: [], confirm: null, scan: null, treatment: null, network: false, calendar: false, cloud: false,
+  page: 'dashboard', toasts: [], confirm: null, scan: null, treatment: null, network: false, calendar: false,
 }))
 const set = useUi.setState
-
-/** Membuka layar Akses Online (cloud) dari onboarding maupun Pengaturan. */
-export const openCloud = () => set({ cloud: true })
-export const closeCloud = () => set({ cloud: false })
 
 export const go = (page: Page, section?: string) => {
   if (useUi.getState().page !== page) history.pushState({ page }, '')

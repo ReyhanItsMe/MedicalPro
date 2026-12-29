@@ -7,6 +7,13 @@ import { openNetwork } from '@/stores/ui'
 
 export function useConnection(): { label: string; tone: Tone; on: boolean } {
   const s = useApp((x) => x.status)
+  // Mode Cloud: status lisensi ikut menentukan, karena penulisan bisa dikunci
+  // walau perangkat masih terhubung internet (masa tenggang / berakhir).
+  if (s?.cloud_enabled) {
+    if (s.cloud_state === 'ACTIVE') return { label: 'Cloud', tone: 'success', on: true }
+    if (s.cloud_state === 'GRACE') return { label: 'Cloud · tenggang', tone: 'warning', on: false }
+    return { label: 'Cloud · offline', tone: 'danger', on: false }
+  }
   if (s?.mode === 'client') return s.connected ? { label: 'Terhubung', tone: 'success', on: true } : { label: 'Terputus', tone: 'danger', on: false }
   return s?.server.running ? { label: 'Host Aktif', tone: 'success', on: true } : { label: 'Host Nonaktif', tone: 'neutral', on: false }
 }

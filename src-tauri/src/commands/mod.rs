@@ -45,7 +45,18 @@ const READS: &[&str] = &[
     "audit.list", "session.list",
 ];
 
-const HOST_ONLY: &[&str] = &["account.update", "account.change_password", "audit.list", "session.list", "session.kick"];
+/// Tindakan yang hanya boleh dijalankan di perangkat Akun Pusat (Host/role supervisor).
+/// Client hanya boleh menjalankan fitur operasional/medis.
+const HOST_ONLY: &[&str] = &[
+    "account.update",
+    "account.change_password",
+    "audit.list",
+    "session.list",
+    "session.kick",
+    "settings.set",
+    "notify.save",
+    "notify.sync",
+];
 
 pub fn is_read(cmd: &str) -> bool {
     READS.contains(&cmd)

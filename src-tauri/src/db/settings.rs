@@ -75,7 +75,7 @@ pub fn set(c: &Connection, a: &Value) -> AppResult<Done> {
         };
         let allowed: &[&str] = match k.as_str() {
             "sanction_reset_period" => &["monthly", "semester", "manual"],
-            "network_mode" => &["LAN", "HOTSPOT", "WIFI"],
+            "network_mode" => &["LAN", "HOTSPOT", "WIFI", "CLOUD"],
             _ => &[],
         };
         if !allowed.is_empty() && !allowed.contains(&text.as_str()) {

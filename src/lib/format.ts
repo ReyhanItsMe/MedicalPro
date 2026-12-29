@@ -64,9 +64,20 @@ export const RAB_STATUS: Record<RabStatus, [string, Tone]> = {
   APPROVED: ['Disetujui', 'warning'],
   REALIZED: ['Direalisasi', 'success'],
 }
-export const NETWORK_MODES = { LAN: 'LAN', HOTSPOT: 'Hotspot', WIFI: 'WiFi Router' } as const
+export const NETWORK_MODES = { LAN: 'LAN', HOTSPOT: 'Hotspot', WIFI: 'WiFi Router', CLOUD: 'Cloud' } as const
 
 export const pairingUri = (ip: string, port: number, user: string) => `medpro://pair?h=${ip}&p=${port}&u=${encodeURIComponent(user)}`
+/** QR Pairing mode Cloud: membawa token undangan (bukan IP lokal). */
+export const cloudPairingUri = (token: string) => `medpro://cloud?t=${encodeURIComponent(token)}`
+export const parseCloudPairing = (s: string): string | null => {
+  if (!s.startsWith('medpro://cloud?')) return null
+  try {
+    const t = new URLSearchParams(s.slice('medpro://cloud?'.length)).get('t')
+    return t && t.trim() ? t.trim() : null
+  } catch {
+    return null
+  }
+}
 /** Mengubah isi QR pairing menjadi alamat manual `IP:PORT@username`. */
 export const parsePairing = (raw: string) => {
   const m = /^medpro:\/\/pair\?h=([\d.]+)&p=(\d+)&u=(.+)$/.exec(raw.trim())

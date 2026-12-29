@@ -17,10 +17,10 @@ import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { AuthTemplate } from '@/components/templates/AuthTemplate'
 import { Shake } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
-import { parsePairing } from '@/lib/format'
+import { parseCloudPairing, parsePairing } from '@/lib/format'
 import { call, restoreBackup } from '@/services/api'
 import { useApp } from '@/stores/app'
-import { openCloud, scanQr, toast } from '@/stores/ui'
+import { scanQr, toast } from '@/stores/ui'
 import type { AppStatus, LicenseStatus, SchoolLevel } from '@/types'
 
 type Step = 'choice' | 'login' | 'register' | 'connect'
@@ -62,6 +62,11 @@ export function OnboardingPage() {
   const [deviceName, setDeviceName] = useState(status?.device_name ?? 'Perangkat Anggota')
   const [address, setAddress] = useState('')
   const [connPw, setConnPw] = useState('')
+
+  // Gabung lewat QR Cloud: token dari Host + akun cloud milik perangkat ini.
+  const [cloudToken, setCloudToken] = useState<string | null>(null)
+  const [cloudEmail, setCloudEmail] = useState('')
+  const [cloudPw, setCloudPw] = useState('')
 
   const fail = (msg: string) => {
     setError(msg)
@@ -161,12 +166,42 @@ export function OnboardingPage() {
     const scanned = await scanQr('Scan QR Pairing Akun Pusat', 'Tersedia di panel Jaringan pada perangkat Host.')
     const raw = scanned?.qr
     if (!raw) return
+    const cloudTok = parseCloudPairing(raw)
+    if (cloudTok) {
+      setCloudToken(cloudTok)
+      setError(null)
+      toast('success', 'QR Cloud terbaca', 'Masukkan email & password akun cloud perangkat ini untuk bergabung.')
+      return
+    }
     const parsed = parsePairing(raw)
     if (parsed) {
       setAddress(parsed)
       toast('success', 'QR Pairing terbaca', 'Masukkan password akun untuk terhubung.')
     } else {
       fail('Kode QR bukan QR Pairing MedicalPro yang valid')
+    }
+  }
+
+  const doCloudJoin = async () => {
+    if (!cloudToken) return
+    if (!cloudEmail.includes('@')) return fail('Email akun cloud wajib diisi')
+    if (cloudPw.length < 6) return fail('Password cloud minimal 6 karakter')
+    setError(null)
+    setBusy(true)
+    try {
+      await call('cloud.login', { email: cloudEmail, password: cloudPw })
+      const info = await call<{ school_name: string }>('cloud.claim', {
+        token: cloudToken,
+        device_name: deviceName.trim() || 'Perangkat Client',
+      })
+      play('success')
+      toast('success', 'Terhubung lewat Cloud', info?.school_name ?? undefined)
+      const next = await call<AppStatus>('app.status')
+      await setStatus(next)
+    } catch (e) {
+      fail((e as { message: string }).message)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -274,21 +309,6 @@ export function OnboardingPage() {
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={openCloud}
-              className="flex items-start gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 text-left transition-colors hover:border-pmi-600 hover:bg-pmi-50/40"
-            >
-              <span className="grid size-10 shrink-0 place-items-center rounded-md bg-pmi-50 text-pmi-700">
-                <Cloud size={20} />
-              </span>
-              <div>
-                <p className="font-bold text-text-primary">Akses Online (Cloud)</p>
-                <p className="text-caption font-normal text-text-secondary">
-                  Masuk dengan email sekolah lewat internet. Tanpa Akun Pusat, tanpa satu WiFi — cocok untuk HP relawan di rumah.
-                </p>
-              </div>
-            </button>
 
             {!hasLocal && (
               <div className="border-t border-border-subtle pt-4">
@@ -459,10 +479,23 @@ export function OnboardingPage() {
             }}
             className="grid gap-4"
           >
-            {backHeader('Hubungkan ke Host', 'Pastikan satu jaringan LAN, Hotspot, atau WiFi Router.')}
+            {backHeader('Hubungkan ke Host', 'Scan QR Host — bisa QR lokal (satu jaringan) atau QR Cloud (dari mana saja).')}
             <Button variant="soft" icon={QrCode} onClick={() => void scanPairing()} className="w-full">
               Scan QR Pairing dari Host
             </Button>
+            {cloudToken && (
+              <div className="grid gap-3 rounded-lg border border-border-subtle bg-bg-subtle p-4">
+                <div className="flex items-center gap-2">
+                  <Cloud size={16} className="text-pmi-600" />
+                  <p className="text-caption font-bold text-text-primary">QR Cloud terbaca</p>
+                </div>
+                <CustomInput label="Email akun cloud" type="email" value={cloudEmail} onChange={setCloudEmail} required />
+                <CustomInput label="Password cloud" type="password" value={cloudPw} onChange={setCloudPw} required />
+                <Button variant="primary" loading={busy} onClick={() => void doCloudJoin()} className="w-full">
+                  Gabung lewat Cloud
+                </Button>
+              </div>
+            )}
             <CustomInput
               label="Nama Perangkat Ini"
               icon={Laptop}
@@ -491,11 +524,6 @@ export function OnboardingPage() {
             <Button type="submit" variant="primary" loading={busy} className="w-full">
               Hubungkan Sekarang
             </Button>
-            <div className="border-t border-border-subtle pt-4">
-              <Button variant="soft" icon={Cloud} onClick={openCloud} className="w-full">
-                Tidak satu jaringan? Pakai Akses Online (Cloud)
-              </Button>
-            </div>
           </form>
         )}
       </Shake>

@@ -14,6 +14,7 @@ use tokio::{sync::broadcast, task::JoinHandle};
 
 use crate::{
     backup,
+    cloud::Cloud,
     commands::{self, Ctx},
     db::{self, account, settings},
     error::{biz, AppError, AppResult},
@@ -42,6 +43,8 @@ struct Device {
     device_name: String,
     host_enabled: bool,
     remote: Option<Remote>,
+    /// True bila perangkat ini memakai transport Cloud (langganan sekolah aktif).
+    cloud: bool,
 }
 
 pub struct Core {
@@ -53,6 +56,7 @@ pub struct Core {
     port: Mutex<Option<u16>>,
     pub client: Client,
     client_task: Mutex<Option<JoinHandle<()>>>,
+    pub cloud: Cloud,
     verifying_key: [u8; 32],
 }
 
@@ -93,6 +97,7 @@ impl Core {
             port: Mutex::new(None),
             client: Client::new(dir)?,
             client_task: Mutex::new(None),
+            cloud: Cloud::new(dir)?,
             verifying_key,
         });
         core.housekeeping()?;
@@ -243,12 +248,28 @@ impl Core {
                 self.emit(json!({ "type": "status" }));
                 return Ok(Value::Null);
             }
+            // ---- Cloud (Akses Online). Semua lewat pintu IPC yang sama. ----
+            "cloud.status" => return Ok(self.cloud_payload()),
+            "cloud.login" => return self.cloud_login(a).await,
+            "cloud.logout" => return self.cloud_logout(),
+            "cloud.activate" => return self.cloud_activate(a).await,
+            "cloud.refresh" => return self.cloud_refresh().await,
+            "cloud.pair" => return self.cloud_pair(a).await,
+            "cloud.claim" => return self.cloud_claim(a).await,
+            "cloud.devices" => return self.cloud_devices().await,
+            "cloud.revoke" => return self.cloud_revoke(a).await,
             _ => {}
         }
         let d = lock(&self.device).clone();
         match (d.mode, d.remote) {
             (Mode::Host, _) => self.run_local(cmd.into(), a, request_id, None).await,
             (Mode::Client, Some(r)) => {
+                // Mode Cloud: Client wajib selalu terhubung agar tidak bentrok data.
+                if d.cloud && !self.client.is_connected() && !commands::is_read(cmd) {
+                    return biz(
+                        "Mode Cloud: perangkat Client harus terhubung ke Cloud/Host. Sambungkan internet lalu coba lagi.",
+                    );
+                }
                 let res = self.client.rpc(&r, cmd, a, request_id).await;
                 match &res {
                     Ok(v) if v["queued"] == true => self.emit(json!({ "type": "status" })),
@@ -277,8 +298,13 @@ impl Core {
         let port = *lock(&self.port);
         let account = self.with_db(|c| account::get(c)).ok().flatten();
         let lic = self.license_status();
+        let (cloud_state, cloud_days) = self.cloud.local_state();
         json!({
             "mode": d.mode,
+            "cloud_enabled": d.cloud,
+            "cloud_state": cloud_state,
+            "cloud_days_left": cloud_days,
+            "cloud": self.cloud.status(),
             "device_name": d.device_name,
             "local_account": account.map(|a| json!({ "school_name": a["school_name"], "username": a["username"] })),
             "server": { "running": port.is_some(), "port": port, "ips": if port.is_some() { local_ips() } else { vec![] } },
@@ -287,6 +313,157 @@ impl Core {
             "queue_count": self.client.queue_count(),
             "license": lic,
         })
+    }
+
+    // ---- Cloud: status, login, lisensi, QR, perangkat ----
+
+    /// Ringkasan siap tampil untuk header & Profil Sekolah: sesi cloud, peran,
+    /// status langganan, sisa hari, dan jumlah data yang menunggu sinkronisasi.
+    pub fn cloud_payload(&self) -> Value {
+        let d = lock(&self.device).clone();
+        let (state, days) = self.cloud.local_state();
+        let mut v = self.cloud.status();
+        v["local_state"] = json!(state);
+        v["local_days_left"] = json!(days);
+        v["cloud_enabled"] = json!(d.cloud);
+        v["pending_sync"] = json!(self.client.queue_count());
+        v["offline"] = json!(!d.cloud || !self.client.is_connected() && d.mode == Mode::Client);
+        v
+    }
+
+    /// Menyimpan salinan langganan ke SQLite lokal agar notifikasi H-7/H-3 dan
+    /// tampilan offline memakai data yang sama tanpa memanggil jaringan.
+    fn cache_cloud(&self, sub: &Value) {
+        if !sub.is_object() {
+            return;
+        }
+        let raw = sub.to_string();
+        let _ = self.with_db(|c| settings::put(c, "cloud_subscription", &raw));
+        let _ = self.with_db(|c| settings::put(c, "cloud_synced_at", &crate::utils::now_str()));
+    }
+
+    async fn cloud_login(self: Arc<Self>, a: Value) -> AppResult<Value> {
+        let email = a.need_text("email", "Email akun cloud")?;
+        let pw = a.get("password").and_then(Value::as_str).unwrap_or("").to_string();
+        self.cloud.sign_in(&email, &pw).await?;
+        match self.cloud.refresh().await {
+            Ok(sub) => {
+                self.cache_cloud(&sub);
+                let aktif = sub["can_write"].as_bool().unwrap_or(false);
+                self.save_device(|d| d.cloud = aktif)?;
+            }
+            Err(e) => {
+                // Login berhasil tapi sekolah belum berlangganan cloud: bukan kegagalan.
+                self.emit(json!({ "type": "error", "message": e.to_string() }));
+            }
+        }
+        self.audit_cloud("cloud.login", "Masuk akun cloud");
+        self.emit(json!({ "type": "status" }));
+        self.emit(json!({ "type": "changed", "table": "app_settings" }));
+        Ok(self.cloud_payload())
+    }
+
+    fn cloud_logout(&self) -> AppResult<Value> {
+        self.cloud.forget()?;
+        self.save_device(|d| d.cloud = false)?;
+        self.with_db(|c| {
+            let tx = c.transaction()?;
+            tx.execute("DELETE FROM app_settings WHERE key IN ('cloud_subscription','cloud_synced_at')", [])?;
+            tx.commit()?;
+            Ok(())
+        })?;
+        self.emit(json!({ "type": "status" }));
+        self.emit(json!({ "type": "changed", "table": "app_settings" }));
+        Ok(self.cloud_payload())
+    }
+
+    /// Aktivasi / perpanjangan lisensi cloud. Hanya Host; verifikasi lisensi offline
+    /// lama, username, dan nama sekolah diambil dari data lokal lalu diperiksa server.
+    async fn cloud_activate(self: Arc<Self>, a: Value) -> AppResult<Value> {
+        if lock(&self.device).mode != Mode::Host {
+            return biz("Aktivasi lisensi cloud hanya bisa dilakukan di perangkat Akun Pusat (Host)");
+        }
+        let lic = self.license_status();
+        if !lic.active {
+            return biz("Aktifkan lisensi offline MedicalPro terlebih dahulu sebelum lisensi cloud");
+        }
+        let offline_id = a.text("offline_license_id").or(lic.id).unwrap_or_default();
+        let acc = self
+            .with_db(|c| account::get(c))?
+            .ok_or_else(|| AppError::Business("Akun Pusat belum dibuat di perangkat ini".into()))?;
+        let username = a.text("username").or_else(|| acc["username"].as_str().map(String::from)).unwrap_or_default();
+        let school_name = a.text("school_name").or_else(|| acc["school_name"].as_str().map(String::from)).unwrap_or_default();
+        let code = a.need_text("code", "Kode lisensi cloud")?;
+        let plan = a.text("plan").unwrap_or_else(|| "SCHOOL".into());
+        let days = a.int("duration_days").unwrap_or(365);
+        let sub = self.cloud.activate(&code, &offline_id, &username, &school_name, &plan, days).await?;
+        self.cache_cloud(&sub);
+        self.save_device(|d| d.cloud = true)?;
+        self.audit_cloud("cloud.activate", &format!("Lisensi cloud aktif ({plan}, {days} hari)"));
+        self.emit(json!({ "type": "status" }));
+        self.emit(json!({ "type": "changed", "table": "app_settings" }));
+        let mut out = self.cloud_payload();
+        out["subscription"] = sub;
+        Ok(out)
+    }
+
+    async fn cloud_refresh(self: Arc<Self>) -> AppResult<Value> {
+        let sub = self.cloud.refresh().await?;
+        self.cache_cloud(&sub);
+        let aktif = sub["can_write"].as_bool().unwrap_or(false);
+        self.save_device(|d| d.cloud = aktif)?;
+        self.emit(json!({ "type": "status" }));
+        let mut out = self.cloud_payload();
+        out["subscription"] = sub;
+        Ok(out)
+    }
+
+    async fn cloud_pair(self: Arc<Self>, a: Value) -> AppResult<Value> {
+        if lock(&self.device).mode != Mode::Host {
+            return biz("QR cloud hanya bisa dibuat dari perangkat Akun Pusat (Host)");
+        }
+        let rotate = a.flag("rotate");
+        let hours = a.int("hours").unwrap_or(24).clamp(1, 720);
+        let v = self.cloud.pair_create(rotate, hours).await?;
+        self.audit_cloud("cloud.pair", if rotate { "QR cloud dirotasi" } else { "QR cloud dibuat" });
+        Ok(v)
+    }
+
+    /// Client menukar token QR cloud menjadi keanggotaan + perangkat di sekolah.
+    async fn cloud_claim(self: Arc<Self>, a: Value) -> AppResult<Value> {
+        let token = a.need_text("token", "Token QR cloud")?;
+        let name = a.text("device_name").unwrap_or_else(|| "Perangkat Client".into());
+        let platform = if cfg!(target_os = "android") { "ANDROID" } else { "WINDOWS" };
+        let info = self.cloud.pair_claim(&token, &name, platform).await?;
+        self.save_device(|d| d.cloud = true)?;
+        self.emit(json!({ "type": "status" }));
+        Ok(info)
+    }
+
+    async fn cloud_devices(self: Arc<Self>) -> AppResult<Value> {
+        self.cloud.devices().await
+    }
+
+    async fn cloud_revoke(self: Arc<Self>, a: Value) -> AppResult<Value> {
+        if lock(&self.device).mode != Mode::Host {
+            return biz("Hanya Akun Pusat (Host) yang boleh mencabut perangkat Client");
+        }
+        let id = a.need_text("device_id", "Perangkat")?;
+        let v = self.cloud.revoke_device(&id).await?;
+        self.audit_cloud("cloud.revoke", "Mencabut akses perangkat Client di cloud");
+        self.emit(json!({ "type": "session_revoked" }));
+        Ok(v)
+    }
+
+    fn audit_cloud(&self, action: &str, summary: &str) {
+        let device = format!("{} (Pusat)", lock(&self.device).device_name);
+        let _ = self.with_db(|c| {
+            c.execute(
+                "INSERT INTO audit_logs(device_name, action, target_table, summary, created_at) VALUES (?1,?2,'app_settings',?3,?4)",
+                params![device, action, summary, now_str()],
+            )?;
+            Ok(())
+        });
     }
 
     // ---- Lisensi, akun & sesi ----
