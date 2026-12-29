@@ -1,6 +1,6 @@
 {
   "version": "1.8.0",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
-  "changelog": "Mode Cloud: lisensi cloud di Profil Sekolah, QR Pairing Cloud, sinkronisasi antrean aman, Backup Cloud ke Lokal, foto terkompres < 1 MB, dan pengingat langganan H-7/H-3.",
+  "changelog": "Editor foto (potong/putar/balik) sebelum simpan dengan kompresi maks 1 MB, data siswa bisa langsung didaftarkan jadi relawan, aturan GRACE/EXPIRED (Host kembali ke QR lokal + tetap bisa backup, Client auto-logout), antrean sinkronisasi pull-then-push, backup Cloud ke .medpro-backup, serta perbaikan UI teks panjang.",
   "published_at": "2026-12-29"
 }

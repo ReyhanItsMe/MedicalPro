@@ -204,6 +204,23 @@ karena template-nya memakai ikon default Tauri.
   Panduan: `docs/LISENSI.md`.
 - Status permintaan fitur ada di `docs/ROADMAP-v1.1.md` (termasuk tambahan v1.4).
 
+## Ringkasan v1.8.0 (rilis Android universal)
+
+- **Editor foto** sebelum simpan (potong, putar 90°, balik H/V) untuk foto obat & foto relawan;
+  hasil akhir tetap dikompres dan **tidak pernah melebihi 1 MB** (Rust `utils/image.rs` + bucket Storage).
+- **Data siswa langsung jadi relawan**: tombol **Jadi Relawan** di detail pasien memakai `patient_id`,
+  jadi nama dan QR kartu pelajar terisi otomatis (tanpa input ulang).
+- **GRACE / EXPIRED**: Host kembali menampilkan **QR Pairing lokal** dan tetap boleh membaca/membackup
+  Cloud selama masa tenggang 7 hari; Client otomatis logout + notifikasi dan wajib memindai QR lokal lagi.
+- **Antrean sinkronisasi** Host (`sync_queue`) dengan urutan **pull-then-push** (Cloud ditarik dulu, baru
+  antrean lokal dikirim) — Client tidak pernah menulis offline.
+- **Backup Cloud → Lokal** menghasilkan berkas `.medpro-backup` (tetap bisa dibuat saat GRACE).
+- Perapian UI: teks panjang (`IP:PORT@username`, token pairing, ID lisensi) memakai
+  `min-w-0` + `overflow-x-auto whitespace-nowrap` agar tidak keluar layar.
+- Database lokal: `schema_v5.sql` (indeks `treatments(status, check_in_at DESC)`, `patients(class_id,
+  is_deleted, full_name COLLATE NOCASE)`, dll.) + PRAGMA `synchronous=NORMAL`, `temp_store=MEMORY`,
+  `cache_size=-16000`, dan filter tanggal berbentuk rentang `>= ?1 AND < ?2`.
+
 ## Akses Online (Cloud) — v1.7.0
 
 Selain mode LAN (Host + Client lewat QR Pairing), aplikasi kini punya **mode cloud** untuk perangkat
