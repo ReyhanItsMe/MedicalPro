@@ -322,9 +322,11 @@ impl Core {
                 self.emit(json!({ "type": "absent", "count": added.unwrap_or(0) }));
             }
             // Pemindaian notifikasi berkala (stok, kapasitas UKS, pasien istirahat
-            // > 7 jam, agenda) tiap 5 menit. Yang baru dibuat dikirim ke UI agar
-            // muncul di halaman Notifikasi sekaligus sebagai notifikasi native OS.
-            if beat % 5 == 0 {
+            // > 7 jam, agenda) tiap 2 menit — pemindaian hanya kueri SQLite lokal
+            // (tanpa jaringan), jadi sering tidak berisiko kuota. Yang baru dibuat
+            // dikirim ke UI agar muncul di halaman Notifikasi sekaligus sebagai
+            // notifikasi native OS.
+            if beat % 2 == 0 {
                 let fresh = self.with_db(|c| {
                     let tx = c.transaction()?;
                     let done = db::notify::sync(&tx)?;
@@ -421,6 +423,77 @@ impl Core {
         if let Ok(sub) = self.cloud.refresh().await {
             self.cache_cloud(&sub);
             self.emit(json!({ "type": "status" }));
+        }
+    }
+
+    /// Rekonsiliasi ringan saat relog (masuk ulang Host).
+    ///
+    /// Membandingkan jumlah baris lokal dengan Cloud per tabel cermin lewat SATU
+    /// request RPC (`cloud_counts`); bila ada tabel yang berbeda, tarik penuh
+    /// sekali (sama dengan tombol Sinkronkan) supaya data perangkat kembali sama.
+    /// Cooldown 10 menit mencegah spam Supabase bila login/logout berulang;
+    /// kegagalan jaringan diabaikan diam-diam karena siklus tarik 5 menit tetap
+    /// berjalan sebagai jaring pengaman.
+    async fn reconcile_relog(self: Arc<Self>) {
+        let d = lock(&self.device).clone();
+        if !d.cloud || !self.cloud.signed_in() || self.cloud.school_id().is_none() {
+            return;
+        }
+        let kunci = "cloud_reconciled_ms";
+        let terakhir: i64 = self
+            .with_db(|c| {
+                Ok(settings::get(c, kunci)?.trim().parse::<i64>().unwrap_or(0))
+            })
+            .unwrap_or(0);
+        if epoch_ms() - terakhir < 600_000 && terakhir > 0 {
+            return;
+        }
+        let Some(school) = self.cloud.school_id() else { return };
+        let cloud = match self.cloud.rpc("cloud_counts", json!({ "p_school": school })).await {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let mut beda: Vec<String> = Vec::new();
+        let arr = cloud.as_array().cloned().unwrap_or_default();
+        let _ = self.with_db(|c| {
+            for item in &arr {
+                let Some(t) = item["table_name"].as_str() else { continue };
+                let Some(n_cloud) = item["n"].as_i64() else { continue };
+                if !sync::mirrored(t) {
+                    continue;
+                }
+                // Tabel dengan penanda hapus dihitung tanpa baris yang sudah dihapus
+                // supaya sebanding dengan Cloud (yang menahan `deleted_at IS NULL`).
+                let ada_is_deleted = db::rows(c, &format!("PRAGMA table_info({t})"), [])?
+                    .iter()
+                    .any(|r| r["name"].as_str() == Some("is_deleted"));
+                let sql = if ada_is_deleted {
+                    format!("SELECT COUNT(*) AS n FROM {t} WHERE is_deleted = 0")
+                } else {
+                    format!("SELECT COUNT(*) AS n FROM {t}")
+                };
+                let n_lokal = db::int(c, &sql, []).unwrap_or(-1);
+                if n_lokal != n_cloud {
+                    beda.push(t.to_string());
+                }
+            }
+            Ok(())
+        });
+        if beda.is_empty() {
+            let _ = self.with_db(|c| settings::put(c, kunci, &epoch_ms().to_string()));
+            return;
+        }
+        match self.pull_cloud(true).await {
+            Ok(n) => {
+                let _ = self.with_db(|c| settings::put(c, kunci, &epoch_ms().to_string()));
+                for t in &beda {
+                    self.emit(json!({ "type": "changed", "table": t }));
+                }
+                if n > 0 {
+                    self.emit(json!({ "type": "status" }));
+                }
+            }
+            Err(_) => {}
         }
     }
 
@@ -658,6 +731,13 @@ impl Core {
             "server": { "running": port.is_some(), "port": port, "ips": if port.is_some() { local_ips() } else { vec![] } },
             "remote": d.remote.map(|r| json!({ "ip": r.ip, "port": r.port, "username": r.username, "school_name": r.school_name })),
             "connected": self.client.is_connected(),
+            // Mode jaringan yang dipilih pengguna (LAN/HOTSPOT/WIFI/CLOUD):
+            // dipakai pill status untuk menampilkan nama jaringan lokal.
+            "network_mode": self
+                .with_db(|c| settings::get(c, "network_mode"))
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "WIFI".into()),
             // Jumlah perangkat LAN yang sesinya masih hidup: dipakai pill status
             // untuk membedakan "Host Tunggal" dan "LAN aktif".
             "lan_clients": self
@@ -974,8 +1054,12 @@ impl Core {
             }
             let terkirim = self.flush_sync().await?;
             n += terkirim;
-            if pull {
-                n += self.sync_photos().await?;
+            // Foto diunggah saat tarik rutin MAUPUN sesudah ada data terkirim
+            // (baris berfoto baru tersinkron → fotonya langsung menyusul, tidak
+            // menunggu siklus tarik 5 menit). Gagal unggah tidak menggagalkan
+            // siklus: dilewati dan dicoba lagi nanti.
+            if pull || terkirim > 0 {
+                n += self.sync_photos().await.unwrap_or(0);
             }
             // Baru saja mengirim data? Tarik segera supaya perubahan perangkat lain
             // sampai cepat, bukan menunggu siklus tarik 5 menit berikutnya.
@@ -1799,7 +1883,13 @@ impl Core {
         if !ok {
             return biz("Username atau password salah");
         }
-        self.enter_host()
+        let st = self.enter_host()?;
+        // Relog: samakan data lokal dengan Cloud bila ada yang berbeda
+        // (cooldown 10 menit — lihat `reconcile_relog`). Berjalan di latar
+        // supaya layar utama langsung terbuka tanpa menunggu internet.
+        let me = self.clone();
+        tokio::spawn(async move { me.reconcile_relog().await });
+        Ok(st)
     }
 
     async fn logout(self: Arc<Self>) -> AppResult<Value> {

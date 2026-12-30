@@ -1,4 +1,4 @@
-import { Cloud, CloudOff, KeyRound, RefreshCw, ShieldCheck, TimerReset, Wifi } from 'lucide-react'
+import { Cloud, CalendarClock, CloudOff, KeyRound, RefreshCw, ShieldCheck, TimerReset, Wifi } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
@@ -6,7 +6,7 @@ import { CustomInput } from '@/components/atoms/CustomInput'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { CLOUD_CODE_HINT, isCloudCode, normalizeCloudCode } from '@/lib/cloudCode'
 import { errorMessage } from '@/lib/error'
-import { date } from '@/lib/format'
+import { date, dateTime } from '@/lib/format'
 import { useOnline } from '@/lib/hooks'
 import { withTimeout } from '@/lib/timeout'
 import { call } from '@/services/api'
@@ -40,6 +40,7 @@ const OFFLINE_TEXT = 'Tidak ada koneksi internet. Sambungkan perangkat ke intern
 
 export function CloudLicenseCard() {
   const status = useApp((s) => s.status)
+  const boot = useApp((s) => s.boot)
   const setStatus = useApp((s) => s.setStatus)
   const refresh = useApp((s) => s.refresh)
   const isHost = status?.mode === 'host'
@@ -48,6 +49,9 @@ export function CloudLicenseCard() {
   const [busy, setBusy] = useState<string | null>(null)
   const [code, setCode] = useState('')
   const [codeError, setCodeError] = useState<string | null>(null)
+  // Saat langganan aktif, input token disembunyikan (profil bersih); muncul
+  // kembali hanya lewat tombol "Perpanjang Masa Langganan".
+  const [showExtend, setShowExtend] = useState(false)
   // Status internet perangkat: tombol verifikasi dimatikan saat jelas offline.
   const online = useOnline()
   // Baris antrean yang berhenti dicoba otomatis (perlu kirim ulang manual).
@@ -144,6 +148,12 @@ export function CloudLicenseCard() {
             <dt className="text-text-secondary">Masa tenggang sampai</dt>
             <dd className="tnum font-semibold">{cloud.grace_until ? date(String(cloud.grace_until)) : '—'}</dd>
           </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-text-secondary">Terakhir sinkron ke Cloud</dt>
+            <dd className="tnum font-semibold">
+              {boot?.settings?.cloud_synced_at ? dateTime(String(boot.settings.cloud_synced_at)) : '—'}
+            </dd>
+          </div>
         </dl>
       )}
 
@@ -183,6 +193,16 @@ export function CloudLicenseCard() {
 
       {isHost && (
         <div className="grid gap-3">
+          {state === 'ACTIVE' && !showExtend && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" icon={CalendarClock} onClick={() => setShowExtend(true)}>
+                Perpanjang Masa Langganan
+              </Button>
+              <p className="text-caption text-text-muted">Token baru hanya perlu diisi saat memperpanjang.</p>
+            </div>
+          )}
+          {(state !== 'ACTIVE' || showExtend) && (
+          <>
           <form
             className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end"
             onSubmit={(e) => {
@@ -240,8 +260,15 @@ export function CloudLicenseCard() {
           <p className="text-caption font-normal text-text-muted">
             Tempel <strong>token Cloud</strong> yang diberikan admin (bentuknya {CLOUD_CODE_HINT}). Aplikasi langsung
             memeriksa nama sekolah, masa aktif, dan sisa harinya ke Server Pusat — paket dan durasi diatur admin, jadi
-            tidak perlu dipilih di sini.
+            tidak perlu dipilih di sini. Token terkunci ke nama sekolah: kode yang tersebar tidak bisa dipakai sekolah lain.
           </p>
+          {state === 'ACTIVE' && (
+            <Button variant="ghost" onClick={() => setShowExtend(false)}>
+              Tutup Formulir Perpanjangan
+            </Button>
+          )}
+          </>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
               variant="secondary"

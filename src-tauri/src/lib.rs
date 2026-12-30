@@ -46,7 +46,9 @@ pub fn run() {
             commands::ipc::save_file,
             commands::ipc::save_backup,
             commands::ipc::save_cloud_backup,
-            commands::ipc::restore_backup
+            commands::ipc::restore_backup,
+            commands::ipc::music_pick_files,
+            commands::ipc::music_read
         ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan MedicalPro");

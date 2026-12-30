@@ -152,6 +152,7 @@ fn read(c: &Connection, ctx: &Ctx, cmd: &str, a: &Value) -> AppResult<Value> {
         "stats.report" => stats::report(c, a)?,
         "audit.list" => account::audit_list(c, a)?.into(),
         "session.list" => account::sessions(c)?.into(),
+        "bgm.state" => settings::bgm_state(c),
         _ => return biz(format!("Perintah tidak dikenal: {cmd}")),
     })
 }

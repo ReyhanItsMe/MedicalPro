@@ -8,7 +8,10 @@ const rules = [
   [/\b(window\.)?(alert|confirm|prompt)\(/, 'dialog bawaan browser'],
   [/https?:\/\/[^\s'"`]*(cdn|googleapis|gstatic|unpkg|jsdelivr|cloudflare)/, 'aset dari CDN'],
   [/\stitle=\{?["'`][^>]*<\/button/, 'tooltip bawaan browser'],
-  [/\.(mp3|wav|ogg)\b/, 'file audio eksternal'],
+  // Aset audio yang DI-BUNDEL (import statis / path assets/): SFX wajib sintetis.
+  // Musik latar (v1.19) memakai berkas yang DIPILIH PENGGUNA saat runtime lewat
+  // dialog OS — itu bukan aset bundel, jadi ekstensi di string biasa diizinkan.
+  [/(from\s+['"][^'"]*\.(mp3|wav|ogg)|\/assets\/[^'")]*\.(mp3|wav|ogg))/, 'file audio bundel'],
 ]
 const hex = /#[0-9a-fA-F]{6}\b/
 let bad = 0

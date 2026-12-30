@@ -8,7 +8,9 @@ use crate::{
     utils::{args::Args, hash_password, now_str, verify_password},
 };
 
-pub const LEVELS: [&str; 5] = ["SD", "SMP", "SMA", "SMK", "KULIAH"];
+/// Tingkat sekolah yang dikenal. Pilihan UI mengelompokkan sederajat
+/// (SD & MI, MTs & SMP, MA & SMK & SMA); nilai tersimpan tetap kanonik.
+pub const LEVELS: [&str; 8] = ["SD", "MI", "SMP", "MTS", "SMA", "SMK", "MA", "KULIAH"];
 
 pub fn get(c: &Connection) -> AppResult<Option<Value>> {
     row(
@@ -132,6 +134,17 @@ pub fn update(c: &Connection, a: &Value) -> AppResult<Done> {
                      Hubungi penerbit lisensi bila memang perlu diubah."
                 ))
             }
+        }
+    }
+    // Tingkat sekolah juga terkunci selama lisensi aktif (sejalan dengan nama
+    // sekolah): lisensi & data cloud memakai tingkat saat pendaftaran.
+    if lic.active {
+        let level_now: String = c.query_row("SELECT school_level FROM school_account WHERE id = 1", [], |r| r.get(0))?;
+        if level != level_now {
+            return biz(format!(
+                "Tingkat sekolah terkunci karena lisensi aktif (terdaftar sebagai {level_now}). \
+                 Hubungi penerbit lisensi bila memang perlu diubah."
+            ));
         }
     }
     c.execute(

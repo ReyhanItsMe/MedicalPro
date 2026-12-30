@@ -1,31 +1,40 @@
 import {
   BatteryCharging,
   Camera,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
   CloudDownload,
   DatabaseBackup,
   Download,
   ExternalLink,
+  FolderOpen,
   Info,
   KeyRound,
   LogOut,
+  Music,
+  Play,
   Plus,
   School,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Upload,
   UserX,
   Volume2,
+  Wifi,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea, NumberInput } from '@/components/atoms/CustomInput'
 import { CustomSlider } from '@/components/atoms/CustomSlider'
 import { CustomToggle } from '@/components/atoms/CustomToggle'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
-import { Chip } from '@/components/molecules/Chip'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
+import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { AuditLogTimeline } from '@/components/organisms/AuditLogTimeline'
 import { EmergencyContactList } from '@/components/organisms/EmergencyContactList'
@@ -51,6 +60,7 @@ import { dateTime, NETWORK_MODES, SITE_URL } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
 
 import { call, restoreBackup, saveBackup, saveCloudBackup } from '@/services/api'
+import { loadBgm, previewBgm } from '@/lib/bgm'
 import { openExternal } from '@/services/links'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
@@ -64,7 +74,50 @@ type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio
 const APP_ID = 'com.prixmastudio.medicalpro'
 const APP_VERSION = '1.19.0'
 
-const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
+const LEVELS: SchoolLevel[] = ['SD', 'MI', 'SMP', 'MTS', 'SMA', 'SMK', 'MA', 'KULIAH']
+/** Kelompok sederajat tampil sebagai hint di pilihan tingkat. */
+const LEVEL_HINT: Partial<Record<SchoolLevel, string>> = {
+  SD: 'Sederajat MI',
+  MI: 'Sederajat SD',
+  SMP: 'Sederajat MTs',
+  MTS: 'Sederajat SMP',
+  SMA: 'Sederajat MA & SMK',
+  SMK: 'Sederajat SMA & MA',
+  MA: 'Sederajat SMA & SMK',
+}
+
+/** Tahun ajaran "2026/2027" dipilih lewat kalender: bulan ≥ Juli → Y/Y+1. */function TahunAjaranPicker({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  const tanggal = useMemo(() => {
+    const a = Number(value.split('/')[0])
+    if (!a || a < 2000 || a > 2100) return null
+    return `${a}-07-01`
+  }, [value])
+  return (
+    <CustomDatePicker
+      label="Tahun Ajaran"
+      hint="Pilih tanggal apa pun di dalam tahun ajaran (mulai Juli)."
+      value={tanggal}
+      disabled={disabled}
+      onChange={(v) => {
+        if (!v) return
+        const y = Number(v.slice(0, 4))
+        const m = Number(v.slice(5, 7))
+        onChange(m >= 7 ? `${y}/${y + 1}` : `${y - 1}/${y}`)
+      }}
+    />
+  )
+}
+
+/** Jenis perangkat untuk kartu identitas (WebView userAgent). */
+function deviceKind(): string {
+  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent
+  if (/Android/i.test(ua)) return 'HP Android'
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'iPhone/iPad'
+  if (/Windows/i.test(ua)) return 'PC Windows'
+  if (/Macintosh/i.test(ua)) return 'Mac'
+  if (/Linux/i.test(ua)) return 'PC Linux'
+  return 'Perangkat'
+}
 
 export function SettingsPage() {
   const initialSection = useUi((s) => s.section)
@@ -116,6 +169,42 @@ export function SettingsPage() {
   const [deviceName, setDeviceName] = useState(status?.device_name ?? '')
   const [busy, setBusy] = useState(false)
   // Layar kunci selama pemulihan + unggah ulang ke Server Pusat (mode Cloud).
+  // Musik latar: playlist (.mp3) + on/off + volume, tersimpan di app_settings.
+  const [bgm, setBgm] = useState<{ paths: string[]; enabled: boolean; volume: number }>({ paths: [], enabled: false, volume: 60 })
+  const [busyPick, setBusyPick] = useState(false)
+
+  const saveBgm = async (patch: Partial<{ paths: string[]; enabled: boolean; volume: number }>) => {
+    const next = { ...bgm, ...patch }
+    setBgm(next)
+    try {
+      await call('settings.set', {
+        values: {
+          bgm_paths: JSON.stringify(next.paths),
+          bgm_enabled: next.enabled ? 1 : 0,
+          bgm_volume: next.volume,
+        },
+      })
+      await loadBgm()
+    } catch (e) {
+      toast('error', errorMessage(e))
+    }
+  }
+
+  const pickMusic = async () => {
+    setBusyPick(true)
+    try {
+      const picked = await invoke<string[]>('music_pick_files')
+      if (picked?.length) {
+        const baru = picked.filter((p) => !bgm.paths.includes(p))
+        if (baru.length) await saveBgm({ paths: [...bgm.paths, ...baru] })
+      }
+    } catch (e) {
+      toast('error', errorMessage(e))
+    } finally {
+      setBusyPick(false)
+    }
+  }
+
   const [restore, setRestore] = useState<{ open: boolean; tahap: string; catatan?: string }>({
     open: false,
     tahap: '',
@@ -274,6 +363,50 @@ export function SettingsPage() {
     }
   }
 
+  // Ganti mode jaringan (LAN/WiFi Router/Hotspot/Cloud) dengan konfirmasi bila
+  // ada perangkat Client yang akan terputus. Satu mode selalu aktif: mematikan
+  // mode lokal yang sedang dipakai juga mematikan server, mematikan Cloud
+  // mengembalikan pemakaian ke WiFi Router.
+  const switchMode = async (m: 'LAN' | 'HOTSPOT' | 'WIFI' | 'CLOUD', on: boolean) => {
+    const cur = boot?.settings?.network_mode ?? 'WIFI'
+    const n = sessions.data?.length ?? 0
+    if (cur === m) {
+      if (on) return
+      if (m === 'CLOUD') {
+        const ok = await ask({
+          title: 'Matikan mode Cloud?',
+          text: n > 0 ? `${n} perangkat Client akan terputus dari Server Pusat.` : 'Pasangan perangkat kembali memakai QR jaringan lokal.',
+          action: 'Matikan',
+          danger: n > 0,
+        })
+        if (!ok) return
+        await run('settings.set', { values: { network_mode: 'WIFI' } }, 'Kembali ke WiFi Router')
+        return
+      }
+      const ok = await ask({
+        title: `Matikan jaringan ${NETWORK_MODES[m]}?`,
+        text: n > 0 ? `${n} perangkat Client akan terputus dan harus masuk ulang.` : 'Perangkat Client tidak akan bisa terhubung ke perangkat ini.',
+        action: 'Matikan',
+        danger: n > 0,
+      })
+      if (!ok) return
+      if (status?.server.running) await toggleServer(false)
+      return
+    }
+    if (!on) return
+    if (n > 0) {
+      const ok = await ask({
+        title: `Ganti ke ${NETWORK_MODES[m]}?`,
+        text: `${n} perangkat Client yang terhubung akan terputus dan harus pasang ulang pada jaringan baru.`,
+        action: 'Ganti Jaringan',
+        danger: true,
+      })
+      if (!ok) return
+    }
+    await run('settings.set', { values: { network_mode: m } }, `Mode jaringan diganti ke ${NETWORK_MODES[m]}`)
+    if (m !== 'CLOUD' && !status?.server.running) await toggleServer(true)
+  }
+
   const kickSession = async (s: Session) => {
     const ok = await ask({
       title: `Putus sesi ${s.device_name}?`,
@@ -337,6 +470,9 @@ export function SettingsPage() {
         setRestore({ open: false, tahap: '' })
         return
       }
+      // Berkas sudah dipilih & data lokal dipulihkan: status loading diganti,
+      // tidak lagi "menunggu pemilihan file".
+      setRestore({ open: true, tahap: 'Bersiap mengunggah ke Server Pusat…' })
       if (viaCloud) {
         const lanjut = await ask({
           title: 'Unggah hasil pemulihan ke Server Pusat?',
@@ -357,16 +493,20 @@ export function SettingsPage() {
         setRestore({ open: true, tahap: 'Menandai pemulihan di Server Pusat…' })
         await call('cloud.restore_begin')
         mulaiCloud = true
-        setRestore({ open: true, tahap: 'Mengunggah data ke Server Pusat…' })
+        setRestore({ open: true, tahap: 'Mengunggah data ke Server Pusat… 0%' })
         // Dikirim bertahap supaya layar kunci bisa menampilkan kemajuan dan satu
-        // permintaan tidak berjalan terlalu lama.
+        // permintaan tidak berjalan terlalu lama. Kemajuan dalam persen: sisa
+        // antrean dibandingkan total putaran pertama.
         let hasil = { sent: 0, pending: 0 }
+        let total0 = 0
         for (let i = 0; i < 80; i++) {
           hasil = await call<{ sent: number; pending: number }>('cloud.restore_push')
+          if (total0 === 0) total0 = hasil.sent + hasil.pending
+          const pct = total0 > 0 ? Math.max(0, Math.min(100, Math.round(((total0 - hasil.pending) / total0) * 100))) : 0
           if (hasil.pending === 0 || hasil.sent === 0) break
           setRestore({
             open: true,
-            tahap: `Mengunggah data ke Server Pusat… (${hasil.pending} data tersisa)`,
+            tahap: `Mengunggah data ke Server Pusat… ${pct}%`,
           })
         }
         // Sisa antrean (mis. sinyal jelek) tetap dikirim otomatis setelah ini.
@@ -457,13 +597,13 @@ export function SettingsPage() {
                 label="Tingkat"
                 value={schoolLevel}
                 onChange={setSchoolLevel}
-                options={LEVELS.map((l) => ({ value: l, label: l }))}
-                disabled={!isHost}
+                options={LEVELS.map((l) => ({ value: l, label: l, hint: LEVEL_HINT[l] }))}
+                disabled={!isHost || !!license?.active}
               />
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               <CustomInput label="Username Akun" value={username} onChange={setUsername} mono disabled={!isHost} />
-              <CustomInput label="Tahun Ajaran" value={year} onChange={setYear} disabled={!isHost} />
+              <TahunAjaranPicker value={year} onChange={setYear} disabled={!isHost} />
               <CustomInput label="Nama Pembina" value={advisor} onChange={setAdvisor} disabled={!isHost} />
             </div>
             {isHost && (
@@ -742,10 +882,36 @@ export function SettingsPage() {
 
       {sec === 'network' && (
         <div className="grid gap-5">
-          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
-            <h2 className="text-h2">Identitas Perangkat Ini</h2>
+          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <div className="flex items-center gap-3">
+              <Smartphone size={22} className="text-pmi-600" />
+              <div>
+                <h2 className="text-h2">Identitas Perangkat</h2>
+                <p className="text-caption text-text-secondary">
+                  Nama ini tampil pada log audit, daftar sesi Client, dan Server Pusat.
+                </p>
+              </div>
+            </div>
+            <dl className="grid gap-2 rounded-md border border-border-subtle bg-bg-subtle p-3 text-caption">
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">Jenis Perangkat</dt>
+                <dd className="font-semibold">{deviceKind()}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-secondary">Peran</dt>
+                <dd className="font-semibold">{isHost ? 'Host (Akun Pusat)' : 'Client'}</dd>
+              </div>
+              {isHost && status?.server.running && status.server.port && (
+                <div className="flex justify-between gap-3">
+                  <dt className="text-text-secondary">Server Lokal</dt>
+                  <dd className="tnum font-semibold">
+                    {status.server.ips[0] ?? '?'}:{status.server.port}
+                  </dd>
+                </div>
+              )}
+            </dl>
             <div className="flex gap-2">
-              <CustomInput value={deviceName} onChange={setDeviceName} className="min-w-0 flex-1" />
+              <CustomInput value={deviceName} onChange={setDeviceName} className="min-w-0 flex-1" aria-label="Nama perangkat" />
               <Button
                 variant="secondary"
                 onClick={() =>
@@ -760,10 +926,49 @@ export function SettingsPage() {
             </div>
           </section>
 
-
           {isHost && boot && (
             <>
               <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+                <div className="flex items-center gap-3">
+                  <Cloud size={22} className="text-pmi-600" />
+                  <div>
+                    <h2 className="text-h2">Cloud (Server Pusat)</h2>
+                    <p className="text-caption text-text-secondary">
+                      Sinkronisasi data lewat internet; perangkat Client berpasangan memakai kode MEDPAIR.
+                    </p>
+                  </div>
+                </div>
+                {status?.cloud_enabled && status.cloud_state === 'ACTIVE' && (
+                  <>
+                    <CustomToggle
+                      checked={boot.settings?.network_mode === 'CLOUD'}
+                      onChange={(v) => void switchMode('CLOUD', v)}
+                      label="Gunakan Cloud untuk Pasang Perangkat"
+                      hint="Nonaktifkan bila sekolah memasang perangkat lewat QR lokal."
+                    />
+                    <CloudPairingCard />
+                  </>
+                )}
+                {status?.cloud_enabled && status.cloud_state !== 'ACTIVE' && (
+                  <p className="text-caption text-text-muted">
+                    Cloud belum aktif. Aktifkan lewat kode lisensi pada tab Akun &amp; Lisensi.
+                  </p>
+                )}
+                {!status?.cloud_enabled && (
+                  <p className="text-caption text-text-muted">Fitur Cloud tidak tersedia pada perangkat ini.</p>
+                )}
+              </section>
+
+              <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+                <div className="flex items-center gap-3">
+                  <Wifi size={22} className="text-pmi-600" />
+                  <div>
+                    <h2 className="text-h2">Jaringan Lokal</h2>
+                    <p className="text-caption text-text-secondary">
+                      Pilih satu jaringan tempat perangkat Client berpasangan lewat QR.
+                    </p>
+                  </div>
+                </div>
                 <CustomToggle
                   checked={!!status?.server.running}
                   onChange={(v) => void toggleServer(v)}
@@ -772,19 +977,21 @@ export function SettingsPage() {
                   label="Server Akun Pusat"
                   hint="Nyalakan agar perangkat anggota dapat terhubung dalam 1 jaringan."
                 />
-                <div className="flex flex-wrap gap-2">
-                  {(['LAN', 'HOTSPOT', 'WIFI', 'CLOUD'] as const).map((m) => (
-                    <Chip
-                      key={m}
-                      on={boot.settings?.network_mode === m}
-                      onClick={() => void run('settings.set', { values: { network_mode: m } })}
-                    >
-                      {NETWORK_MODES[m]}
-                    </Chip>
-                  ))}
-                </div>
-                {status?.cloud_enabled && status.cloud_state === 'ACTIVE' && <CloudPairingCard />}
-
+                {(['LAN', 'WIFI', 'HOTSPOT'] as const).map((m) => (
+                  <CustomToggle
+                    key={m}
+                    checked={boot.settings?.network_mode === m}
+                    onChange={(v) => void switchMode(m, v)}
+                    label={NETWORK_MODES[m]}
+                    hint={
+                      m === 'LAN'
+                        ? 'Kabel/pemancar WiFi sekolah yang sama (DHCP biasa).'
+                        : m === 'WIFI'
+                          ? 'Router WiFi; mode dasar bila tidak yakin.'
+                          : 'Tethering Hotspot dari HP Host; Client menyambung ke Hotspot.'
+                    }
+                  />
+                ))}
                 {status?.cloud_state !== 'ACTIVE' && status?.server.running && status.server.port && (
                   <QrPairingCard
                     ips={status.server.ips}
@@ -831,6 +1038,7 @@ export function SettingsPage() {
       )}
 
       {sec === 'audio' && (
+        <>
         <section className="grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
           <div className="flex items-center gap-3">
             <Volume2 size={22} className="text-pmi-600" />
@@ -869,6 +1077,100 @@ export function SettingsPage() {
             <Button size="sm" variant="secondary" onClick={() => play('warning')}>Tes Peringatan</Button>
           </div>
         </section>
+
+        <section className="grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <div className="flex items-center gap-3">
+            <Music size={22} className="text-pmi-600" />
+            <div>
+              <h2 className="text-h2">Musik Latar</h2>
+              <p className="text-caption text-text-secondary">
+                Playlist lagu pilihanmu (.mp3/.wav/.ogg/.m4a), diputar berurutan lalu berulang selama aplikasi terbuka.
+              </p>
+            </div>
+          </div>
+
+          <CustomToggle
+            checked={bgm.enabled}
+            onChange={(v) => void saveBgm({ enabled: v })}
+            label="Aktifkan Musik Latar"
+            hint="Mulai mengalun setelah sentuhan pertama di aplikasi (batas WebView Android), termasuk saat dibuka lagi nanti."
+          />
+
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between text-caption">
+              <span className="font-semibold text-text-secondary">Volume Musik</span>
+              <span className="tnum font-semibold text-text-primary">{bgm.volume}%</span>
+            </div>
+            <CustomSlider
+              label="Volume Musik"
+              value={bgm.volume}
+              onChange={(volume) => setBgm({ ...bgm, volume })}
+              onCommit={() => void saveBgm({ volume: bgm.volume })}
+            />
+          </div>
+
+          {bgm.paths.length > 0 && (
+            <ul className="grid gap-2">
+              {bgm.paths.map((p, i) => (
+                <li
+                  key={`${p}-${i}`}
+                  className="flex items-center gap-2 rounded-md border border-border-subtle bg-bg-subtle p-2"
+                >
+                  <span className="tnum w-6 text-center text-caption font-semibold text-text-secondary">{i + 1}</span>
+                  <span className="min-w-0 flex-1 truncate text-caption" title={p}>
+                    {p.split('/').pop()?.split('\\').pop() ?? p}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Naikkan urutan"
+                    disabled={i === 0}
+                    onClick={() => {
+                      const next = [...bgm.paths]
+                      ;[next[i - 1], next[i]] = [next[i], next[i - 1]]
+                      void saveBgm({ paths: next })
+                    }}
+                  >
+                    <ChevronUp size={16} />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Turunkan urutan"
+                    disabled={i === bgm.paths.length - 1}
+                    onClick={() => {
+                      const next = [...bgm.paths]
+                      ;[next[i + 1], next[i]] = [next[i], next[i + 1]]
+                      void saveBgm({ paths: next })
+                    }}
+                  >
+                    <ChevronDown size={16} />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    aria-label="Hapus dari playlist"
+                    onClick={() => void saveBgm({ paths: bgm.paths.filter((_, j) => j !== i) })}
+                  >
+                    <Trash2 size={16} />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" icon={FolderOpen} loading={busyPick} onClick={() => void pickMusic()}>
+              Pilih Lagu
+            </Button>
+            {bgm.paths.length > 0 && (
+              <Button size="sm" variant="ghost" icon={Play} onClick={previewBgm} disabled={!bgm.enabled}>
+                Putar Pratinjau
+              </Button>
+            )}
+          </div>
+        </section>
+        </>
       )}
 
       {sec === 'backup' && (

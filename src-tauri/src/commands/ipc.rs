@@ -171,6 +171,67 @@ pub async fn save_cloud_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> Ap
     .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
+/// Dialog pilih **beberapa** berkas musik (.mp3/.wav/.ogg/.m4a) untuk playlist
+/// musik latar. Mengembalikan daftar path/URI (false/daftar kosong bila batal).
+#[tauri::command]
+pub async fn music_pick_files(app: AppHandle) -> AppResult<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || -> AppResult<Vec<String>> {
+        let picked = app
+            .dialog()
+            .file()
+            .add_filter("Audio", &["mp3", "wav", "ogg", "m4a"])
+            .blocking_pick_files();
+        let list = picked
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| match f {
+                FilePath::Url(u) => u.to_string(),
+                FilePath::Path(p) => p.to_string_lossy().into_owned(),
+            })
+            .collect();
+        Ok(list)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+/// Membaca satu berkas musik terpilih menjadi base64 `data:` URL agar bisa
+/// diputar `<audio>` di WebView (dukung `content://` Android lewat plugin fs).
+/// Berkas dibatasi 20 MB per lagu; ekstensi dibatasi format audio umum.
+#[tauri::command]
+pub async fn music_read(app: AppHandle, path: String) -> AppResult<String> {
+    let ok_ext = ["mp3", "wav", "ogg", "m4a"];
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if !ok_ext.contains(&ext.as_str()) {
+        return Err(AppError::Business("Format audio tidak didukung (gunakan mp3/wav/ogg/m4a)".into()));
+    }
+    // Dialog OS memang hanya menitipkan path berkas yang dipilih pengguna; tetap
+    // tolak bentuk path mencurigakan sebagai pengaman tambahan.
+    if path.contains("..") {
+        return Err(AppError::Business("Path musik tidak valid".into()));
+    }
+    let fp = if path.contains("://") {
+        url::Url::parse(&path).map(FilePath::Url).map_err(|e| AppError::Internal(e.to_string()))?
+    } else {
+        FilePath::Path(PathBuf::from(&path))
+    };
+    tauri::async_runtime::spawn_blocking(move || -> AppResult<String> {
+        let mut o = OpenOptions::new();
+        o.read(true);
+        let mut f = app.fs().open(fp, o)?;
+        let mut buf: Vec<u8> = Vec::new();
+        std::io::Read::by_ref(&mut f)
+            .take(20 * 1024 * 1024 + 1)
+            .read_to_end(&mut buf)?;
+        if buf.len() > 20 * 1024 * 1024 {
+            return Err(AppError::Business("Berkas musik terlalu besar (maksimal 20 MB)".into()));
+        }
+        Ok(B64.encode(buf))
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
 #[tauri::command]
 pub async fn restore_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppResult<bool> {
     let core = core.inner().clone();

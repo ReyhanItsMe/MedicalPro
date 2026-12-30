@@ -25,6 +25,10 @@ const DEFAULTS: &[Setting] = &[
     ("network_mode", "WIFI", None),
     ("host_port", "4127", Some((1024, 65535))),
     ("last_backup_at", "", None),
+    // Musik latar (daftar berkas JSON, on/off, volume %).
+    ("bgm_paths", "", None),
+    ("bgm_enabled", "0", Some((0, 1))),
+    ("bgm_volume", "60", Some((0, 100))),
 ];
 
 pub fn get(c: &Connection, key: &str) -> AppResult<String> {
@@ -84,7 +88,8 @@ pub fn set(c: &Connection, a: &Value) -> AppResult<Done> {
                 Some(n) if (*lo..=*hi).contains(&n) => n.to_string(),
                 _ => return biz(format!("Nilai harus antara {lo} dan {hi}")),
             },
-            (None, Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
+            // `bgm_paths` (daftar lagu) boleh kosong: berarti playlist dibersihkan.
+            (None, Value::String(s)) if !s.trim().is_empty() || k == "bgm_paths" => s.to_string(),
             _ => return biz("Teks pengaturan tidak boleh kosong"),
         };
         let allowed: &[&str] = match k.as_str() {
@@ -117,6 +122,17 @@ pub fn set(c: &Connection, a: &Value) -> AppResult<Done> {
     }
     let keys: Vec<&str> = siap.iter().map(|(k, _)| *k).collect();
     Done::ok(json!(null), "app_settings", None, format!("Mengubah pengaturan: {}", keys.join(", ")))
+}
+
+/// Status musik latar untuk engine frontend (`src/lib/bgm.ts`).
+pub fn bgm_state(c: &Connection) -> AppResult<Value> {
+    let raw = get(c, "bgm_paths").unwrap_or_default();
+    let paths: Vec<Value> = serde_json::from_str(&raw).unwrap_or_default();
+    Ok(json!({
+        "paths": paths,
+        "enabled": get_int(c, "bgm_enabled")? == 1,
+        "volume": get_int(c, "bgm_volume")?,
+    }))
 }
 
 pub fn list_classes(c: &Connection) -> AppResult<Vec<Value>> {

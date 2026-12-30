@@ -16,6 +16,7 @@ interface Props extends FieldProps {
   clearable?: boolean
   min?: string
   max?: string
+  disabled?: boolean
 }
 
 export const EXPIRY_PRESETS = [
@@ -25,7 +26,7 @@ export const EXPIRY_PRESETS = [
   { label: '+2 Tahun', months: 24 },
 ]
 
-export function CustomDatePicker({ value, onChange, placeholder = 'Pilih tanggal', presets, clearable, min, max, label, ...field }: Props) {
+export function CustomDatePicker({ value, onChange, placeholder = 'Pilih tanggal', presets, clearable, min, max, disabled, label, ...field }: Props) {
   const id = useId()
   const anchor = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -38,12 +39,12 @@ export function CustomDatePicker({ value, onChange, placeholder = 'Pilih tanggal
   return (
     <Field id={id} label={label} {...field}>
       <div ref={anchor} className={cx(controlClass(field.error), 'flex h-11 items-center')}>
-        <button id={id} type="button" aria-haspopup="dialog" aria-expanded={open}
+        <button id={id} type="button" aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
           onClick={() => {
             play('tap')
             setOpen((o) => !o)
           }}
-          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-3 text-left">
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-3 text-left disabled:opacity-55">
           <Icon as={CalendarDays} className="text-text-muted" />
           <span className={cx('tnum truncate', !value && 'text-text-muted')}>{value ? date(value) : placeholder}</span>
         </button>

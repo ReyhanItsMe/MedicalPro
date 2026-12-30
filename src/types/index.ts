@@ -1,6 +1,6 @@
 // Kontrak payload; harus selalu cocok dengan src-tauri/src/commands dan src-tauri/src/db.
 export type Id = number
-export type SchoolLevel = 'SD' | 'SMP' | 'SMA' | 'SMK' | 'KULIAH'
+export type SchoolLevel = 'SD' | 'MI' | 'SMP' | 'MTS' | 'SMA' | 'SMK' | 'MA' | 'KULIAH'
 export type Mode = 'none' | 'host' | 'client'
 
 export type LicenseTier = 'NONE' | 'PMR' | 'SCHOOL'
@@ -83,6 +83,8 @@ export interface AppStatus {
   local_account: { school_name: string; username: string } | null
   /** Jumlah sesi LAN yang masih hidup (membedakan Host Tunggal vs LAN aktif). */
   lan_clients?: number
+  /** Mode jaringan terpilih (LAN/HOTSPOT/WIFI/CLOUD) untuk label pill status. */
+  network_mode?: string
   server: { running: boolean; port: number | null; ips: string[] }
   remote: { ip: string; port: number; username: string; school_name: string } | null
   connected: boolean
@@ -98,6 +100,8 @@ export interface Account {
   created_at: string
 }
 export interface SettingsMap {
+  /** Waktu terakhir perangkat ini berhasil menyinkronkan data ke Cloud. */
+  cloud_synced_at?: string
   sanction_light_text: string
   sanction_medium_text: string
   sanction_heavy_text: string
@@ -108,7 +112,7 @@ export interface SettingsMap {
   late_after_minutes: number
   absent_after_minutes: number
   backup_interval_days: number
-  network_mode: 'LAN' | 'HOTSPOT' | 'WIFI'
+  network_mode: 'LAN' | 'HOTSPOT' | 'WIFI' | 'CLOUD'
   host_port: number
   last_backup_at: string
 }

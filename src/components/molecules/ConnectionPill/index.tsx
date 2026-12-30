@@ -7,10 +7,9 @@ import { openNetwork } from '@/stores/ui'
 
 export function useConnection(): { label: string; tone: Tone; on: boolean } {
   const s = useApp((x) => x.status)
-  // Empat keadaan status jaringan: Online (Cloud aktif), LAN (jaringan lokal
-  // berjalan), Host Tunggal (server LAN hidup tapi belum ada client), Offline.
-  // Mode Cloud: status lisensi ikut menentukan, karena penulisan bisa dikunci
-  // walau perangkat masih terhubung internet (masa tenggang / berakhir).
+  // Empat keadaan status jaringan: Online (Cloud aktif), LAN/Hotspot/WiFi
+  // (jaringan lokal, pill abu-abu), dan Offline. Mode Cloud: status lisensi
+  // ikut menentukan karena penulisan bisa dikunci walau internet hidup.
   if (s?.cloud_enabled) {
     if (s.cloud_state === 'ACTIVE') return { label: 'Online', tone: 'success', on: true }
     if (s.cloud_state === 'GRACE') return { label: 'Cloud · tenggang', tone: 'warning', on: false }
@@ -20,7 +19,11 @@ export function useConnection(): { label: string; tone: Tone; on: boolean } {
     return s.connected ? { label: 'LAN · Terhubung', tone: 'success', on: true } : { label: 'Offline', tone: 'danger', on: false }
   }
   if (s?.server.running) {
-    return (s.lan_clients ?? 0) > 0 ? { label: 'LAN · Aktif', tone: 'success', on: true } : { label: 'Host Tunggal', tone: 'info', on: true }
+    // Jaringan lokal TANPA cloud: tampilkan nama modenya, warna netral (abu) —
+    // bukan "online", karena host lokal pun nanti bisa berkoneksi ke Cloud.
+    const mode = (s.network_mode ?? 'LAN').toUpperCase()
+    const label = mode === 'WIFI' ? 'WiFi' : mode === 'HOTSPOT' ? 'Hotspot' : mode === 'CLOUD' ? 'Cloud' : 'LAN'
+    return { label, tone: 'neutral', on: true }
   }
   return { label: 'Offline', tone: 'danger', on: false }
 }

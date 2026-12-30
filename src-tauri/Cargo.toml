@@ -77,6 +77,8 @@ uuid = { version = "1", features = ["v4"] }
 semver = "1"
 # URL-encoding nilai query PostgREST (school_id, sejak, daftar id).
 urlencoding = "2"
+# Parse URI `content://` (Android) untuk berkas musik terpilih lewat dialog.
+url = "2"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = { version = "2", optional = true }

@@ -25,6 +25,7 @@ import { AppShellTemplate } from '@/components/templates/AppShellTemplate'
 import { ease, ReducedMotion } from '@/design-system/motion'
 import { ATTENDANCE, lookup, parsePairing, SITE_URL } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
+import { startBgm } from '@/lib/bgm'
 
 import { closeTopLayer } from '@/lib/hooks'
 import { call } from '@/services/api'
@@ -62,6 +63,8 @@ export function App() {
   const page = useUi((s) => s.page)
 
   useEffect(() => startApp(), [])
+  // Musik latar: engine dibangunkan sekali; pemutaran pertama menunggu sentuhan.
+  useEffect(() => startBgm(), [])
 
   // Kelas `scanning` menyembunyikan `#root` (theme.css). Kalau tertinggal setelah
   // pemindaian, seluruh aplikasi tampak putih. Lepaskan setiap kali layar berganti
