@@ -191,14 +191,15 @@ export function OnboardingPage() {
     setBusy(true)
     try {
       // Tanpa login email: identitas cloud diturunkan dari token QR, lalu
-      // Rust memverifikasi keanggotaan + status langganan di Supabase.
-      const info = await call<{ school_name: string }>('cloud.claim', {
+      // Rust memverifikasi keanggotaan, mengubah perangkat menjadi Client Cloud,
+      // dan menarik data sekolah. Balasannya sudah berupa status aplikasi penuh,
+      // jadi layar langsung berpindah ke aplikasi tanpa memanggil `app.status`.
+      const next = await call<AppStatus & { claimed?: { school_name?: string } }>('cloud.claim', {
         token: cloudToken,
         device_name: deviceName.trim() || 'Perangkat Client',
       })
       play('success')
-      toast('success', 'Terhubung lewat Cloud', info?.school_name ?? undefined)
-      const next = await call<AppStatus>('app.status')
+      toast('success', 'Terhubung lewat Cloud', next?.claimed?.school_name ?? undefined)
       await setStatus(next)
     } catch (e) {
       fail(errorMessage(e))

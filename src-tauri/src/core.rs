@@ -148,12 +148,33 @@ impl Core {
         let _ = self.events.send(v);
     }
 
+    /// True bila perangkat ini Client yang terhubung **hanya** lewat Cloud.
+    pub fn is_cloud_client(&self) -> bool {
+        let d = lock(&self.device);
+        d.mode == Mode::Client && d.cloud && d.remote.is_none() && self.cloud.signed_in()
+    }
+
     fn save_device(&self, f: impl FnOnce(&mut Device)) -> AppResult<()> {
         let mut d = lock(&self.device);
         f(&mut d);
         let tmp = self.dir.join("device.json.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(&*d)?)?;
         fs::rename(tmp, self.dir.join("device.json"))?;
+        Ok(())
+    }
+
+    /// Membuka (atau membuat) database cermin di perangkat ini.
+    ///
+    /// Perangkat Client Cloud mulai tanpa database: seluruh isinya datang dari
+    /// tarikan Cloud. Tanpa ini semua perintah baca gagal dengan "Akun Pusat belum
+    /// dibuat di perangkat ini", padahal perangkat Client memang tidak punya akun.
+    fn ensure_db(&self) -> AppResult<()> {
+        let mut g = lock(&self.db);
+        if g.is_some() {
+            return Ok(());
+        }
+        let conn = db::open(&self.dir.join(backup::DB_NAME))?;
+        *g = Some(conn);
         Ok(())
     }
 
@@ -189,7 +210,22 @@ impl Core {
                     self.emit(json!({ "type": "error", "message": e.to_string() }));
                 }
             }
-            Mode::Client => self.spawn_client(),
+            Mode::Client => {
+                self.spawn_client();
+                // Client Cloud: segarkan cermin lokal begitu aplikasi dibuka supaya
+                // data terbaru dari Akun Pusat langsung terlihat.
+                if self.is_cloud_client() {
+                    let me = self.clone();
+                    tokio::spawn(async move {
+                        if let Ok(n) = me.pull_cloud(true).await {
+                            if n > 0 {
+                                me.emit(json!({ "type": "changed", "table": "cloud" }));
+                            }
+                            me.emit(json!({ "type": "status" }));
+                        }
+                    });
+                }
+            }
             _ => {}
         }
         let mut tick = tokio::time::interval(Duration::from_secs(60));
@@ -208,6 +244,12 @@ impl Core {
             //  * tiap 5 menit : tarik perubahan Cloud ke-20 tabel + unggah foto.
             let tarik = beat % 5 == 0;
             let _ = self.sync_cycle(tarik).await;
+            // Client Cloud hanya menarik: cermin lokalnya diisi ulang tiap 5 menit
+            // supaya data dari Akun Pusat (dan perangkat lain) tetap segar.
+            if tarik && self.is_cloud_client() {
+                let _ = self.pull_cloud(false).await;
+                self.emit(json!({ "type": "status" }));
+            }
             // Cek versi ringan (latest.json) tiap 6 jam, tanpa mengganggu pemakaian.
             if beat % 360 == 3 {
                 if let Ok(v) = self.update_check(false).await {
@@ -456,8 +498,32 @@ impl Core {
                 }
                 res
             }
+            // Client Cloud: tidak punya alamat LAN, jadi membaca dari cermin lokal
+            // yang diisi `pull_cloud`, bukan lewat websocket Akun Pusat.
+            (Mode::Client, None) if d.cloud => self.run_cloud_client(cmd.into(), a, request_id).await,
             _ => Err(AppError::Unauthorized("Silakan masuk terlebih dahulu".into())),
         }
+    }
+
+    /// Perintah dari perangkat Client Cloud.
+    ///
+    /// Tahap ini **baca-saja**: cermin lokal selalu boleh dibaca (juga saat offline),
+    /// sedangkan penulisan ditolak dengan pesan yang menyebut di mana harus menulis.
+    /// Penulisan dari Client Cloud butuh penomoran `local_id` per perangkat lebih
+    /// dulu supaya data Akun Pusat dan Client tidak saling menimpa saat sinkron.
+    async fn run_cloud_client(self: Arc<Self>, cmd: String, a: Value, request_id: Option<String>) -> AppResult<Value> {
+        // Membaca tidak butuh sesi Cloud: cermin lokal tetap bisa dibuka offline.
+        // Menulis belum diizinkan sama sekali (lihat komentar di atas).
+        if !commands::is_read(&cmd) {
+            if !self.cloud.signed_in() {
+                return biz("Sesi Cloud berakhir. Sambungkan internet lalu buka ulang aplikasi untuk memuat sesi baru.");
+            }
+            return biz(
+                "Perangkat Client Cloud masih baca-saja: data sekolah bisa dilihat dan ditarik, \
+                 tetapi penambahan/pengubahan data dilakukan di perangkat Akun Pusat (Host).",
+            );
+        }
+        self.run_local(cmd, a, request_id, Some("Cloud".into())).await
     }
 
     pub fn license_status(&self) -> license::LicenseStatus {
@@ -522,8 +588,17 @@ impl Core {
     }
 
     fn cloud_logout(&self) -> AppResult<Value> {
+        // Client Cloud tidak punya jalur lain: setelah keluar cloud ia harus
+        // memindai QR baru, jadi kembalikan ke Onboarding (bukan layar kosong).
+        let kembali_onboarding = self.is_cloud_client();
         self.cloud.forget()?;
-        self.save_device(|d| d.cloud = false)?;
+        self.save_device(|d| {
+            d.cloud = false;
+            if kembali_onboarding {
+                d.mode = Mode::None;
+                d.remote = None;
+            }
+        })?;
         self.with_db(|c| {
             let tx = c.transaction()?;
             tx.execute("DELETE FROM app_settings WHERE key IN ('cloud_subscription','cloud_synced_at')", [])?;
@@ -616,9 +691,24 @@ impl Core {
         let platform = if cfg!(target_os = "android") { "ANDROID" } else { "WINDOWS" };
         // Tidak perlu login email: identitas cloud diturunkan dari token QR.
         let info = self.cloud.claim_with_token(&token, &name, platform).await?;
-        self.save_device(|d| d.cloud = true)?;
+        // Setelah klaim, perangkat ini benar-benar menjadi **Client Cloud**:
+        // tidak ada alamat LAN (`remote` kosong), semua data lewat cermin Cloud.
+        // Tanpa langkah ini klaim hanya menampilkan notifikasi lalu aplikasi tetap
+        // di Onboarding karena `mode` masih "none".
+        self.ensure_db()?;
+        self.save_device(|d| {
+            d.mode = Mode::Client;
+            d.cloud = true;
+            d.remote = None;
+        })?;
+        // Tarik seluruh data sekolah supaya aplikasi langsung berisi. Gagal jaringan
+        // tidak membatalkan klaim: data menyusul pada tarikan berkala.
+        let pulled = self.pull_cloud(true).await.unwrap_or(0);
         self.emit(json!({ "type": "status" }));
-        Ok(info)
+        let mut out = self.status();
+        out["claimed"] = info;
+        out["pulled"] = json!(pulled);
+        Ok(out)
     }
 
     async fn cloud_devices(self: Arc<Self>) -> AppResult<Value> {

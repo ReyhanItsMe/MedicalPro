@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react'
+import { AlertTriangle, Cloud, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/atoms/Button'
 import { Logo } from '@/components/atoms/Logo'
@@ -72,6 +72,8 @@ export function App() {
 
   // Host/lokal wajib berlisensi; Client (QR Pairing) tetap bebas.
   const licenseLocked = Boolean(status && status.mode === 'host' && !status.license?.active)
+  // Client Cloud: masuk lewat QR cloud, tanpa alamat LAN. Tahap ini baca-saja.
+  const cloudClient = Boolean(status && status.mode === 'client' && status.cloud_enabled && !status.remote)
 
   const onQuickScan = async () => {
     const picked = await scanQr(
@@ -130,6 +132,19 @@ export function App() {
 
       {status && !fatal && status.mode !== 'none' && boot && (
         <AppShellTemplate onQuickScan={() => void onQuickScan()}>
+          {cloudClient && (
+            <div className="mb-4 flex items-start gap-2 rounded-lg border border-border-subtle bg-bg-subtle p-3 text-body">
+              <Cloud size={20} className="mt-0.5 shrink-0 text-pmi-600" />
+              <div className="min-w-0">
+                <p className="font-semibold text-text-primary">Perangkat Client Cloud</p>
+                <p className="text-caption text-text-secondary">
+                  Data sekolah ditarik dari Server Pusat dan bisa dibaca kapan saja. Penambahan data dari perangkat ini
+                  belum aktif, jadi catat di perangkat Akun Pusat.
+                </p>
+              </div>
+            </div>
+          )}
+
           {licenseLocked && (
             <div className="mb-4 flex flex-col gap-3 rounded-lg border border-warning/40 bg-warning-soft p-3 text-body sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2">
