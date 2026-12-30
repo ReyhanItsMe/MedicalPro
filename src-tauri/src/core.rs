@@ -1079,6 +1079,10 @@ impl Core {
     /// (Client tidak punya form registrasi). Host di-skip: dialah sumber kebenaran.
     /// Mengembalikan true bila profil benar-benar berubah (untuk emit ke UI).
     fn apply_school_profile(&self, v: &Value) -> AppResult<bool> {
+        // Host adalah sumber kebenaran profil: jangan pernah menimpanya dari Cloud.
+        if lock(&self.device).mode == Mode::Host {
+            return Ok(false);
+        }
         let nama = v["name"].as_str().unwrap_or("").trim().to_string();
         let level = v["level"].as_str().unwrap_or("").trim().to_uppercase();
         // Tingkat harus dikenal skema lokal (CHECK school_account.school_level).
