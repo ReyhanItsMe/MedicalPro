@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, Cloud, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/atoms/Button'
-import { Logo } from '@/components/atoms/Logo'
+import { SplashScreen } from '@/components/organisms/SplashScreen'
 import { ConfirmDialog } from '@/components/organisms/ConfirmDialog'
 import { CustomToast } from '@/components/organisms/CustomToast'
 import { CalendarSheet } from '@/components/organisms/CalendarSheet'
@@ -106,13 +106,11 @@ export function App() {
 
   return (
     <ReducedMotion>
-      {!status && !fatal && (
-        <div className="grid min-h-dvh place-items-center bg-bg-canvas">
-          <div className="grid justify-items-center gap-3">
-            <Logo className="size-12 animate-pulse" />
-            <p className="text-caption font-semibold text-text-secondary">Memuat MedicalPro...</p>
-          </div>
-        </div>
+      {!status && !fatal && <SplashScreen title="Memuat MedicalPro…" note="Menyiapkan data perangkat" />}
+
+      {/* Status sudah ada tetapi data awal belum siap: dulu layar kosong putih. */}
+      {status && !fatal && status.mode !== 'none' && !boot && (
+        <SplashScreen title="Menyiapkan data sekolah…" note={cloudClient ? 'Menarik data dari Server Pusat' : 'Memuat data lokal'} />
       )}
 
       {fatal && (

@@ -14,6 +14,7 @@ import { useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
+import { LoadingBar } from '@/components/atoms/LoadingBar'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { AuthTemplate } from '@/components/templates/AuthTemplate'
 import { Shake } from '@/design-system/motion'
@@ -68,6 +69,8 @@ export function OnboardingPage() {
 
   // Gabung lewat QR Cloud: token dari Host + akun cloud milik perangkat ini.
   const [cloudToken, setCloudToken] = useState<string | null>(null)
+  /** Fase nyata saat "Gabung lewat Cloud": klaim ke server, lalu memuat data. */
+  const [joinStep, setJoinStep] = useState<string | null>(null)
 
   const fail = (msg: string) => {
     setError(msg)
@@ -194,16 +197,19 @@ export function OnboardingPage() {
       // Rust memverifikasi keanggotaan, mengubah perangkat menjadi Client Cloud,
       // dan menarik data sekolah. Balasannya sudah berupa status aplikasi penuh,
       // jadi layar langsung berpindah ke aplikasi tanpa memanggil `app.status`.
+      setJoinStep('Memverifikasi token QR ke Server Pusat…')
       const next = await call<AppStatus & { claimed?: { school_name?: string } }>('cloud.claim', {
         token: cloudToken,
         device_name: deviceName.trim() || 'Perangkat Client',
       })
+      setJoinStep('Menyiapkan data sekolah di perangkat ini…')
+      await setStatus(next)
       play('success')
       toast('success', 'Terhubung lewat Cloud', next?.claimed?.school_name ?? undefined)
-      await setStatus(next)
     } catch (e) {
       fail(errorMessage(e))
     } finally {
+      setJoinStep(null)
       setBusy(false)
     }
   }
@@ -512,9 +518,18 @@ export function OnboardingPage() {
                   Tidak perlu email atau password tambahan. Aplikasi memakai token QR ini sebagai kredensial perangkat dan
                   memeriksa status langganan sekolah langsung ke server MedicalPro.
                 </p>
-                <Button variant="primary" icon={Cloud} loading={busy} onClick={() => void doCloudJoin()} className="w-full">
-                  Gabung lewat Cloud
-                </Button>
+                {joinStep ? (
+                  <div className="grid gap-2 rounded-md bg-bg-elevated p-3">
+                    <LoadingBar label={joinStep} />
+                    <p className="text-caption font-normal text-text-muted">
+                      Jangan tutup aplikasi. Proses ini biasanya hanya beberapa detik.
+                    </p>
+                  </div>
+                ) : (
+                  <Button variant="primary" icon={Cloud} loading={busy} onClick={() => void doCloudJoin()} className="w-full">
+                    Gabung lewat Cloud
+                  </Button>
+                )}
               </div>
             )}
             <CustomInput
