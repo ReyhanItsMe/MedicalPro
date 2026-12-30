@@ -350,7 +350,8 @@ mod uji {
 
     fn item(c: &Connection, min_stock: i64) -> i64 {
         c.execute(
-            "INSERT INTO inventory_items(name, category, unit, min_stock) VALUES ('Paracetamol','Obat','tablet',?1)",
+            "INSERT INTO inventory_items(name, category, unit, min_stock, updated_at) VALUES ('Paracetamol','Obat','tablet',?1,?2)",
+            params![min_stock, crate::utils::now_str()],
             [min_stock],
         )
         .unwrap();

@@ -214,6 +214,8 @@ async fn redeem_belum_terdaftar_mengembalikan_none() {
     }
     let url = spawn_mock(routes.clone(), log.clone()).await;
     std::env::set_var("MEDPRO_CLOUD_URL", &url);
+    // redeem_code memakai rpc_fast → wajib punya sesi lebih dulu.
+    cloud.sign_in("uji@example.com", "rahasia-panjang").await.unwrap();
     let hasil = cloud.redeem_code("CLOUD-FC39-AEBF-85F1", "medpro-x", "SMK Uji", "admin-uks").await.unwrap();
     assert!(hasil.is_none(), "claimed=false wajib None, bukan error");
     bersih();

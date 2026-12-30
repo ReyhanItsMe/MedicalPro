@@ -264,7 +264,7 @@ use crate::utils::{now_str, today_str};
     }
 
     fn pasien_istirahat(c: &Connection, jam_lalu: i64) -> i64 {
-        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        c.execute("INSERT OR IGNORE INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
         c.execute(
             "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, ?1)",
             [now_str()],
@@ -282,7 +282,8 @@ use crate::utils::{now_str, today_str};
     fn stok_menipis_diberi_tahu_sekali_lalu_dedup() {
         let mut c = db_uji();
         c.execute(
-            "INSERT INTO inventory_items(name, category, unit, min_stock) VALUES ('Paracetamol','Obat','tablet',10)",
+            "INSERT INTO inventory_items(name, category, unit, min_stock, updated_at) VALUES ('Paracetamol','Obat','tablet',10,?1)",
+            [now_str()],
             [],
         )
         .unwrap();
@@ -340,7 +341,11 @@ use crate::utils::{now_str, today_str};
         let mut c = db_uji();
         let dekat = (utils::now() + chrono::Duration::days(3)).date().to_string();
         let jauh = (utils::now() + chrono::Duration::days(40)).date().to_string();
-        c.execute("INSERT INTO inventory_items(name, category, unit) VALUES ('Sirup','Obat','botol')", []).unwrap();
+        c.execute(
+            "INSERT INTO inventory_items(name, category, unit, updated_at) VALUES ('Sirup','Obat','botol',?1)",
+            [now_str()],
+        )
+        .unwrap();
         c.execute(
             "INSERT INTO inventory_batches(item_id, qty_remaining, expired_date, received_at) VALUES (1, 5, ?1, ?2)",
             params![dekat, now_str()],
@@ -372,7 +377,7 @@ use crate::utils::{now_str, today_str};
             params![today_str(), now_str()],
         )
         .unwrap();
-        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        c.execute("INSERT OR IGNORE INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
         c.execute(
             "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Budi', 1, ?1)",
             [now_str()],
@@ -392,7 +397,7 @@ use crate::utils::{now_str, today_str};
     #[test]
     fn tandai_dibaca_menurunkan_jumlah_belum_dibaca() {
         let mut c = db_uji();
-        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        c.execute("INSERT OR IGNORE INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
         c.execute(
             "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, ?1)",
             [now_str()],

@@ -460,13 +460,22 @@ mod uji {
         let p = tmp_photos();
         save_volunteer(&c, &p, &json!({ "full_name": "Rina", "qr_code": "QR-001" })).unwrap();
         let id1: i64 = c.query_row("SELECT id FROM volunteers WHERE qr_code='QR-001'", [], |r| r.get(0)).unwrap();
-        // Kartu yang sama didaftarkan lagi tanpa id → data lama dipakai (revive), bukan baris baru.
+        // Kartu yang sama didaftarkan lagi tanpa id saat relawan masih aktif → ditolak.
+        let e = save_volunteer(&c, &p, &json!({ "full_name": "Rina Kusuma", "qr_code": "QR-001" }))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("sudah terdaftar"), "{e}");
+        // Setelah relawan dinonaktifkan, kartu yang sama menghidupkan data lama (revive).
+        c.execute("UPDATE volunteers SET is_active = 0 WHERE qr_code = 'QR-001'", []).unwrap();
         save_volunteer(&c, &p, &json!({ "full_name": "Rina Kusuma", "qr_code": "QR-001" })).unwrap();
         let (jumlah, nama): (i64, String) = c
             .query_row("SELECT COUNT(*), MAX(full_name) FROM volunteers WHERE qr_code='QR-001'", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!(jumlah, 1, "tidak boleh ada baris ganda untuk kartu yang sama");
         assert_eq!(nama, "Rina Kusuma");
+        let aktif: i64 = c.query_row("SELECT is_active FROM volunteers WHERE qr_code='QR-001'", [], |r| r.get(0)).unwrap();
+        assert_eq!(aktif, 1, "revive menghidupkan kembali relawan");
         // Mendaftarkan kartu yang sama ATAS NAMA id berbeda → ditolak.
         let e = save_volunteer(&c, &p, &json!({ "full_name": "Sari", "qr_code": "QR-001", "id": 99 }))
             .err()

@@ -319,7 +319,7 @@ mod uji {
 
         // Lisensi untuk sekolah ini sah walau ejaannya berbeda.
         aktifkan(&c, &sk, "  smk alhikmah uji ");
-        assert!(crate::license::current(&c).active);
+        assert!(crate::license::current_with_key(&c, &sk.verifying_key().to_bytes()).active);
 
         // Nama tidak boleh berubah ke sekolah lain; ejaan lisensi dipakai.
         let mut a = args_register("SMK Negeri 99", "SMK", "rahasia-8");

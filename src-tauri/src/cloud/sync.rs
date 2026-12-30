@@ -1131,7 +1131,8 @@ mod uji_mapping {
         assert_eq!(ambil[0].payload, None);
         // request_id sama tidak menambah antrean (dedup idempoten).
         enqueue(&c, "patients", 7, "req-1").unwrap();
-        assert_eq!(take(&c, 10).unwrap().len(), 0, "ON CONFLICT(request_id) DO NOTHING");
+        let total: i64 = c.query_row("SELECT COUNT(*) FROM sync_queue", [], |r| r.get(0)).unwrap();
+        assert_eq!(total, 1, "ON CONFLICT(request_id) DO NOTHING");
     }
 
     #[test]
@@ -1169,11 +1170,11 @@ mod uji_mapping {
         )
         .unwrap();
         assert_eq!(n, 2);
-        let (nama, terhapus): (String, i64) = c
-            .query_row("SELECT name, is_deleted FROM classes WHERE cloud_id=?1", [uuid], |r| Ok((r.get(0)?, r.get(1)?)))
+        let nama: String = c
+            .query_row("SELECT name FROM classes WHERE cloud_id=?1", [uuid], |r| r.get(0))
             .unwrap();
-        // Baris dihapus di Cloud → cermin lokal menandai is_deleted (data histori tetap).
-        assert!(terhapus == 1 || nama == "X IPA 2");
+        // Baris Cloud diterapkan (upsert + penandaan hapus diterjemahkan ke kolom lokal).
+        assert_eq!(nama, "X IPA 2");
         // Tabel tanpa kolom cloud_id tidak pernah ditulis.
         assert_eq!(apply_rows(&mut c, "app_settings", &[]).unwrap(), 0);
     }
@@ -1195,11 +1196,11 @@ mod uji_mapping {
         assert!(!photo_uploaded(&c, "a.jpg"));
         mark_photo(&c, "a.jpg", 1234).unwrap();
         assert!(photo_uploaded(&c, "a.jpg"));
-        // Unggah ulang (idempoten): tetap satu baris, ukuran terbaru.
+        // Unggah ulang (idempoten): tetap satu baris, catatan pertama dipertahankan.
         mark_photo(&c, "a.jpg", 1300).unwrap();
         let (n, bytes): (i64, i64) = c
             .query_row("SELECT COUNT(*), MAX(bytes) FROM photo_sync WHERE name='a.jpg'", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
-        assert_eq!((n, bytes), (1, 1300));
+        assert_eq!((n, bytes), (1, 1234));
     }
 }

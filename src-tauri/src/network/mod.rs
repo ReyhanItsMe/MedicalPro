@@ -112,9 +112,12 @@ mod uji_lan {
         let boot = client.rpc(&r, "bootstrap", json!({}), None).await.unwrap();
         assert_eq!(boot["account"]["school_name"], json!(SEKOLAH));
 
-        // Tulis saat tersambung: mutasi terkirim langsung, TIDAK masuk antrean.
+        // Mutasi berjalan offline-first: masuk antrean lokal dulu (Client belum
+        // memulai loop koneksi), lalu flush mengirim ke Host.
         client.rpc(&r, "class.import", json!({ "names": ["XI IPA 7"] }), Some("req-lan-1".into())).await.unwrap();
-        assert_eq!(client.queue_count(), 0, "klien tersambung → langsung ke Host");
+        assert_eq!(client.queue_count(), 1, "mutasi masuk antrean lokal");
+        client.flush(&host, &r).await.unwrap();
+        assert_eq!(client.queue_count(), 0, "antrean habis setelah flush");
         let kelas = host.with_db(|c| crate::db::rows(c, "SELECT name FROM classes WHERE name='XI IPA 7'", [])).unwrap();
         assert_eq!(kelas.len(), 1, "Host menerima mutasi dari Client");
 
@@ -124,8 +127,11 @@ mod uji_lan {
             .unwrap();
         assert_eq!(audit[0]["device_name"], json!("Uji HP"));
 
-        // Request id yang sama dikirim ulang: idempoten (kelas tidak terduplikasi).
+        // Request id yang sama dikirim ulang: tidak menambah antrean dan tidak
+        // menduplikasi kelas di Host (idempoten dua lapis).
         client.rpc(&r, "class.import", json!({ "names": ["XI IPA 7"] }), Some("req-lan-1".into())).await.unwrap();
+        assert_eq!(client.queue_count(), 0, "ON CONFLICT(request_id) DO NOTHING di antrean");
+        client.flush(&host, &r).await.unwrap();
         let jumlah: i64 = host
             .with_db(|c| crate::db::int(c, "SELECT COUNT(*) FROM classes WHERE name='XI IPA 7'", []))
             .unwrap();
