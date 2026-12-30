@@ -19,25 +19,19 @@ pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-fn parse(v: &str) -> Vec<u64> {
-    v.trim()
-        .trim_start_matches(['v', 'V'])
-        .split(['.', '-', '+'])
-        .take(3)
-        .map(|p| p.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0))
-        .collect()
+/// Parse versi SemVer (crate `semver`): pre-release/`v`-prefix/case tepi ditangani
+/// benar, alih-alih parser ad-hoc yang membuang pre-release tanpa makna.
+fn parse(v: &str) -> Option<semver::Version> {
+    semver::Version::parse(v.trim().trim_start_matches(['v', 'V'])).ok()
 }
 
-/// `true` bila `a` lebih baru daripada `b` (dibandingkan per komponen angka).
+/// `true` bila `a` lebih baru daripada `b`. Versi yang tidak bisa di-parse dianggap
+/// bukan pembaruan (aman: pengguna tidak dinagih ke berkas versi yang aneh).
 pub fn is_newer(a: &str, b: &str) -> bool {
-    let (x, y) = (parse(a), parse(b));
-    for i in 0..3 {
-        let (l, r) = (x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
-        if l != r {
-            return l > r;
-        }
+    match (parse(a), parse(b)) {
+        (Some(x), Some(y)) => x > y,
+        _ => false,
     }
-    false
 }
 
 /// Mengambil `latest.json` dan mengembalikan info versi baru, atau `None`

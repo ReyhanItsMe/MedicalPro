@@ -1,6 +1,6 @@
 [package]
 name = "medicalpro"
-version = "1.18.0"
+version = "1.19.0"
 description = "Aplikasi manajemen UKS mandiri, local-first"
 edition = "2021"
 rust-version = "1.88"
@@ -71,6 +71,12 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 webpki-roots = "1"
 tokio-tungstenite = "0.30"
 futures-util = "0.3"
+# UUID Cloud v4 (mengganti penyusunan manual dari token acak).
+uuid = { version = "1", features = ["v4"] }
+# Perbandingan versi pembaruan (mengganti parser manual di `updates.rs`).
+semver = "1"
+# URL-encoding nilai query PostgREST (school_id, sejak, daftar id).
+urlencoding = "2"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = { version = "2", optional = true }

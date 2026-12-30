@@ -38,6 +38,16 @@ fn valid_username(u: &str) -> AppResult<()> {
     }
 }
 
+/// Panjang minimum password ditolak di backend (bukan hanya UI): perangkat Client
+/// juga mengirim perintah ini lewat RPC LAN, jadi validasi harus defense-in-depth.
+fn valid_password(p: &str) -> AppResult<()> {
+    if p.chars().count() >= 8 {
+        Ok(())
+    } else {
+        biz("Password minimal 8 karakter")
+    }
+}
+
 fn valid_level(l: &str) -> AppResult<()> {
     if LEVELS.contains(&l) {
         Ok(())
@@ -54,7 +64,9 @@ pub fn register(c: &Connection, a: &Value) -> AppResult<Done> {
     let (user, year) = (a.need_text("username", "Username")?, a.need_text("academic_year", "Tahun ajaran")?);
     valid_level(&level)?;
     valid_username(&user)?;
-    let hash = hash_password(a.get("password").and_then(Value::as_str).unwrap_or(""))?;
+    let pw = a.get("password").and_then(Value::as_str).unwrap_or("");
+    valid_password(pw)?;
+    let hash = hash_password(pw)?;
     // Bila lisensi sudah aktif (diaktivasi sebelum akun dibuat), nama sekolah
     // WAJIB mengikuti lisensi supaya tidak pernah ada ketidakcocokan. Nama yang
     // diketik pengguna diperiksa dulu: kalau memang sekolah lain, beri tahu dengan
@@ -145,7 +157,9 @@ pub fn change_password(c: &Connection, a: &Value) -> AppResult<Done> {
     if !verify_password(old, &hash) {
         return biz("Password lama salah");
     }
-    let new = hash_password(a.get("new_password").and_then(Value::as_str).unwrap_or(""))?;
+    let new_pw = a.get("new_password").and_then(Value::as_str).unwrap_or("");
+    valid_password(new_pw)?;
+    let new = hash_password(new_pw)?;
     c.execute(
         "UPDATE school_account SET password_hash = ?1 WHERE id = 1",
         [new],

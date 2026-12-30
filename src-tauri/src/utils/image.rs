@@ -31,97 +31,27 @@ fn fit(w: u32, h: u32) -> (u32, u32) {
     (nw, nh)
 }
 
-/// Nilai **Orientation** EXIF (1–8). Kamera HP menyimpan foto miring di dalam
-/// piksel dan menandai putarannya di EXIF; tanpa dibaca, foto potret tampil miring.
-fn orientation_of(bytes: &[u8]) -> u16 {
-    // JPEG wajib diawali SOI `FF D8`.
-    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
-        return 1;
+/// Men-decode gambar lalu menerapkan orientasi EXIF-nya.
+///
+/// Kamera HP menyimpan foto miring di dalam piksel dan menandai putarannya di
+/// EXIF; tanpa diterapkan, foto potret tampil miring. Sejak `image` 0.25 orientasi
+/// tersedia bawaan (`ImageDecoder::orientation` + `DynamicImage::apply_orientation`)
+/// — parser JPEG APP1/TIFF buatan tangan dihapus karena format yang terlewat
+/// (WebP/TIFF) kini ikut benar. Tanpa EXIF, gambar dikembalikan apa adanya.
+fn decode_with_orientation(bytes: &[u8]) -> AppResult<DynamicImage> {
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .into_decoder()
+        .map_err(|_| AppError::Business("Format foto tidak didukung (gunakan JPG, PNG, atau WebP)".into()))?;
+    // Baca orientasi SEBELUM decoder dipindahkan ke `from_decoder`.
+    let orientation = decoder.orientation().ok();
+    let mut img = DynamicImage::from_decoder(decoder)
+        .map_err(|_| AppError::Business("Format foto tidak didukung (gunakan JPG, PNG, atau WebP)".into()))?;
+    if let Some(o) = orientation {
+        img.apply_orientation(o);
     }
-    let mut i = 2usize;
-    while i + 4 <= bytes.len() {
-        if bytes[i] != 0xFF {
-            return 1;
-        }
-        let marker = bytes[i + 1];
-        // Penanda tanpa panjang.
-        if marker == 0xD8 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
-            i += 2;
-            continue;
-        }
-        // Awal data gambar / akhir berkas: EXIF sudah terlewat.
-        if marker == 0xDA || marker == 0xD9 {
-            return 1;
-        }
-        let len = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
-        if len < 2 || i + 2 + len > bytes.len() {
-            return 1;
-        }
-        let seg = &bytes[i + 4..i + 2 + len];
-        if marker == 0xE1 && seg.len() > 14 && &seg[..6] == b"Exif\0\0" {
-            return orientation_from_tiff(&seg[6..]);
-        }
-        i += 2 + len;
-    }
-    1
-}
-
-/// Membaca tag `Orientation` (0x0112) dari blok TIFF di dalam segmen APP1.
-fn orientation_from_tiff(t: &[u8]) -> u16 {
-    if t.len() < 8 {
-        return 1;
-    }
-    let little = match &t[..2] {
-        b"II" => true,
-        b"MM" => false,
-        _ => return 1,
-    };
-    let rd16 = |o: usize| -> Option<u16> {
-        let b = [*t.get(o)?, *t.get(o + 1)?];
-        Some(if little {
-            u16::from_le_bytes(b)
-        } else {
-            u16::from_be_bytes(b)
-        })
-    };
-    let rd32 = |o: usize| -> Option<u32> {
-        let b = [*t.get(o)?, *t.get(o + 1)?, *t.get(o + 2)?, *t.get(o + 3)?];
-        Some(if little {
-            u32::from_le_bytes(b)
-        } else {
-            u32::from_be_bytes(b)
-        })
-    };
-    if rd16(2) != Some(42) {
-        return 1;
-    }
-    let Some(ifd) = rd32(4) else { return 1 };
-    let ifd = ifd as usize;
-    let Some(count) = rd16(ifd) else { return 1 };
-    for k in 0..usize::from(count) {
-        let e = ifd + 2 + k * 12;
-        if rd16(e) == Some(0x0112) {
-            // Nilai SHORT disimpan pada 2 byte pertama field nilai.
-            return rd16(e + 8).unwrap_or(1);
-        }
-    }
-    1
-}
-
-/// Menerapkan orientasi EXIF ke gambar.
-fn apply_orientation(img: DynamicImage, orientation: u16) -> DynamicImage {
-    use image::imageops;
-    let out = match orientation {
-        2 => imageops::flip_horizontal(&img),
-        3 => imageops::rotate180(&img),
-        4 => imageops::flip_vertical(&img),
-        5 => imageops::flip_horizontal(&imageops::rotate90(&img)),
-        6 => imageops::rotate90(&img),
-        7 => imageops::flip_horizontal(&imageops::rotate270(&img)),
-        8 => imageops::rotate270(&img),
-        _ => return img,
-    };
-    DynamicImage::ImageRgba8(out)
+    Ok(img)
 }
 
 /// Menyimpan foto (data URL/base64) sebagai JPEG maksimal 1024 × 1024. Mengembalikan nama file.
@@ -137,11 +67,8 @@ pub fn save_photo(dir: &Path, data: &str) -> AppResult<String> {
     if bytes.len() > 15_000_000 {
         return biz("Ukuran foto terlalu besar. Perkecil dulu sebelum menyimpan.");
     }
-    let img = image::load_from_memory(&bytes).map_err(|_| {
-        AppError::Business("Format foto tidak didukung (gunakan JPG, PNG, atau WebP)".into())
-    })?;
-    // Orientasi kamera diterapkan sebelum pengecilan ukuran.
-    let img = apply_orientation(img, orientation_of(&bytes));
+    // Orientasi kamera diterapkan di sini, sebelum pengecilan ukuran.
+    let img = decode_with_orientation(&bytes)?;
     let (w0, h0) = img.dimensions();
     let (mut w, mut h) = fit(w0, h0);
     // Kompres bertahap sampai di bawah 1 MB: turunkan kualitas lebih dulu, lalu ukuran.
@@ -205,12 +132,6 @@ mod tests {
         // Gambar kecil tidak dibesarkan.
         assert_eq!(fit(320, 240), (320, 240));
         assert_eq!(fit(0, 0), (1, 1));
-    }
-
-    #[test]
-    fn bukan_jpeg_berarti_tanpa_orientasi() {
-        assert_eq!(orientation_of(b"bukan gambar"), 1);
-        assert_eq!(orientation_of(&[0xFF, 0xD8, 0xFF, 0xD9]), 1);
     }
 
     #[test]

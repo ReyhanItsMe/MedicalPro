@@ -36,7 +36,14 @@ pub fn get(c: &Connection, key: &str) -> AppResult<String> {
 }
 
 pub fn get_int(c: &Connection, key: &str) -> AppResult<i64> {
-    Ok(get(c, key)?.parse().unwrap_or(0))
+    // Nilai tersimpan yang tak valid TIDAK boleh diam-diam menjadi 0 (mis.
+    // `host_port` → 0 lalu server gagal tanpa pesan jelas): kembali ke nilai
+    // bawaan resmi. 0 hanya dipakai bila kunci memang tidak punya bawaan.
+    let raw = get(c, key)?;
+    if let Ok(n) = raw.parse::<i64>() {
+        return Ok(n);
+    }
+    Ok(DEFAULTS.iter().find(|d| d.0 == key).and_then(|d| d.1.parse::<i64>().ok()).unwrap_or(0))
 }
 
 pub fn put(c: &Connection, key: &str, value: &str) -> AppResult<()> {
@@ -63,6 +70,11 @@ pub fn set(c: &Connection, a: &Value) -> AppResult<Done> {
     let Some(values) = a.get("values").and_then(Value::as_object) else {
         return biz("Pengaturan tidak valid");
     };
+    // Fase 1 — validasi SEMUA nilai dulu tanpa menulis apa pun. Sebelumnya nilai
+    // ditulis satu per satu di dalam loop dan validasi silang baru dijalankan
+    // setelahnya: bila gagal, nilai yang ditulis lebih dulu sudah tertanam
+    // (tulis parsial tanpa transaksi).
+    let mut siap: Vec<(&str, String)> = Vec::new();
     for (k, v) in values {
         let Some((_, _, bounds)) = DEFAULTS.iter().find(|d| d.0 == k && k != "last_backup_at") else {
             return biz(format!("Pengaturan '{k}' tidak dikenal"));
@@ -83,15 +95,27 @@ pub fn set(c: &Connection, a: &Value) -> AppResult<Done> {
         if !allowed.is_empty() && !allowed.contains(&text.as_str()) {
             return biz(format!("Pilihan '{text}' tidak valid"));
         }
-        put(c, k, &text)?;
+        siap.push((k.as_str(), text));
     }
-    if get_int(c, "absent_after_minutes")? <= get_int(c, "late_after_minutes")? {
+    // Validasi silang memakai nilai FINAL: kandidat baru menimpa nilai lama, jadi
+    // `{ late: 30, absent: 20 }` ditolak walau di DB lama angkanya sudah benar.
+    let nilai_akhir = |key: &str| -> AppResult<i64> {
+        if let Some((_, t)) = siap.iter().find(|(k, _)| *k == key) {
+            return Ok(t.parse().unwrap_or(0));
+        }
+        get_int(c, key)
+    };
+    if nilai_akhir("absent_after_minutes")? <= nilai_akhir("late_after_minutes")? {
         return biz("Batas tidak hadir harus lebih besar dari batas terlambat");
+    }
+    // Fase 2 — semuanya lolos: barulah tulis.
+    for (k, text) in &siap {
+        put(c, k, text)?;
     }
     if values.contains_key("sanction_reset_period") {
         super::duty::recompute_all(c)?;
     }
-    let keys: Vec<&str> = values.keys().map(String::as_str).collect();
+    let keys: Vec<&str> = siap.iter().map(|(k, _)| *k).collect();
     Done::ok(json!(null), "app_settings", None, format!("Mengubah pengaturan: {}", keys.join(", ")))
 }
 

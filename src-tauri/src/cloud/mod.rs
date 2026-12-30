@@ -422,7 +422,22 @@ impl Cloud {
         if let Some(jam) = jam_server {
             self.atur_selisih_jam(&jam);
         }
-        let value: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };
+        // Jalur sukses wajib JSON valid (atau badan kosong): membungkus body HTML
+        // error page proxy/CDN sebagai Value::String membuat pemanggil yang
+        // mengekspektasi objek gagal diam-diam di tempat lain. Jalur galat tetap
+        // toleran (string jadi pesan `api_error`).
+        let value: Value = if text.trim().is_empty() {
+            Value::Null
+        } else if status.is_success() {
+            serde_json::from_str(&text).map_err(|_| {
+                AppError::Internal(format!(
+                    "Respons Cloud tidak valid (bukan JSON): {}",
+                    text.chars().take(120).collect::<String>()
+                ))
+            })?
+        } else {
+            serde_json::from_str(&text).unwrap_or(Value::String(text))
+        };
         if status.is_success() {
             Ok(value)
         } else {
@@ -569,32 +584,19 @@ impl Cloud {
         .map(|_| ())
     }
 
-    /// Menghapus satu baris Cloud berdasarkan UUID-nya.
-    pub async fn delete_row(&self, table: &str, school_id: &str, cloud_id: &str) -> AppResult<()> {
-        let token = self.token().await?;
-        self.send_h(
-            reqwest::Method::DELETE,
-            &format!("/rest/v1/{table}?school_id=eq.{school_id}&id=eq.{cloud_id}"),
-            None,
-            Some(&token),
-            &[("prefer", "return=minimal")],
-            TIMEOUT_NORMAL,
-        )
-        .await
-        .map(|_| ())
-    }
-
-    /// Menghapus **banyak** baris sekaligus (satu request, `local_id=in.(…)`).
+    /// Menghapus **banyak** baris sekaligus (satu request, `id=in.(…)`).
     /// Dipakai `flush_sync` agar 1 baris antrean tidak menjadi 1 request HTTP.
+    /// (Versi satu baris `delete_row` dihapus: tidak pernah dipanggil.)
     pub async fn delete_rows(&self, table: &str, school_id: &str, cloud_ids: &[String]) -> AppResult<()> {
         if cloud_ids.is_empty() {
             return Ok(());
         }
         let token = self.token().await?;
-        let list = cloud_ids.join(",");
+        // Setiap UUID di-encode agar karakter aneh (bila ada) tidak memecah filter `in.()`.
+        let list = cloud_ids.iter().map(|id| urlencoding::encode(id).into_owned()).collect::<Vec<_>>().join(",");
         self.send_h(
             reqwest::Method::DELETE,
-            &format!("/rest/v1/{table}?school_id=eq.{school_id}&id=in.({list})"),
+            &format!("/rest/v1/{table}?school_id=eq.{}&id=in.({list})", urlencoding::encode(school_id)),
             None,
             Some(&token),
             &[("prefer", "return=minimal")],
