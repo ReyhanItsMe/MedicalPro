@@ -69,7 +69,13 @@ export const scanQr = (title: string, hint?: string, opts: ScanOptions = {}) =>
         hint,
         mode: opts.mode ?? 'patient',
         allowMode: opts.allowMode ?? false,
-        done: (r) => { set({ scan: null }); ok(r) },
+        done: (r) => {
+          // Satu tempat terakhir: apa pun jalur selesainya (kamera, USB, batal),
+          // kelas yang menyembunyikan `#root` tidak boleh tertinggal.
+          document.documentElement.classList.remove('scanning')
+          set({ scan: null })
+          ok(r)
+        },
       },
     }),
   )

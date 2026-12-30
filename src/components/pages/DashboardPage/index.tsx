@@ -39,13 +39,37 @@ export function DashboardPage() {
   const q = useQuery<Stats>('stats.summary', { from: from ?? undefined, to: to ?? undefined })
   const stats = q.data
 
+  // Normalisasi: Server Pusat bisa menjawab sebagian (mis. Client Cloud yang baru
+  // gabung dan tarikan data belum lengkap/gagal). Tanpa ini satu sub-bidang yang
+  // hilang membuat seluruh halaman gagal dirender (layar putih).
+  const list = <T,>(v: T[] | undefined | null): T[] => (Array.isArray(v) ? v : [])
+  const visits = { today: 0, week: 0, month: 0, resting: 0, ...(stats?.visits ?? {}) }
+  const inv = {
+    total: 0,
+    asset_value: 0,
+    expired: [] as Stats['inventory']['expired'],
+    expiring: [] as Stats['inventory']['expiring'],
+    low: [] as Stats['inventory']['low'],
+    ...(stats?.inventory ?? {}),
+  }
+  const expired = list(inv.expired)
+  const expiring = list(inv.expiring)
+  const low = list(inv.low)
+  const cash = { balance: 0, income: 0, expense: 0, ...(stats?.cash ?? {}) }
+  const duty = { active_sanctions: 0, by_status: [] as Stats['duty']['by_status'], ...(stats?.duty ?? {}) }
+  const byStatus = list(duty.by_status)
+  const topComplaints = list(stats?.top_complaints)
+  const topClasses = list(stats?.top_classes)
+  const topItems = list(stats?.top_items)
+  const capacity = stats?.capacity
+
   const lastBackup = boot?.settings?.last_backup_at
   const backupInterval = boot?.settings?.backup_interval_days ?? 7
   const backupDue = status?.mode === 'host' && (!lastBackup || -daysUntil(lastBackup) >= backupInterval)
 
   const chartData = useMemo(
     () =>
-      (stats?.visit_series ?? []).map((d) => ({
+      list(stats?.visit_series).map((d) => ({
         // `29/12` lebih ringkas dari `29 Des` sehingga label tidak bertumpuk
         // saat grafik menyempit di HP.
         label: shortDate(d.date),
@@ -98,13 +122,13 @@ export function DashboardPage() {
         </AlertBanner>
       )}
 
-      {stats && (stats.inventory.expired.length > 0 || stats.inventory.expiring.length > 0 || stats.inventory.low.length > 0) && (
+      {stats && (expired.length > 0 || expiring.length > 0 || low.length > 0) && (
         <div className="grid gap-2 md:grid-cols-2">
-          {stats.inventory.expired.length > 0 && (
+          {expired.length > 0 && (
             <AlertBanner
               tone="danger"
               icon={AlertTriangle}
-              title={`${stats.inventory.expired.length} barang memiliki stok kedaluwarsa`}
+              title={`${expired.length} barang memiliki stok kedaluwarsa`}
               action={
                 <Button size="sm" variant="secondary" onClick={() => go('inventory', 'expired')}>
                   Periksa
@@ -114,35 +138,35 @@ export function DashboardPage() {
               Segera pisahkan atau buang batch kedaluwarsa agar tidak terpakai.
             </AlertBanner>
           )}
-          {stats.inventory.low.length > 0 && (
+          {low.length > 0 && (
             <AlertBanner
               tone="warning"
               icon={Package}
-              title={`${stats.inventory.low.length} barang stok menipis`}
+              title={`${low.length} barang stok menipis`}
               action={
                 <Button size="sm" variant="secondary" onClick={() => go('inventory', 'low')}>
                   Lihat
                 </Button>
               }
             >
-              {stats.inventory.low
+              {low
                 .slice(0, 3)
                 .map((i) => i.name)
                 .join(', ')}
-              {stats.inventory.low.length > 3 ? ` +${stats.inventory.low.length - 3} lainnya` : ''}
+              {low.length > 3 ? ` +${low.length - 3} lainnya` : ''}
             </AlertBanner>
           )}
         </div>
       )}
 
-      {stats && stats.capacity && stats.capacity.level !== 'OK' && (
+      {capacity && capacity.level !== 'OK' && (
         <AlertBanner
-          tone={stats.capacity.level === 'HIGH' ? 'danger' : 'warning'}
+          tone={capacity.level === 'HIGH' ? 'danger' : 'warning'}
           icon={AlertTriangle}
           title={
-            stats.capacity.level === 'HIGH'
-              ? `Kapasitas UKS terlampaui (${stats.capacity.occupied}/${stats.capacity.limit})`
-              : `Ruang UKS hampir penuh (${stats.capacity.occupied}/${stats.capacity.limit})`
+            capacity.level === 'HIGH'
+              ? `Kapasitas UKS terlampaui (${capacity.occupied}/${capacity.limit})`
+              : `Ruang UKS hampir penuh (${capacity.occupied}/${capacity.limit})`
           }
           action={
             <Button size="sm" variant="secondary" onClick={() => go('patients')}>
@@ -150,7 +174,7 @@ export function DashboardPage() {
             </Button>
           }
         >
-          {stats.capacity.level === 'HIGH'
+          {capacity.level === 'HIGH'
             ? 'Pasien baru tetap boleh dicatat. Siapkan rujukan dan hubungi kontak darurat bila perlu.'
             : 'Pulangkan pasien yang sudah membaik agar ruang tetap tersedia untuk kasus baru.'}
         </AlertBanner>
@@ -161,8 +185,8 @@ export function DashboardPage() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           <StatCard
             label="Kunjungan Hari Ini"
-            value={number(stats.visits.today)}
-            note={`${stats.visits.resting} sedang istirahat · ${stats.visits.month} bulan ini`}
+            value={number(visits.today)}
+            note={`${visits.resting} sedang istirahat · ${visits.month} bulan ini`}
             icon={HeartPulse}
             tone="pmi"
             actionLabel="Buka Data Pasien"
@@ -170,8 +194,8 @@ export function DashboardPage() {
           />
           <StatCard
             label="Total Inventaris"
-            value={number(stats.inventory.total)}
-            note={`Nilai aset ${rupiah(stats.inventory.asset_value)}`}
+            value={number(inv.total)}
+            note={`Nilai aset ${rupiah(inv.asset_value)}`}
             icon={Package}
             tone="info"
             actionLabel="Buka Inventaris"
@@ -179,8 +203,8 @@ export function DashboardPage() {
           />
           <StatCard
             label="Saldo Kas UKS"
-            value={rupiah(stats.cash.balance)}
-            note={`+${rupiah(stats.cash.income)} / -${rupiah(stats.cash.expense)}`}
+            value={rupiah(cash.balance)}
+            note={`+${rupiah(cash.income)} / -${rupiah(cash.expense)}`}
             icon={Wallet}
             tone="success"
             actionLabel="Buka Kas UKS"
@@ -188,10 +212,10 @@ export function DashboardPage() {
           />
           <StatCard
             label="Sanksi Jaga Aktif"
-            value={number(stats.duty.active_sanctions)}
-            note={`${stats.inventory.expiring.length} mendekati kedaluwarsa`}
+            value={number(duty.active_sanctions)}
+            note={`${expiring.length} mendekati kedaluwarsa`}
             icon={ShieldAlert}
-            tone={stats.duty.active_sanctions > 0 ? 'warning' : 'neutral'}
+            tone={duty.active_sanctions > 0 ? 'warning' : 'neutral'}
             actionLabel="Buka Relawan & Jaga"
             onClick={() => go('duty')}
           />
@@ -241,7 +265,7 @@ export function DashboardPage() {
               {stats ? `${date(stats.from)} – ${date(stats.to)}` : 'Memuat periode'}
             </p>
           </div>
-          <Badge tone="pmi">{stats?.visits.week ?? 0} minggu ini</Badge>
+          <Badge tone="pmi">{visits.week} minggu ini</Badge>
         </div>
 
         {chartData.length > 0 ? (
@@ -295,12 +319,12 @@ export function DashboardPage() {
       {/* Breakdown lists */}
       {stats && (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <RankCard title="Keluhan Terbanyak" rows={stats.top_complaints.map((c) => [c.name, `${c.count}×`])} />
-          <RankCard title="Kelas Terbanyak" rows={stats.top_classes.map((c) => [c.name, `${c.count}×`])} />
-          <RankCard title="Obat / Alat Sering Dipakai" rows={stats.top_items.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} />
+          <RankCard title="Keluhan Terbanyak" rows={topComplaints.map((c) => [c.name, `${c.count}×`])} />
+          <RankCard title="Kelas Terbanyak" rows={topClasses.map((c) => [c.name, `${c.count}×`])} />
+          <RankCard title="Obat / Alat Sering Dipakai" rows={topItems.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} />
           <RankCard
             title="Rekap Presensi Jaga"
-            rows={stats.duty.by_status.map((d) => [lookup(ATTENDANCE, d.status)[0], `${d.count}×`])}
+            rows={byStatus.map((d) => [lookup(ATTENDANCE, d.status)[0], `${d.count}×`])}
           />
         </div>
       )}

@@ -712,12 +712,18 @@ impl Core {
             d.remote = None;
         })?;
         // Tarik seluruh data sekolah supaya aplikasi langsung berisi. Gagal jaringan
-        // tidak membatalkan klaim: data menyusul pada tarikan berkala.
-        let pulled = self.pull_cloud(true).await.unwrap_or(0);
+        // tidak membatalkan klaim: data menyusul pada tarikan berkala. Galatnya tetap
+        // dilaporkan (`pull_error`) supaya UI bisa memberi tahu, bukan diam saja
+        // dengan dashboard kosong yang terlihat seperti aplikasi rusak.
+        let (pulled, pull_error) = match self.pull_cloud(true).await {
+            Ok(n) => (n, None),
+            Err(e) => (0, Some(e.to_string())),
+        };
         self.emit(json!({ "type": "status" }));
         let mut out = self.status();
         out["claimed"] = info;
         out["pulled"] = json!(pulled);
+        out["pull_error"] = json!(pull_error);
         Ok(out)
     }
 

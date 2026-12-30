@@ -75,6 +75,10 @@ export function QrScannerOverlay() {
 
   useLayer(!!req, () => finish(null))
 
+  // Jaring pengaman: saat komponen ini dilepas dari pohon React, kelas pindai
+  // harus benar-benar hilang, termasuk bila efek kamera berhenti lebih dulu.
+  useEffect(() => () => document.documentElement.classList.remove('scanning'), [])
+
   // Reset state whenever a new scan starts
   useEffect(() => {
     if (!req) return

@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, Cloud, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/atoms/Button'
+import { ErrorBoundary } from '@/components/organisms/ErrorBoundary'
 import { SplashScreen } from '@/components/organisms/SplashScreen'
 import { ConfirmDialog } from '@/components/organisms/ConfirmDialog'
 import { CustomToast } from '@/components/organisms/CustomToast'
@@ -59,6 +60,14 @@ export function App() {
   const page = useUi((s) => s.page)
 
   useEffect(() => startApp(), [])
+
+  // Kelas `scanning` menyembunyikan `#root` (theme.css). Kalau tertinggal setelah
+  // pemindaian, seluruh aplikasi tampak putih. Lepaskan setiap kali layar berganti
+  // mode (onboarding -> aplikasi) sebagai jaring pengaman terakhir.
+  const mode = status?.mode ?? null
+  useEffect(() => {
+    document.documentElement.classList.remove('scanning')
+  }, [mode])
 
   useEffect(() => {
     const onPop = (e: PopStateEvent) => {
@@ -178,7 +187,9 @@ export function App() {
               exit={{ opacity: 0, y: -4, transition: ease.exit }}
               transition={ease.standard}
             >
-              <ActivePage page={page} />
+              <ErrorBoundary scope="halaman ini">
+                <ActivePage page={page} />
+              </ErrorBoundary>
             </motion.div>
           </AnimatePresence>
         </AppShellTemplate>

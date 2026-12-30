@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Wifi,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
@@ -71,6 +71,11 @@ export function OnboardingPage() {
   const [cloudToken, setCloudToken] = useState<string | null>(null)
   /** Fase nyata saat "Gabung lewat Cloud": klaim ke server, lalu memuat data. */
   const [joinStep, setJoinStep] = useState<string | null>(null)
+
+  // Onboarding memakai kamera (pindai QR). Kalau layar ini ditinggalkan saat
+  // kelas `scanning` masih aktif, `#root` tetap tersembunyi sehingga aplikasi
+  // tampak putih. Selalu bersihkan saat unmount.
+  useEffect(() => () => document.documentElement.classList.remove('scanning'), [])
 
   const fail = (msg: string) => {
     setError(msg)
@@ -198,7 +203,9 @@ export function OnboardingPage() {
       // dan menarik data sekolah. Balasannya sudah berupa status aplikasi penuh,
       // jadi layar langsung berpindah ke aplikasi tanpa memanggil `app.status`.
       setJoinStep('Memverifikasi token QR ke Server Pusat…')
-      const next = await call<AppStatus & { claimed?: { school_name?: string } }>('cloud.claim', {
+      const next = await call<
+        AppStatus & { claimed?: { school_name?: string }; pulled?: number; pull_error?: string | null }
+      >('cloud.claim', {
         token: cloudToken,
         device_name: deviceName.trim() || 'Perangkat Client',
       })
@@ -206,9 +213,16 @@ export function OnboardingPage() {
       await setStatus(next)
       play('success')
       toast('success', 'Terhubung lewat Cloud', next?.claimed?.school_name ?? undefined)
+      // Tarikan awal boleh gagal (jaringan lambat): aplikasi tetap terbuka, dan
+      // pengguna diberi tahu datanya menyusul otomatis.
+      if (next?.pull_error) {
+        toast('warning', 'Data sekolah belum lengkap', 'Sebagian data belum terunduh. Aplikasi akan menariknya otomatis.')
+      }
     } catch (e) {
       fail(errorMessage(e))
     } finally {
+      // Klaim selesai (berhasil atau gagal) tidak boleh menyisakan kelas pindai.
+      document.documentElement.classList.remove('scanning')
       setJoinStep(null)
       setBusy(false)
     }
