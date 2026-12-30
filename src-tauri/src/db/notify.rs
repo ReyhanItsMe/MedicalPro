@@ -296,7 +296,7 @@ use crate::utils::{now_str, today_str};
         assert!(baru1 >= 1, "stok menipis harus membuat notifikasi");
         assert!(
             d1.value["created"].as_array().unwrap().iter().any(|x| x["title"] == "Stok menipis"),
-            "{d1}"
+            "{d1:?}"
         );
         // Sinkron kedua di hari yang sama tidak mengulang (dedup per hari).
         let d2 = sync(&mut c).unwrap();

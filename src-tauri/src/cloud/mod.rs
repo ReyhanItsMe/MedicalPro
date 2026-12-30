@@ -284,6 +284,7 @@ fn sesi_berakhir(e: &AppError) -> bool {
 }
 
 /// Data yang dibutuhkan untuk memverifikasi token Cloud di perangkat Host.
+#[derive(Clone, Copy)]
 pub struct CloudVerify<'a> {
     pub code: &'a str,
     pub offline_license_id: &'a str,
