@@ -39,6 +39,9 @@ fn fit(w: u32, h: u32) -> (u32, u32) {
 /// — parser JPEG APP1/TIFF buatan tangan dihapus karena format yang terlewat
 /// (WebP/TIFF) kini ikut benar. Tanpa EXIF, gambar dikembalikan apa adanya.
 fn decode_with_orientation(bytes: &[u8]) -> AppResult<DynamicImage> {
+    // `orientation()` adalah metode trait `ImageDecoder` — trait harus dalam
+    // scope (diimpor anonim `as _` agar tidak menambah nama ke modul ini).
+    use image::ImageDecoder as _;
     let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| AppError::Internal(e.to_string()))?

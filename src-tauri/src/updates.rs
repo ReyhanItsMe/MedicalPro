@@ -75,7 +75,11 @@ mod tests {
 
     #[test]
     fn format_versi_aneh_tidak_panik() {
-        assert_eq!(parse("1.8"), vec![1, 8]);
+        // "1.8" bukan SemVer penuh (patch wajib): tidak bisa di-parse → bukan pembaruan.
+        assert_eq!(parse("1.8"), None);
         assert!(!is_newer("", "1.7.0"));
+        // Semantik SemVer: pre-release lebih LAMA daripada rilis resminya.
+        assert!(is_newer("1.7.1-rc.1", "1.7.0"));
+        assert!(!is_newer("1.7.0-rc.1", "1.7.0"));
     }
 }
