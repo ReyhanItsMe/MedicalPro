@@ -10,9 +10,10 @@
 //!    (LWW: baris Cloud yang lebih baru menimpa lokal) agar dua perangkat tidak
 //!    saling menimpa.
 //!
-//! Pemetaan kolom: Cloud menyimpan kunci relasi sebagai `<nama>_local_id`
-//! (`patients.class_local_id`), sedangkan SQLite memakai `<nama>_id`
-//! (`patients.class_id`). Semua konversi terjadi di satu tempat ini.
+//! Pemetaan kolom: identitas baris di Cloud adalah `id` (UUID) dan kolom relasinya
+//! juga UUID (`patients.class_id`). SQLite menyimpan UUID itu di kolom `cloud_id`
+//! (skema v7), sedangkan kolom relasi lokal tetap `class_id` berisi rowid lokal.
+//! Semua konversi terjadi di satu tempat ini.
 
 use rusqlite::{params, Connection};
 use serde_json::{Map, Value};
@@ -29,6 +30,94 @@ pub const MAX_ATTEMPTS: i64 = 5;
 const RETRY_BASE_SECS: i64 = 15;
 /// Batas atas jeda backoff agar antrean tidak "tertidur" terlalu lama (15 menit).
 const RETRY_MAX_SECS: i64 = 900;
+
+/// Kolom relasi lokal yang nilainya rowid lokal, beserta tabel induknya.
+///
+/// Di Cloud kolom yang sama menyimpan **UUID** induk, jadi saat push nilainya
+/// diubah dari rowid menjadi `cloud_id` induk, dan saat pull dikembalikan lagi
+/// menjadi rowid lokal di perangkat ini. `stock_mutations.ref_id` dan
+/// `audit_logs.target_id` sengaja tidak ada di sini: keduanya rujukan bebas,
+/// bukan kunci asing.
+pub const RELASI: &[(&str, &str, &str)] = &[
+    ("patients", "class_id", "classes"),
+    ("volunteers", "patient_id", "patients"),
+    ("patient_flags", "patient_id", "patients"),
+    ("inventory_batches", "item_id", "inventory_items"),
+    ("stock_mutations", "item_id", "inventory_items"),
+    ("stock_mutations", "batch_id", "inventory_batches"),
+    ("treatments", "patient_id", "patients"),
+    ("treatment_items", "treatment_id", "treatments"),
+    ("treatment_items", "item_id", "inventory_items"),
+    ("duty_schedules", "volunteer_id", "volunteers"),
+    ("duty_attendances", "volunteer_id", "volunteers"),
+    ("duty_attendances", "swap_with_id", "duty_attendances"),
+    ("sanction_logs", "volunteer_id", "volunteers"),
+    ("cash_transactions", "ref_rab_id", "rab_plans"),
+    ("rab_items", "rab_id", "rab_plans"),
+    ("rab_items", "item_id", "inventory_items"),
+];
+
+/// Tabel induk untuk satu kolom relasi lokal (mis. ("patients","class_id") -> "classes").
+fn induk(table: &str, kolom: &str) -> Option<&'static str> {
+    RELASI.iter().find(|(t, k, _)| *t == table && *k == kolom).map(|(_, _, induk)| *induk)
+}
+
+/// UUID baru untuk identitas baris Cloud (v4, tanpa crate tambahan).
+pub fn new_cloud_id() -> String {
+    let b = random_token();
+    format!("{}-{}-4{}-a{}-{}", &b[0..8], &b[8..12], &b[13..16], &b[17..20], &b[20..32])
+}
+
+/// `cloud_id` milik satu baris lokal.
+pub fn cloud_id_of(c: &Connection, table: &str, local_id: i64) -> Option<String> {
+    if !mirrored(table) {
+        return None;
+    }
+    db::row(c, &format!("SELECT cloud_id FROM {table} WHERE id = ?1"), [local_id])
+        .ok()
+        .flatten()
+        .and_then(|v| v["cloud_id"].as_str().map(str::to_string))
+        .filter(|s| !s.is_empty())
+}
+
+/// Menyimpan UUID Cloud pada baris lokal (idempoten).
+pub fn bind_cloud_id(c: &Connection, table: &str, local_id: i64, cloud_id: &str) -> AppResult<()> {
+    if !mirrored(table) {
+        return Ok(());
+    }
+    c.execute(
+        &format!("UPDATE {table} SET cloud_id = ?1 WHERE id = ?2"),
+        params![cloud_id, local_id],
+    )?;
+    Ok(())
+}
+
+/// Mengambil UUID Cloud untuk sebuah baris lokal; dibuat dan disimpan bila belum ada.
+///
+/// Dibuat di sisi perangkat supaya push bisa idempoten: percobaan ulang memakai
+/// UUID yang sama, sehingga tidak pernah membuat baris ganda di Cloud.
+pub fn ensure_cloud_id(c: &Connection, table: &str, local_id: i64) -> AppResult<Option<String>> {
+    if !mirrored(table) {
+        return Ok(None);
+    }
+    if let Some(id) = cloud_id_of(c, table, local_id) {
+        return Ok(Some(id));
+    }
+    let id = new_cloud_id();
+    bind_cloud_id(c, table, local_id, &id)?;
+    Ok(Some(id))
+}
+
+/// Rowid lokal yang memiliki UUID Cloud tertentu.
+pub fn local_id_for_cloud(c: &Connection, table: &str, cloud_id: &str) -> Option<i64> {
+    if !mirrored(table) {
+        return None;
+    }
+    db::row(c, &format!("SELECT id FROM {table} WHERE cloud_id = ?1 LIMIT 1"), [cloud_id])
+        .ok()
+        .flatten()
+        .and_then(|v| v["id"].as_i64())
+}
 
 /// Tabel cermin yang ikut disinkronkan (semua punya kunci `(school_id, local_id)`).
 pub const TABLES: &[&str] = &[
@@ -204,36 +293,63 @@ pub fn prune(c: &Connection) -> AppResult<()> {
 
 // ---- Konversi baris lokal → baris Cloud ---------------------------------
 
-/// Mengubah satu baris SQLite menjadi baris PostgREST:
-/// * `id` (integer) → `local_id`, karena `id` di Cloud adalah UUID milik server;
-/// * `class_id` → `class_local_id`, `patient_id` → `patient_local_id`, dst.;
-/// * `is_deleted` → `deleted_at` (NULL bila aktif);
-/// * `school_id` selalu diisi dari sesi.
-pub fn cloud_row(local: &Value, school_id: &str) -> Option<Value> {
+/// Mengubah satu baris SQLite menjadi baris PostgREST.
+///
+/// * `id` (UUID) diambil dari `cloud_id` baris lokal (`ensure_cloud_id` sudah
+///   memastikannya ada sebelum fungsi ini dipanggil), jadi upsert di Cloud
+///   memakai kunci `id` dan percobaan ulang tidak pernah menggandakan baris;
+/// * kolom relasi (`class_id`, `patient_id`, ...) diisi **UUID induk**, bukan
+///   rowid lokal, sehingga perangkat lain bisa menyelesaikan relasinya;
+/// * `local_id` dan `*_local_id` tidak lagi dikirim: keduanya hanya bermakna di
+///   perangkat asal dan sudah digantikan identitas UUID;
+/// * `is_deleted` → `deleted_at` (NULL bila aktif), `school_id` dari sesi.
+///
+/// `None` berarti baris ini belum bisa dikirim: induk relasinya belum punya UUID
+/// Cloud (antrean induk belum terkirim). Pemanggil menundanya, bukan membuangnya.
+pub fn cloud_row(c: &Connection, table: &str, local: &Value, school_id: &str, cloud_id: &str) -> Option<Value> {
     let src = local.as_object()?;
     let mut out = Map::new();
+    out.insert("id".into(), Value::String(cloud_id.to_string()));
     out.insert("school_id".into(), Value::String(school_id.to_string()));
     let deleted = src.get("is_deleted").and_then(Value::as_i64).unwrap_or(0) != 0;
     for (k, v) in src {
         match k.as_str() {
-            "id" => {
-                out.insert("local_id".into(), v.clone());
-            }
-            "is_deleted" => {
-                out.insert("deleted_at".into(), if deleted { Value::String(now_str()) } else { Value::Null });
-            }
+            // Identitas lokal & kolom yang tidak ada di Cloud.
+            "id" | "is_deleted" | "cloud_id" => {}
             "created_at" | "updated_at" if v.is_string() => {
-                let s = v.as_str().unwrap_or_default();
-                out.insert(k.clone(), Value::String(rfc3339(s)));
+                out.insert(k.clone(), Value::String(rfc3339(v.as_str().unwrap_or_default())));
             }
-            other if other.ends_with("_id") => {
-                let base = other.trim_end_matches("_id");
-                out.insert(format!("{base}_local_id"), v.clone());
+            kolom if induk(table, kolom).is_some() => {
+                // Rowid lokal -> UUID induk. NULL tetap NULL.
+                match v.as_i64() {
+                    Some(rid) => {
+                        let cid = cloud_id_of(c, induk(table, kolom)?, rid)?;
+                        out.insert(kolom.to_string(), Value::String(cid));
+                    }
+                    None => {
+                        out.insert(kolom.to_string(), Value::Null);
+                    }
+                }
             }
+            // Rujukan bebas: dikirim sebagai angka biasa.
+            "ref_id" | "target_id" => {
+                out.insert(k.to_string(), v.clone());
+            }
+            other if other.ends_with("_local_id") => {}
             other => {
                 out.insert(other.to_string(), v.clone());
             }
         }
+    }
+    if deleted {
+        out.insert("deleted_at".into(), Value::String(rfc3339(&now_str())));
+    }
+    // Tabel cermin menarik perubahan lewat `updated_at=gt.<cursor>`. Sebagian
+    // tabel lokal (mis. `patients`) tidak punya kolom itu, jadi tanpa pengisian
+    // di sini perubahan nama/kelas tidak akan pernah terlihat oleh perangkat
+    // lain. `audit_logs` dikecualikan karena memakai `created_at` sebagai stempel.
+    if table != "audit_logs" && !out.contains_key("updated_at") {
+        out.insert("updated_at".into(), Value::String(rfc3339(&now_str())));
     }
     Some(Value::Object(out))
 }
@@ -282,25 +398,66 @@ fn local_columns(c: &Connection, table: &str) -> AppResult<Vec<String>> {
     Ok(rows.iter().filter_map(|r| r["name"].as_str().map(str::to_string)).collect())
 }
 
-/// Menerapkan baris Cloud ke tabel lokal dengan kunci `id = local_id`.
-/// Hanya kolom yang dikenal SQLite yang dipakai, jadi perubahan skema Cloud yang
-/// lebih baru tidak pernah merusak database lokal.
+/// Menerapkan baris Cloud ke tabel lokal memakai identitas UUID.
+///
+/// Untuk setiap baris Cloud:
+/// 1. cari baris lokal lewat `cloud_id`;
+/// 2. bila belum ada tetapi baris Cloud punya `local_id` lama (data sebelum
+///    migrasi v7), adopsi baris lokal dengan `id = local_id` supaya data yang
+///    sudah ada tidak terduplikasi;
+/// 3. bila tetap belum ada, sisipkan baris baru (rowid lokal baru dari
+///    AUTOINCREMENT perangkat ini) lalu ikat `cloud_id`-nya;
+/// 4. kolom relasi `*_id` (UUID) diubah menjadi rowid lokal. Baris yang induknya
+///    belum dikenal **ditunda** (tidak diterapkan sekarang) dan akan dicoba pada
+///    tarikan berikutnya, jadi tidak pernah ada relasi yang putus diam-diam.
+///
+/// Hanya kolom yang dikenal SQLite yang dipakai, sehingga perubahan skema Cloud
+/// yang lebih baru tidak merusak database lokal.
 pub fn apply_rows(c: &mut Connection, table: &str, rows: &[Value]) -> AppResult<usize> {
     if !mirrored(table) || rows.is_empty() {
         return Ok(0);
     }
     let cols = local_columns(c, table)?;
     let has = |name: &str| cols.iter().any(|c| c == name);
+    if !has("cloud_id") {
+        return Ok(0);
+    }
     let tx = c.transaction()?;
     let mut applied = 0usize;
     for r in rows {
         let Some(obj) = r.as_object() else { continue };
-        let Some(local_id) = obj.get("local_id").and_then(Value::as_i64) else { continue };
-        let mut names: Vec<String> = vec!["id".into()];
-        let mut values: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Integer(local_id)];
+        let Some(cloud_id) = obj.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
+
+        // 1-3. Cari atau siapkan baris lokal.
+        let mut local_id = tx
+            .query_row(&format!("SELECT id FROM {table} WHERE cloud_id = ?1 LIMIT 1"), [cloud_id], |r| {
+                r.get::<_, i64>(0)
+            })
+            .ok();
+        if local_id.is_none() {
+            if let Some(lama) = obj.get("local_id").and_then(Value::as_i64) {
+                let kosong = tx
+                    .query_row(&format!("SELECT id FROM {table} WHERE id = ?1 AND cloud_id IS NULL"), [lama], |r| {
+                        r.get::<_, i64>(0)
+                    })
+                    .ok();
+                if let Some(id) = kosong {
+                    tx.execute(&format!("UPDATE {table} SET cloud_id = ?1 WHERE id = ?2"), params![cloud_id, id])?;
+                    local_id = Some(id);
+                }
+            }
+        }
+        let baru = local_id.is_none();
+
+        // 4. Susun kolom + nilai (relasi sudah diterjemahkan ke rowid lokal).
+        let mut names: Vec<String> = vec!["cloud_id".into()];
+        let mut values: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Text(cloud_id.to_string())];
+        let mut relasi_hilang = false;
         for (k, v) in obj {
-            let key = match k.as_str() {
-                "id" | "school_id" | "local_id" | "user_id" => continue,
+            match k.as_str() {
+                // `local_id` adalah penomoran perangkat asal: tidak pernah dipakai
+                // sebagai kunci di perangkat ini.
+                "id" | "school_id" | "local_id" | "user_id" | "cloud_id" => continue,
                 "deleted_at" => {
                     if has("is_deleted") {
                         names.push("is_deleted".into());
@@ -308,34 +465,65 @@ pub fn apply_rows(c: &mut Connection, table: &str, rows: &[Value]) -> AppResult<
                     }
                     continue;
                 }
-                other => other
-                    .strip_suffix("_local_id")
-                    .map_or_else(|| other.to_string(), |base| format!("{base}_id")),
-            };
-            if !has(&key) {
-                continue;
-            }
-            let value = match (key.as_str(), v) {
-                ("created_at" | "updated_at" | "check_in_at" | "check_out_at" | "sent_at", Value::String(s)) => {
-                    rusqlite::types::Value::Text(local_stamp(s))
+                kolom if induk(table, kolom).is_some() => {
+                    if !has(kolom) {
+                        continue;
+                    }
+                    if v.is_null() {
+                        names.push(kolom.into());
+                        values.push(rusqlite::types::Value::Null);
+                        continue;
+                    }
+                    let Some(uuid) = v.as_str() else { continue };
+                    match local_id_for_cloud(&tx, induk(table, kolom).unwrap_or_default(), uuid) {
+                        Some(rid) => {
+                            names.push(kolom.into());
+                            values.push(rusqlite::types::Value::Integer(rid));
+                        }
+                        // Induk belum ada di perangkat ini: tunda seluruh baris.
+                        None => {
+                            relasi_hilang = true;
+                            break;
+                        }
+                    }
                 }
-                _ => to_sql(v),
-            };
-            names.push(key);
-            values.push(value);
+                other => {
+                    if !has(other) {
+                        continue;
+                    }
+                    let value = match (other, v) {
+                        ("created_at" | "updated_at" | "check_in_at" | "check_out_at" | "sent_at", Value::String(t)) => {
+                            rusqlite::types::Value::Text(local_stamp(t))
+                        }
+                        _ => to_sql(v),
+                    };
+                    names.push(other.to_string());
+                    values.push(value);
+                }
+            }
         }
-        let placeholders = (1..=names.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
-        let updates = names
-            .iter()
-            .skip(1)
-            .map(|n| format!("{n} = excluded.{n}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "INSERT INTO {table}({}) VALUES ({placeholders}) ON CONFLICT(id) DO UPDATE SET {updates}",
-            names.join(",")
-        );
-        if tx.execute(&sql, rusqlite::params_from_iter(values)).is_ok() {
+        if relasi_hilang {
+            continue;
+        }
+
+        let hasil = if baru {
+            let placeholders = (1..=names.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+            tx.execute(
+                &format!("INSERT INTO {table}({}) VALUES ({placeholders})", names.join(",")),
+                rusqlite::params_from_iter(values.iter().cloned()),
+            )
+        } else {
+            let sets = names
+                .iter()
+                .skip(1)
+                .map(|n| format!("{n} = ?"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut semua = values.iter().skip(1).cloned().collect::<Vec<_>>();
+            semua.push(rusqlite::types::Value::Integer(local_id.unwrap_or_default()));
+            tx.execute(&format!("UPDATE {table} SET {sets} WHERE id = ?"), rusqlite::params_from_iter(semua))
+        };
+        if hasil.is_ok() {
             applied += 1;
         }
     }
@@ -373,18 +561,97 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn konversi_baris_lokal_ke_cloud() {
-        let local = json!({
-            "id": 7, "full_name": "Siti", "class_id": 3, "is_deleted": 1,
-            "created_at": "2026-12-29 08:00:00", "qr_code": "P-7"
-        });
-        let row = cloud_row(&local, "school-1").unwrap();
-        assert_eq!(row["local_id"], 7);
-        assert_eq!(row["class_local_id"], 3);
-        assert!(row["class_id"].is_null());
-        assert_eq!(row["deleted_at"].as_str().unwrap().len(), 19);
+    fn konversi_baris_lokal_ke_cloud_memakai_uuid() {
+        let c = uji();
+        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        let kelas = ensure_cloud_id(&c, "classes", 1).unwrap().unwrap();
+        c.execute(
+            "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, '2026-12-29 08:00:00')",
+            [],
+        )
+        .unwrap();
+        let pasien = ensure_cloud_id(&c, "patients", 1).unwrap().unwrap();
+        let local = row_payload(&c, "patients", 1).unwrap();
+        let row = cloud_row(&c, "patients", &local, "school-1", &pasien).unwrap();
+
+        // Identitas = UUID, bukan nomor baris lokal.
+        assert_eq!(row["id"], pasien);
+        assert_eq!(pasien.len(), 36);
+        // Relasi dikirim sebagai UUID induk.
+        assert_eq!(row["class_id"], kelas);
+        // Kolom khas perangkat tidak ikut dikirim.
+        assert!(row.get("local_id").is_none());
+        assert!(row.get("class_local_id").is_none());
         assert_eq!(row["created_at"], "2026-12-29T08:00:00Z");
         assert_eq!(row["school_id"], "school-1");
+        // `patients` tidak punya kolom updated_at lokal, tetapi Cloud memakainya
+        // sebagai penanda tarik: harus tetap dikirim.
+        assert!(row["updated_at"].as_str().unwrap().ends_with('Z'));
+    }
+
+    #[test]
+    fn uuid_cloud_dibuat_sekali_lalu_dipakai_ulang() {
+        let c = uji();
+        c.execute("INSERT INTO classes(name) VALUES ('X')", []).unwrap();
+        let a = ensure_cloud_id(&c, "classes", 1).unwrap().unwrap();
+        let b = ensure_cloud_id(&c, "classes", 1).unwrap().unwrap();
+        assert_eq!(a, b, "percobaan ulang harus memakai UUID yang sama");
+        assert_eq!(cloud_id_of(&c, "classes", 1).as_deref(), Some(a.as_str()));
+    }
+
+    #[test]
+    fn baris_tanpa_induk_ditunda_bukan_dibuang() {
+        let c = uji();
+        c.execute(
+            "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, '2026-12-29 08:00:00')",
+            [],
+        )
+        .unwrap();
+        let local = row_payload(&c, "patients", 1).unwrap();
+        // classes id 1 belum punya cloud_id -> payload belum bisa dibuat.
+        assert!(cloud_row(&c, "patients", &local, "school-1", &new_cloud_id()).is_none());
+    }
+
+    #[test]
+    fn tarik_baris_baru_memakai_uuid_dan_relasi_lokal() {
+        let mut c = uji();
+        let kelas = new_cloud_id();
+        let pasien = new_cloud_id();
+        let kelas_row = json!({ "id": kelas, "school_id": "s", "name": "X IPA 2" });
+        let pasien_row = json!({
+            "id": pasien, "school_id": "s", "local_id": 4242,
+            "class_id": kelas, "full_name": "Siti", "created_at": "2026-12-29T08:00:00Z"
+        });
+        assert_eq!(apply_rows(&mut c, "classes", &[kelas_row]).unwrap(), 1);
+        assert_eq!(apply_rows(&mut c, "patients", &[pasien_row]).unwrap(), 1);
+
+        let lk = local_id_for_cloud(&c, "classes", &kelas).unwrap();
+        let lp = local_id_for_cloud(&c, "patients", &pasien).unwrap();
+        let kelas_lokal: i64 = c.query_row("SELECT class_id FROM patients WHERE id = ?1", [lp], |r| r.get(0)).unwrap();
+        assert_eq!(kelas_lokal, lk, "relasi harus memakai rowid lokal perangkat ini");
+    }
+
+    #[test]
+    fn tarik_baris_dengan_induk_belum_ada_ditunda() {
+        let mut c = uji();
+        let pasien_row = json!({
+            "id": new_cloud_id(), "school_id": "s",
+            "class_id": new_cloud_id(), "full_name": "Siti", "created_at": "2026-12-29T08:00:00Z"
+        });
+        assert_eq!(apply_rows(&mut c, "patients", &[pasien_row]).unwrap(), 0);
+    }
+
+    #[test]
+    fn tarik_baris_lama_mengadopsi_baris_lokal_yang_sudah_ada() {
+        let mut c = uji();
+        c.execute("INSERT INTO classes(name) VALUES ('X')", []).unwrap();
+        let uuid = new_cloud_id();
+        // Baris Cloud lama masih membawa local_id = 1 (data sebelum skema v7).
+        let row = json!({ "id": uuid, "school_id": "s", "local_id": 1, "name": "X" });
+        assert_eq!(apply_rows(&mut c, "classes", &[row]).unwrap(), 1);
+        let jumlah: i64 = c.query_row("SELECT COUNT(*) FROM classes", [], |r| r.get(0)).unwrap();
+        assert_eq!(jumlah, 1, "baris lama tidak boleh terduplikasi");
+        assert_eq!(cloud_id_of(&c, "classes", 1).as_deref(), Some(uuid.as_str()));
     }
 
     #[test]

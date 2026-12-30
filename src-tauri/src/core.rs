@@ -381,7 +381,10 @@ impl Core {
         // Perangkat Client tetap gratis — ia hanya menumpang Host yang berlisensi.
         // Membaca data, aktivasi lisensi, onboarding, dan fitur Cloud tetap terbuka
         // supaya pengguna bisa masuk lalu mengaktifkan lisensinya.
-        if !commands::is_read(&cmd) && !license_exempt(&cmd) && !self.license_status().active {
+        // Client Cloud tidak punya lisensi offline: hak tulisnya berasal dari
+        // langganan Cloud sekolah (sudah diperiksa di `run_cloud_client`).
+        let client_cloud = lock(&self.device).mode == Mode::Client;
+        if !client_cloud && !commands::is_read(&cmd) && !license_exempt(&cmd) && !self.license_status().active {
             return biz(
                 "Lisensi sekolah belum aktif. Aktivasi kode lisensi di Pengaturan > Profil Sekolah \
                  (atau buka https://medicalpro.prixmastudio.web.id) sebelum menambah data.",
@@ -513,15 +516,22 @@ impl Core {
     /// dulu supaya data Akun Pusat dan Client tidak saling menimpa saat sinkron.
     async fn run_cloud_client(self: Arc<Self>, cmd: String, a: Value, request_id: Option<String>) -> AppResult<Value> {
         // Membaca tidak butuh sesi Cloud: cermin lokal tetap bisa dibuka offline.
-        // Menulis belum diizinkan sama sekali (lihat komentar di atas).
         if !commands::is_read(&cmd) {
             if !self.cloud.signed_in() {
                 return biz("Sesi Cloud berakhir. Sambungkan internet lalu buka ulang aplikasi untuk memuat sesi baru.");
             }
-            return biz(
-                "Perangkat Client Cloud masih baca-saja: data sekolah bisa dilihat dan ditarik, \
-                 tetapi penambahan/pengubahan data dilakukan di perangkat Akun Pusat (Host).",
-            );
+            // Menulis ikut aturan langganan: hanya saat ACTIVE. Antrean tetap
+            // disimpan lokal dan dikirim saat jaringan kembali.
+            let (state, _) = self.cloud.local_state();
+            if state != "ACTIVE" {
+                return biz(if state == "GRACE" {
+                    "Langganan Cloud dalam masa tenggang: perangkat Client hanya boleh membaca. \
+                     Perpanjang lisensi untuk menambah data."
+                } else {
+                    "Langganan Cloud sudah berakhir: perangkat Client hanya boleh membaca. \
+                     Perpanjang lisensi Cloud sekolah."
+                });
+            }
         }
         self.run_local(cmd, a, request_id, Some("Cloud".into())).await
     }
@@ -782,7 +792,9 @@ impl Core {
     /// ACTIVE; Client tidak pernah menulis langsung ke Cloud (ditolak juga oleh RLS).
     fn record_cloud_change(&self, table: &'static str, value: &Value, args: &Value, request_id: Option<String>) {
         let d = lock(&self.device).clone();
-        if d.mode != Mode::Host || !d.cloud {
+        // Host maupun Client Cloud sama-sama menulis ke Cloud; identitas baris
+        // memakai UUID (skema v7) sehingga penomoran tiap perangkat tidak bentrok.
+        if d.mode == Mode::None || !d.cloud {
             return;
         }
         let (state, _) = self.cloud.local_state();
@@ -801,7 +813,7 @@ impl Core {
     /// Menjadwalkan siklus sinkronisasi di latar setelah ada perubahan data.
     fn schedule_sync(self: &Arc<Self>) {
         let d = lock(&self.device).clone();
-        if d.mode != Mode::Host || !d.cloud || !self.cloud.signed_in() {
+        if d.mode == Mode::None || !d.cloud || !self.cloud.signed_in() {
             return;
         }
         let me = self.clone();
@@ -817,7 +829,7 @@ impl Core {
     /// tetapi pembacaan tetap tersedia lewat `cloud.pull` / Backup Cloud.
     async fn sync_cycle(self: &Arc<Self>, pull: bool) -> AppResult<usize> {
         let d = lock(&self.device).clone();
-        if d.mode != Mode::Host || !d.cloud || !self.cloud.signed_in() {
+        if d.mode == Mode::None || !d.cloud || !self.cloud.signed_in() {
             return Ok(0);
         }
         {
@@ -958,6 +970,8 @@ impl Core {
             }
             for ((table, op), items) in groups {
                 if op == "DELETE" {
+                    // Baris Cloud dihapus lewat UUID-nya. Baris yang tidak pernah
+                    // terkirim (tanpa `cloud_id`) tidak perlu apa-apa.
                     let (hapus, tanpa_id): (Vec<sync::Item>, Vec<sync::Item>) =
                         items.into_iter().partition(|i| i.local_id.is_some());
                     for item in tanpa_id {
@@ -967,7 +981,18 @@ impl Core {
                     if hapus.is_empty() {
                         continue;
                     }
-                    let ids: Vec<i64> = hapus.iter().filter_map(|i| i.local_id).collect();
+                    let ids: Vec<String> = hapus
+                        .iter()
+                        .filter_map(|i| i.local_id)
+                        .filter_map(|lid| self.with_db(|c| Ok(sync::cloud_id_of(c, &table, lid))).ok().flatten())
+                        .collect();
+                    if ids.is_empty() {
+                        for item in &hapus {
+                            self.with_db(|c| sync::mark_sent(c, item.id))?;
+                            sent += 1;
+                        }
+                        continue;
+                    }
                     match self.cloud.delete_rows(&table, &school, &ids).await {
                         Ok(()) => {
                             for item in &hapus {
@@ -992,13 +1017,29 @@ impl Core {
                 // UPSERT: kumpulkan payload tabel ini menjadi satu array.
                 let mut siap: Vec<(i64, Value)> = Vec::new();
                 for item in items {
-                    match item.payload.as_ref().and_then(|p| sync::cloud_row(p, &school)) {
-                        Some(row) => siap.push((item.id, row)),
-                        // Baris lokal sudah hilang / bukan tabel cermin: tidak ada
-                        // yang perlu dikirim, anggap selesai.
-                        None => {
+                    let Some(payload) = item.payload.clone() else {
+                        // Baris lokal sudah hilang / bukan tabel cermin.
+                        self.with_db(|c| sync::mark_sent(c, item.id))?;
+                        sent += 1;
+                        continue;
+                    };
+                    // Baris baru mendapat UUID Cloud di sini (sekali, lalu dipakai ulang).
+                    let cid = item
+                        .local_id
+                        .map(|lid| self.with_db(|c| sync::ensure_cloud_id(c, &table, lid)).ok().flatten());
+                    let cid = match cid {
+                        Some(Some(id)) => id,
+                        _ => {
                             self.with_db(|c| sync::mark_sent(c, item.id))?;
                             sent += 1;
+                            continue;
+                        }
+                    };
+                    match self.with_db(|c| Ok(sync::cloud_row(c, &table, &payload, &school, &cid))).ok().flatten() {
+                        Some(row) => siap.push((item.id, row)),
+                        // Induk relasinya belum punya UUID Cloud: tunda, jangan buang.
+                        None => {
+                            self.with_db(|c| sync::mark_retry(c, item.id, "menunggu data induk terkirim"))?;
                         }
                     }
                 }

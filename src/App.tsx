@@ -136,8 +136,8 @@ export function App() {
               <div className="min-w-0">
                 <p className="font-semibold text-text-primary">Perangkat Client Cloud</p>
                 <p className="text-caption text-text-secondary">
-                  Data sekolah ditarik dari Server Pusat dan bisa dibaca kapan saja. Penambahan data dari perangkat ini
-                  belum aktif, jadi catat di perangkat Akun Pusat.
+                  Data sekolah ditarik dari Server Pusat. Perangkat ini boleh mencatat data baru; hasilnya dikirim ke
+                  Cloud otomatis dan digabung dengan data Akun Pusat.
                 </p>
               </div>
             </div>

@@ -533,6 +533,11 @@ impl Cloud {
 
     /// Upsert baris ke tabel Cloud: kuncinya `(school_id, local_id)` sehingga data
     /// lokal Host tidak terduplikasi walau permintaan dikirim ulang.
+    /// Upsert baris ke tabel cermin dengan kunci **`id` (UUID)**.
+    ///
+    /// UUID dibuat di perangkat (`sync::ensure_cloud_id`) sebelum dikirim, jadi:
+    /// * percobaan ulang memakai UUID sama → tidak pernah membuat baris ganda;
+    /// * dua perangkat tidak mungkin berebut nomor, karena `local_id` bukan kunci.
     pub async fn upsert(&self, table: &str, rows: &[Value]) -> AppResult<()> {
         if rows.is_empty() {
             return Ok(());
@@ -541,7 +546,7 @@ impl Cloud {
         let body = Value::Array(rows.to_vec());
         self.send_h(
             reqwest::Method::POST,
-            &format!("/rest/v1/{table}?on_conflict=school_id,local_id"),
+            &format!("/rest/v1/{table}?on_conflict=id"),
             Some(&body),
             Some(&token),
             &[("prefer", "resolution=merge-duplicates,return=minimal")],
@@ -551,12 +556,12 @@ impl Cloud {
         .map(|_| ())
     }
 
-    /// Menghapus satu baris Cloud berdasarkan pasangan (school_id, local_id).
-    pub async fn delete_row(&self, table: &str, school_id: &str, local_id: i64) -> AppResult<()> {
+    /// Menghapus satu baris Cloud berdasarkan UUID-nya.
+    pub async fn delete_row(&self, table: &str, school_id: &str, cloud_id: &str) -> AppResult<()> {
         let token = self.token().await?;
         self.send_h(
             reqwest::Method::DELETE,
-            &format!("/rest/v1/{table}?school_id=eq.{school_id}&local_id=eq.{local_id}"),
+            &format!("/rest/v1/{table}?school_id=eq.{school_id}&id=eq.{cloud_id}"),
             None,
             Some(&token),
             &[("prefer", "return=minimal")],
@@ -568,15 +573,15 @@ impl Cloud {
 
     /// Menghapus **banyak** baris sekaligus (satu request, `local_id=in.(…)`).
     /// Dipakai `flush_sync` agar 1 baris antrean tidak menjadi 1 request HTTP.
-    pub async fn delete_rows(&self, table: &str, school_id: &str, local_ids: &[i64]) -> AppResult<()> {
-        if local_ids.is_empty() {
+    pub async fn delete_rows(&self, table: &str, school_id: &str, cloud_ids: &[String]) -> AppResult<()> {
+        if cloud_ids.is_empty() {
             return Ok(());
         }
         let token = self.token().await?;
-        let list = local_ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let list = cloud_ids.join(",");
         self.send_h(
             reqwest::Method::DELETE,
-            &format!("/rest/v1/{table}?school_id=eq.{school_id}&local_id=in.({list})"),
+            &format!("/rest/v1/{table}?school_id=eq.{school_id}&id=in.({list})"),
             None,
             Some(&token),
             &[("prefer", "return=minimal")],
