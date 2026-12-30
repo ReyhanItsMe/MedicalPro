@@ -141,16 +141,30 @@ mod uji_lan {
             .unwrap();
         assert_eq!(jumlah, 1, "ON CONFLICT request_id mencegah duplikasi");
 
-        // Token palsu → Unauthorized.
-        let palsu = client::Remote { ip: "127.0.0.1".into(), port, username: "admin-uks".into(), token: "token-palsu".into(), school_name: SEKOLAH.into() };
-        let e = client.rpc(&palsu, "bootstrap", json!({}), None).await.err().map(|x| x.to_string()).unwrap();
-        assert!(e.contains("Sesi") || e.contains("sesi"), "{e}");
+        // Token palsu → ditolak server (401). Diuji lewat HTTP langsung: jalur baca
+        // Client memang offline-first (dilayani cache tanpa menyentuh jaringan),
+        // jadi validasi token harus diuji di batas servernya.
+        let bodi = json!({ "cmd": "bootstrap", "args": {} });
+        let rs = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/api/rpc"))
+            .bearer_auth("token-palsu")
+            .json(&bodi)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rs.status(), reqwest::StatusCode::UNAUTHORIZED, "token palsu ditolak server");
 
-        // Host menendang sesi → token asli ikut mati.
+        // Host menendang sesi → token ASLI pun ditolak server.
         let sid: i64 = host.with_db(|c| crate::db::int(c, "SELECT MIN(id) FROM connected_sessions WHERE is_revoked=0", [])).unwrap();
         host.run_local("session.kick".into(), json!({ "id": sid }), None, None).await.unwrap();
-        let e = client.rpc(&r, "bootstrap", json!({}), None).await.err().map(|x| x.to_string()).unwrap();
-        assert!(e.contains("diputus") || e.contains("Sesi"), "{e}");
+        let rs = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/api/rpc"))
+            .bearer_auth(&r.token)
+            .json(&bodi)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rs.status(), reqwest::StatusCode::UNAUTHORIZED, "sesi yang ditendang ditolak server");
 
         // Jalur offline: server dimatikan → mutasi Client masuk antrean lokal.
         h.stop().await;
