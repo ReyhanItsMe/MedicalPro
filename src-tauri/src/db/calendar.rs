@@ -78,7 +78,7 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
             )?;
         }
     }
-    if let Some(hid) = c.query_row("SELECT id FROM duty_holidays WHERE date = ?1", [&date], |r| r.get(0)).ok() {
+    if let Ok(hid) = c.query_row("SELECT id FROM duty_holidays WHERE date = ?1", [&date], |r| r.get(0)) {
         let _ = crate::cloud::sync::enqueue(c, "duty_holidays", hid, &crate::cloud::sync::new_request_id());
     }
     Done::ok(json!({ "id": id }), "calendar_events", Some(id), format!("Menyimpan agenda {title}"))
