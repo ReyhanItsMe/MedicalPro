@@ -1659,7 +1659,7 @@ impl Core {
         }
         let v = match self.cloud.rpc("cloud_restore_status", json!({})).await {
             Ok(v) => v,
-            Err(e) if matches!(e, AppError::Network(_)) => {
+            Err(AppError::Network(_)) => {
                 json!({ "status": lock(&self.restore_state).clone() })
             }
             Err(e) => return Err(e),
