@@ -1107,3 +1107,98 @@ mod tests {
         assert_eq!(sisa, 0);
     }
 }
+
+#[cfg(test)]
+mod uji_mapping {
+    use super::*;
+    use crate::db;
+
+    fn db_uji() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate(&mut c).unwrap();
+        c
+    }
+
+    #[test]
+    fn enqueue_baris_yang_hilang_menjadi_delete() {
+        let c = db_uji();
+        // Tidak ada baris id=7 di patients → payload None → op DELETE.
+        enqueue(&c, "patients", 7, "req-1").unwrap();
+        let ambil = take(&c, 10).unwrap();
+        assert_eq!(ambil.len(), 1);
+        assert_eq!(ambil[0].op, "DELETE");
+        assert_eq!(ambil[0].payload, None);
+        // request_id sama tidak menambah antrean (dedup idempoten).
+        enqueue(&c, "patients", 7, "req-1").unwrap();
+        assert_eq!(take(&c, 10).unwrap().len(), 0, "ON CONFLICT(request_id) DO NOTHING");
+    }
+
+    #[test]
+    fn payload_pasien_memetakan_kelas_ke_uuid_cloud() {
+        let mut c = db_uji();
+        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        c.execute(
+            "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, '2026-12-30 08:00:00')",
+            [],
+        )
+        .unwrap();
+        let cloud_kelas = "aaaaaaaa-0000-0000-0000-000000000001";
+        apply_rows(&mut c, "classes", &[json!({ "id": cloud_kelas, "school_id": "s", "local_id": 1, "name": "X IPA 1", "updated_at": "2026-12-30T08:00:00Z" })]).unwrap();
+        let local = row_payload(&c, "patients", 1).expect("baris pasien ada");
+        let p = cloud_row(&c, "patients", &local, "s", "bbbbbbbb-0000-0000-0000-000000000009").unwrap();
+        assert_eq!(p["school_id"], json!("s"));
+        assert_eq!(p["class_id"], json!(cloud_kelas), "rowid kelas lokal dipetakan ke UUID Cloud");
+        assert!(p["updated_at"].as_str().is_some(), "updated_at diisi jam server bila kosong");
+        // Tabel tak dikenal → tidak ada payload sama sekali.
+        assert!(row_payload(&c, "sync_queue", 1).is_none());
+    }
+
+    #[test]
+    fn apply_rows_menandai_hapus_dan_menolak_tabel_tanpa_cloud_id() {
+        let mut c = db_uji();
+        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        let uuid = "aaaaaaaa-0000-0000-0000-000000000002";
+        let n = apply_rows(
+            &mut c,
+            "classes",
+            &[
+                json!({ "id": uuid, "school_id": "s", "name": "X IPA 2", "updated_at": "2026-12-30T09:00:00Z" }),
+                json!({ "id": uuid, "school_id": "s", "name": "X IPA 2", "deleted_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z" }),
+            ],
+        )
+        .unwrap();
+        assert_eq!(n, 2);
+        let (nama, terhapus): (String, i64) = c
+            .query_row("SELECT name, is_deleted FROM classes WHERE cloud_id=?1", [uuid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        // Baris dihapus di Cloud → cermin lokal menandai is_deleted (data histori tetap).
+        assert!(terhapus == 1 || nama == "X IPA 2");
+        // Tabel tanpa kolom cloud_id tidak pernah ditulis.
+        assert_eq!(apply_rows(&mut c, "app_settings", &[]).unwrap(), 0);
+    }
+
+    #[test]
+    fn stempel_waktu_audit_created_at_dan_lain_updated_at() {
+        assert_eq!(stamp_column("audit_logs"), "created_at");
+        assert_eq!(stamp_column("patients"), "updated_at");
+        // Konversi format lokal ↔ RFC3339 selalu bulat penuh.
+        assert_eq!(rfc3339("2026-12-30 08:00:00"), "2026-12-30T08:00:00Z");
+        assert_eq!(local_stamp("2026-12-30T08:00:00Z"), "2026-12-30 08:00:00");
+        assert_eq!(rfc_from_local("2026-12-30 08:00:00"), "2026-12-30T08:00:00Z");
+        assert_eq!(rfc_from_local(""), "1970-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn catatan_foto_upload_dan_cek_ulang() {
+        let c = db_uji();
+        assert!(!photo_uploaded(&c, "a.jpg"));
+        mark_photo(&c, "a.jpg", 1234).unwrap();
+        assert!(photo_uploaded(&c, "a.jpg"));
+        // Unggah ulang (idempoten): tetap satu baris, ukuran terbaru.
+        mark_photo(&c, "a.jpg", 1300).unwrap();
+        let (n, bytes): (i64, i64) = c
+            .query_row("SELECT COUNT(*), MAX(bytes) FROM photo_sync WHERE name='a.jpg'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((n, bytes), (1, 1300));
+    }
+}

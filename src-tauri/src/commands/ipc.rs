@@ -275,3 +275,28 @@ pub async fn restore_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> AppRe
     res?;
     Ok(true)
 }
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+
+    #[test]
+    fn nama_berkas_berbahaya_dibersihkan() {
+        assert_eq!(safe_file_name("../../etc/passwd"), "etcpasswd", "pemisah path dibuang lalu titik tepi dipangkas");
+        assert_eq!(safe_file_name("laporan: v1?.pdf"), "laporan v1.pdf");
+        assert_eq!(safe_file_name("lagu\u{0000}.mp3"), "lagu.mp3", "karakter kendali dibuang");
+        assert_eq!(safe_file_name("..."), "MedicalPro", "nama kosong setelah dibersihkan pakai bawaan");
+        assert_eq!(safe_file_name("  ..  "), "MedicalPro");
+        assert_eq!(safe_file_name("tap.dots.name"), "tap.dots.name", "titik di tengah tetap");
+    }
+
+    #[test]
+    fn panic_string_dan_string_heap_sama_dibaca() {
+        let s: Box<dyn std::any::Any + Send> = Box::new("panic literal");
+        assert_eq!(panic_message(s), "panic literal");
+        let s: Box<dyn std::any::Any + Send> = Box::new("panic heap".to_string());
+        assert_eq!(panic_message(s), "panic heap");
+        let s: Box<dyn std::any::Any + Send> = Box::new(42i32);
+        assert_eq!(panic_message(s), "panic tanpa pesan");
+    }
+}

@@ -66,3 +66,64 @@ pub fn delete(c: &Connection, a: &Value) -> AppResult<Done> {
     c.execute("DELETE FROM cash_transactions WHERE id=?1", [id])?;
     Done::ok(json!(null), "cash_transactions", Some(id), "Menghapus transaksi kas")
 }
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+    use crate::db;
+
+    fn db_uji() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate(&mut c).unwrap();
+        c
+    }
+
+    fn simpan(c: &Connection, jenis: &str, jumlah: i64, tanggal: &str) -> AppResult<Done> {
+        save(c, &json!({ "type": jenis, "category": "Uji", "amount": jumlah, "date": tanggal }))
+    }
+
+    #[test]
+    fn saldo_menghitung_masuk_keluar_dengan_benar() {
+        let c = db_uji();
+        simpan(&c, "INCOME", 500_000, "2026-12-01").unwrap();
+        simpan(&c, "EXPENSE", 120_000, "2026-12-02").unwrap();
+        simpan(&c, "INCOME", 50_000, "2026-12-03").unwrap();
+        assert_eq!(balance(&c).unwrap(), 430_000);
+    }
+
+    #[test]
+    fn jenis_nominal_dan_tanggal_divalidasi_ketat() {
+        let c = db_uji();
+        assert!(simpan(&c, "TRANSFER", 1000, "2026-12-01").is_err(), "jenis tak dikenal ditolak");
+        assert!(simpan(&c, "INCOME", 0, "2026-12-01").is_err(), "nominal 0 ditolak");
+        assert!(simpan(&c, "INCOME", -5, "2026-12-01").is_err(), "nominal negatif ditolak");
+        assert!(simpan(&c, "INCOME", 1000, "besok").is_err(), "tanggal tak valid ditolak");
+        assert!(save(&c, &json!({ "type": "INCOME", "category": "", "amount": 1000, "date": "2026-12-01" })).is_err());
+    }
+
+    #[test]
+    fn edit_dan_hapus_mengubah_saldo_dan_transaksi_rab_dilindungi() {
+        let c = db_uji();
+        let id = simpan(&c, "INCOME", 100_000, "2026-12-01").unwrap().value["id"].as_i64().unwrap();
+        simpan(&c, "EXPENSE", 30_000, "2026-12-02").unwrap();
+        save(&c, &json!({ "id": id, "type": "INCOME", "category": "Uji", "amount": 150_000, "date": "2026-12-01" })).unwrap();
+        assert_eq!(balance(&c).unwrap(), 120_000);
+        delete(&c, &json!({ "id": id })).unwrap();
+        assert_eq!(balance(&c).unwrap(), -30_000);
+        // Transaksi realisasi RAB (ref_rab_id terisi) tidak boleh diubah.
+        c.execute("INSERT INTO rab_plans(title, total_amount, created_at) VALUES ('RAB Uji', 1000, '2026-12-01')", []).unwrap();
+        c.execute(
+            "INSERT INTO cash_transactions(type, category, amount, date, ref_rab_id) VALUES ('INCOME','RAB',500,'2026-12-03',1)",
+            [],
+        )
+        .unwrap();
+        let id_rab: i64 = c.last_insert_rowid();
+        let e = save(&c, &json!({ "id": id_rab, "type": "EXPENSE", "category": "RAB", "amount": 10, "date": "2026-12-03" }))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("RAB"), "{e}");
+        let e = delete(&c, &json!({ "id": id_rab })).err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("RAB"), "{e}");
+    }
+}

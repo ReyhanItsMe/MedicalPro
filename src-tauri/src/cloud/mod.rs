@@ -31,6 +31,16 @@ pub mod sync;
 pub const SUPABASE_URL: &str = "https://wzvdlkjeimocececclsy.supabase.co";
 pub const SUPABASE_KEY: &str = "sb_publishable_WhBG-iog8lwSKOHVg4_o5g_KClpOvYl";
 
+/// URL Server Pusat yang dipakai saat ini. Produksi selalu memakai URL resmi;
+/// env `MEDPRO_CLOUD_URL` HANYA dipakai pengujian (mock HTTP di CI) supaya alur
+/// app↔Cloud bisa diuji tanpa menyentuh data sekolah sungguhan.
+pub fn cloud_url() -> String {
+    std::env::var("MEDPRO_CLOUD_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| SUPABASE_URL.to_string())
+}
+
 const SESSION_FILE: &str = "cloud.json";
 
 /// Batas waktu satu request Cloud biasa (sinkronisasi/backup boleh lambat).
@@ -395,7 +405,7 @@ impl Cloud {
     ) -> AppResult<Value> {
         let mut rq = self
             .http
-            .request(method, format!("{SUPABASE_URL}{path}"))
+            .request(method, format!("{}{path}", cloud_url()))
             .timeout(timeout)
             .header("apikey", SUPABASE_KEY)
             .header("accept", "application/json");
@@ -668,7 +678,8 @@ impl Cloud {
         let rs = self
             .http
             .get(format!(
-                "{SUPABASE_URL}/storage/v1/object/medicalpro-photos/{path}"
+                "{}/storage/v1/object/medicalpro-photos/{path}",
+                cloud_url()
             ))
             .timeout(TIMEOUT_NORMAL)
             .header("apikey", SUPABASE_KEY)
@@ -691,7 +702,10 @@ impl Cloud {
         let token = self.token().await?;
         let rs = self
             .http
-            .post(format!("{SUPABASE_URL}/storage/v1/object/medicalpro-photos/{path}"))
+            .post(format!(
+                "{}/storage/v1/object/medicalpro-photos/{path}",
+                cloud_url()
+            ))
             .header("apikey", SUPABASE_KEY)
             .header("x-upsert", "true")
             .header("content-type", "image/jpeg")
@@ -971,7 +985,7 @@ impl Cloud {
         let batas = format!("{} detik", TIMEOUT_PING.as_secs());
         let rs = self
             .http
-            .get(format!("{SUPABASE_URL}/rest/v1/"))
+            .get(format!("{}/rest/v1/", cloud_url()))
             .timeout(TIMEOUT_PING)
             .header("apikey", SUPABASE_KEY)
             .send()
@@ -1148,3 +1162,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod tests_http;

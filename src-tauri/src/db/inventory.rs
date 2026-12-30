@@ -336,3 +336,127 @@ pub fn categories(c: &Connection) -> AppResult<Vec<String>> {
 pub fn count_active(c: &Connection) -> AppResult<i64> {
     int(c, "SELECT COUNT(*) FROM inventory_items WHERE is_deleted = 0", [])
 }
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+    use crate::db;
+
+    fn db_uji() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate(&mut c).unwrap();
+        c
+    }
+
+    fn item(c: &Connection, min_stock: i64) -> i64 {
+        c.execute(
+            "INSERT INTO inventory_items(name, category, unit, min_stock) VALUES ('Paracetamol','Obat','tablet',?1)",
+            [min_stock],
+        )
+        .unwrap();
+        c.last_insert_rowid()
+    }
+
+    #[test]
+    fn qty_text_format_indonesia() {
+        assert_eq!(qty_text(3.0), "3");
+        assert_eq!(qty_text(2.5), "2,5");
+        assert_eq!(qty_text(0.0), "0");
+        assert_eq!(qty_text(1.25), "1,25");
+    }
+
+    #[test]
+    fn receive_dan_overview_stok_usable_dan_is_low() {
+        let c = db_uji();
+        let id = item(&c, 10);
+        receive(&c, Incoming { item: id, qty: 8.0, batch_code: None, expired: None, kind: "IN", ref_id: None, note: Some("awal") }).unwrap();
+        let items = list(&c).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(qty_of(&items[0]["stock"]), 8.0);
+        assert_eq!(items[0]["is_low"], json!(true), "8 <= min_stock 10");
+        receive(&c, Incoming { item: id, qty: 5.0, batch_code: None, expired: None, kind: "IN", ref_id: None, note: None }).unwrap();
+        let items = list(&c).unwrap();
+        assert_eq!(items[0]["is_low"], json!(false), "13 > 10");
+    }
+
+    #[test]
+    fn receive_tanggal_kadaluarsa_tak_valid_ditolak() {
+        let c = db_uji();
+        let id = item(&c, 0);
+        let e = receive(&c, Incoming { item: id, qty: 1.0, batch_code: None, expired: Some("30/12/2026".into()), kind: "IN", ref_id: None, note: None })
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.to_lowercase().contains("tanggal"), "{e}");
+    }
+
+    #[test]
+    fn consume_fefo_mengambil_batch_terdekat_kedaluwarsa_dulu() {
+        let c = db_uji();
+        let id = item(&c, 0);
+        let lama = receive(&c, Incoming { item: id, qty: 5.0, batch_code: Some("LAMA".into()), expired: Some("2027-03-01".into()), kind: "IN", ref_id: None, note: None }).unwrap();
+        let baru = receive(&c, Incoming { item: id, qty: 5.0, batch_code: Some("BARU".into()), expired: Some("2027-09-01".into()), kind: "IN", ref_id: None, note: None }).unwrap();
+        consume(&c, id, 6.0, 0, "uji").unwrap();
+        let sisa = |b: i64| -> f64 {
+            qty_of(&db::row(&c, "SELECT qty_remaining FROM inventory_batches WHERE id=?1", [b]).unwrap().unwrap()["qty_remaining"])
+        };
+        assert_eq!(sisa(lama), 0.0, "batch lebih cepat kedaluwarsa habis duluan");
+        assert_eq!(sisa(baru), 4.0);
+        // Mutasi OUT tercatat negatif.
+        let out = db::rows(&c, "SELECT qty FROM stock_mutations WHERE type='OUT' ORDER BY id", []).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(qty_of(&out[0]["qty"]), -5.0);
+    }
+
+    #[test]
+    fn consume_batch_kedaluwarsa_dilewati_dan_stok_kurang_ditolak() {
+        let c = db_uji();
+        let id = item(&c, 0);
+        receive(&c, Incoming { item: id, qty: 5.0, batch_code: None, expired: Some("2020-01-01".into()), kind: "IN", ref_id: None, note: None }).unwrap();
+        receive(&c, Incoming { item: id, qty: 2.0, batch_code: None, expired: Some("2027-06-01".into()), kind: "IN", ref_id: None, note: None }).unwrap();
+        // Yang usable hanya 2 (batch 2020 sudah kedaluwarsa): minta 3 → ditolak.
+        let e = consume(&c, id, 3.0, 0, "uji").err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("tidak cukup"), "{e}");
+        // Minta 2 → ok, dan hanya batch segar yang berkurang.
+        consume(&c, id, 2.0, 0, "uji").unwrap();
+        let usable = db::rows(
+            &c,
+            "SELECT qty_remaining FROM inventory_batches WHERE qty_remaining > 0
+              AND (expired_date IS NULL OR expired_date >= ?1)",
+            [crate::utils::today_str()],
+        )
+        .unwrap();
+        assert!(usable.is_empty(), "batch segar habis terpakai; batch kedaluwarsa tidak disentuh");
+    }
+
+    #[test]
+    fn consume_di_dalam_transaksi_yang_di_rollback_tidak_mengubah_stok() {
+        let c = db_uji();
+        let id = item(&c, 0);
+        receive(&c, Incoming { item: id, qty: 5.0, batch_code: None, expired: None, kind: "IN", ref_id: None, note: None }).unwrap();
+        let mut tx = c.unchecked_transaction().unwrap();
+        consume(&tx, id, 5.0, 0, "uji").unwrap();
+        drop(tx); // rollback
+        let sisa = db::rows(&c, "SELECT qty_remaining FROM inventory_batches", []).unwrap();
+        assert_eq!(qty_of(&sisa[0]["qty_remaining"]), 5.0, "atomicity: pembatalan transaksi mengembalikan stok");
+    }
+
+    #[test]
+    fn restore_for_treatment_mengembalikan_stok_dengan_mutasi_in() {
+        let mut c = db_uji();
+        let id = item(&c, 0);
+        receive(&c, Incoming { item: id, qty: 5.0, batch_code: None, expired: None, kind: "IN", ref_id: None, note: None }).unwrap();
+        let tx = c.transaction().unwrap();
+        tx.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        tx.execute("INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, '2026-12-30 07:00:00')", []).unwrap();
+        tx.execute("INSERT INTO treatments(patient_id, complaint, check_in_at, status, created_by_device) VALUES (1,'x','2026-12-30 08:00:00','DONE','uji')", []).unwrap();
+        let t = tx.last_insert_rowid();
+        tx.execute("INSERT INTO treatment_items(treatment_id, item_id, qty_used) VALUES (?1,?2,3)", params![t, id]).unwrap();
+        tx.commit().unwrap();
+        // Simulasikan pemakaian lalu pemulihan.
+        consume(&c, id, 3.0, t, "obat jalan").unwrap();
+        restore_for_treatment(&c, t).unwrap();
+        let sisa = db::rows(&c, "SELECT qty_remaining FROM inventory_batches", []).unwrap();
+        assert_eq!(qty_of(&sisa[0]["qty_remaining"]), 5.0, "pemulihan mengembalikan stok penuh");
+    }
+}

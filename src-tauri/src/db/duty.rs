@@ -416,3 +416,172 @@ pub fn reset(c: &Connection, a: &Value) -> AppResult<Done> {
     c.execute("UPDATE sanction_logs SET archived=1, resolved=1 WHERE ?1 IS NULL OR volunteer_id=?1", [vol])?;
     Done::ok(json!(null), "sanction_logs", vol, format!("Mereset hitungan pelanggaran per {}", today_str()))
 }
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+    use crate::utils;
+    use chrono::{Datelike, Duration};
+
+    fn db_uji() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut c).unwrap();
+        c
+    }
+
+    fn tmp_photos() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("medpro-duty-{}", crate::utils::random_token()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Relawan + jadwal rutin pada tanggal `d` mulai 07:00 (created sebelum mulai).
+    fn relawan_terjadwal(c: &Connection, d: NaiveDate, nama: &str, qr: &str) -> i64 {
+        let p = tmp_photos();
+        save_volunteer(
+            c,
+            &p,
+            &json!({ "full_name": nama, "qr_code": qr, "role_title": "Anggota", "grade_level": "XI" }),
+        )
+        .unwrap();
+        let vol: i64 = c.query_row("SELECT id FROM volunteers WHERE qr_code=?1", [qr], |r| r.get(0)).unwrap();
+        let dow = d.weekday().number_from_monday();
+        c.execute(
+            "INSERT INTO duty_schedules(volunteer_id, day_of_week, start_time, end_time, created_at) VALUES (?1,?2,'07:00','13:00',?3)",
+            params![vol, dow, utils::fmt(d.and_hms_opt(6, 0, 0).unwrap())],
+        )
+        .unwrap();
+        vol
+    }
+
+    #[test]
+    fn save_volunteer_kartu_sama_menghidupkan_data_lama() {
+        let c = db_uji();
+        let p = tmp_photos();
+        save_volunteer(&c, &p, &json!({ "full_name": "Rina", "qr_code": "QR-001" })).unwrap();
+        let id1: i64 = c.query_row("SELECT id FROM volunteers WHERE qr_code='QR-001'", [], |r| r.get(0)).unwrap();
+        // Kartu yang sama didaftarkan lagi tanpa id → data lama dipakai (revive), bukan baris baru.
+        save_volunteer(&c, &p, &json!({ "full_name": "Rina Kusuma", "qr_code": "QR-001" })).unwrap();
+        let (jumlah, nama): (i64, String) = c
+            .query_row("SELECT COUNT(*), MAX(full_name) FROM volunteers WHERE qr_code='QR-001'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(jumlah, 1, "tidak boleh ada baris ganda untuk kartu yang sama");
+        assert_eq!(nama, "Rina Kusuma");
+        // Mendaftarkan kartu yang sama ATAS NAMA id berbeda → ditolak.
+        let e = save_volunteer(&c, &p, &json!({ "full_name": "Sari", "qr_code": "QR-001", "id": 99 }))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("sudah terdaftar"), "{e}");
+        let _ = id1;
+    }
+
+    #[test]
+    fn scan_hadir_tepat_waktu_dan_terlambat_sesuai_batas() {
+        let c = db_uji();
+        let d = utils::now().date();
+        let vol = relawan_terjadwal(&c, d, "Rina", "QR-001");
+        // Tepat waktu (07:05, batas telat 15 menit).
+        scan(&c, &json!({ "qr": "QR-001", "at": utils::fmt(d.and_hms_opt(7, 5, 0).unwrap()) })).unwrap();
+        let status: String = c
+            .query_row("SELECT status FROM duty_attendances WHERE volunteer_id=?1", [vol], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "PRESENT");
+        // Scan kedua ditolak.
+        let e = scan(&c, &json!({ "qr": "QR-001", "at": utils::fmt(d.and_hms_opt(7, 6, 0).unwrap()) }))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("sudah presensi"), "{e}");
+    }
+
+    #[test]
+    fn scan_di_luar_jadwal_dan_qr_asing_ditolak() {
+        let c = db_uji();
+        let d = utils::now().date();
+        let _vol = relawan_terjadwal(&c, d, "Rina", "QR-001");
+        let e = scan(&c, &json!({ "qr": "QR-TAK-ADA" })).err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("tidak terdaftar"), "{e}");
+        // Relawan terdaftar tapi tidak jaga hari ini → tolak. QR-001 berjadwal hari
+        // `d`; pakai tanggal lain (besok) supaya roster kosong untuk QR-001.
+        let besok = d + Duration::days(1);
+        let e = scan(&c, &json!({ "qr": "QR-001", "at": utils::fmt(besok.and_hms_opt(7, 0, 0).unwrap()) }))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("tidak dijadwalkan"), "{e}");
+    }
+
+    #[test]
+    fn evaluate_otomatis_alfa_setelah_batas_dan_hormati_hari_libur() {
+        let c = db_uji();
+        // Hari jaga: 3 hari lalu (hari kerja apapun). settings: alfa setelah 60 menit.
+        let d = utils::now().date() - Duration::days(3);
+        crate::db::settings::put(&c, "absent_after_minutes", "60").unwrap();
+        let vol = relawan_terjadwal(&c, d, "Rina", "QR-001");
+        let n = evaluate(&c, d.and_hms_opt(8, 5, 0).unwrap()).unwrap();
+        assert_eq!(n, 1, "lewat batas 60 menit dari 07:00 → alfa otomatis");
+        let (status, is_auto): (String, i64) = c
+            .query_row("SELECT status, is_auto FROM duty_attendances WHERE volunteer_id=?1", [vol], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((status.as_str(), is_auto), ("ABSENT", 1));
+
+        // Sebelum batas: tidak ada alfa.
+        let d2 = utils::now().date() - Duration::days(4);
+        let _ = relawan_terjadwal(&c, d2, "Sari", "QR-002");
+        let n = evaluate(&c, d2.and_hms_opt(7, 30, 0).unwrap()).unwrap();
+        assert_eq!(n, 0, "07:30 masih dalam batas 60 menit");
+
+        // Tandai libur → alfa otomatis hari itu dihapus.
+        holiday(&c, &json!({ "date": d.to_string(), "on": true })).unwrap();
+        let sisa: i64 = c
+            .query_row("SELECT COUNT(*) FROM duty_attendances WHERE date=?1 AND is_auto=1", [d.to_string()], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sisa, 0, "libur jaga menghapus alfa otomatis");
+    }
+
+    #[test]
+    fn jadwal_yang_dibuat_setelah_jam_mulai_tidak_berlaku_surut() {
+        let c = db_uji();
+        let d = utils::now().date() - Duration::days(3);
+        crate::db::settings::put(&c, "absent_after_minutes", "60").unwrap();
+        let vol = relawan_terjadwal(&c, d, "Rina", "QR-001");
+        // created_at jadwal dibuat SETELAH jam mulai (07:00) → tidak boleh dialfa.
+        c.execute(
+            "UPDATE duty_schedules SET created_at = ?1 WHERE volunteer_id = ?2",
+            params![utils::fmt(d.and_hms_opt(9, 0, 0).unwrap()), vol],
+        )
+        .unwrap();
+        let n = evaluate(&c, d.and_hms_opt(10, 0, 0).unwrap()).unwrap();
+        assert_eq!(n, 0, "jadwal baru tidak berlaku surut");
+    }
+
+    #[test]
+    fn mark_manual_validasi_status_roster_dan_swap() {
+        let c = db_uji();
+        let d = utils::now().date();
+        let vol = relawan_terjadwal(&c, d, "Rina", "QR-001");
+        let vol2 = relawan_terjadwal(&c, d, "Sari", "QR-002");
+        let tanggal = d.to_string();
+        assert!(mark(&c, &json!({ "volunteer_id": vol, "date": tanggal, "status": "NGAWUR" })).is_err());
+        // Sari hanya berjadwal pada dow(d); tandai Rina EXCUSED ok.
+        mark(&c, &json!({ "volunteer_id": vol, "date": tanggal, "status": "EXCUSED", "note": "sakit" })).unwrap();
+        let status: String = c
+            .query_row("SELECT status FROM duty_attendances WHERE volunteer_id=?1 AND date=?2", params![vol, tanggal], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "EXCUSED");
+        // Swap ke diri sendiri ditolak; swap ke relawan yang tidak jaga hari itu ditolak.
+        let e = mark(&c, &json!({ "volunteer_id": vol, "date": tanggal, "status": "SWAPPED", "swap_with_id": vol }))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("relawan lain"), "{e}");
+        // Tanggal ketika vol2 tidak terjadwal → mark vol2 ditolak.
+        let lain = (d + Duration::days(1)).to_string();
+        let e = mark(&c, &json!({ "volunteer_id": vol2, "date": lain, "status": "PRESENT" }))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("tidak dijadwalkan"), "{e}");
+    }
+}

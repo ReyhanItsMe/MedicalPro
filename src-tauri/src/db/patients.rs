@@ -298,3 +298,79 @@ pub fn delete_treatment(c: &Connection, a: &Value) -> AppResult<Done> {
     c.execute("DELETE FROM treatments WHERE id = ?1", [id])?;
     Done::ok(json!(null), "treatments", Some(id), "Menghapus kunjungan dan mengembalikan stok")
 }
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+    use crate::db;
+    use crate::utils;
+
+    fn db_uji() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate(&mut c).unwrap();
+        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        c
+    }
+
+    fn simpan(c: &Connection, nama: &str, qr: &str) -> AppResult<Done> {
+        save(c, &json!({ "full_name": nama, "class_id": 1, "qr_code": qr }))
+    }
+
+    #[test]
+    fn simpan_by_qr_detail_dan_hapus_melepas_qr() {
+        let c = db_uji();
+        simpan(&c, "Siti", "NIS-001").unwrap();
+        simpan(&c, "Budi", "NIS-002").unwrap();
+        let v = by_qr(&c, &json!({ "qr": "NIS-001" })).unwrap();
+        assert_eq!(v["full_name"], "Siti");
+        assert_eq!(v["class_name"], "X IPA 1");
+        let id = v["id"].as_i64().unwrap();
+        let d = detail(&c, &json!({ "id": id })).unwrap();
+        assert_eq!(d["patient"]["full_name"], "Siti");
+
+        // QR milik orang lain tidak bisa dipakai.
+        let e = simpan(&c, "Sari", "NIS-001").err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("sudah terdaftar"), "{e}");
+
+        delete(&c, &json!({ "id": id })).unwrap();
+        assert!(by_qr(&c, &json!({ "qr": "NIS-001" })).unwrap().is_null());
+        // QR lama bebas dipakai pasien baru.
+        simpan(&c, "Sari", "NIS-001").unwrap();
+    }
+
+    #[test]
+    fn pasien_masih_istirahat_tidak_bisa_dihapus() {
+        let c = db_uji();
+        simpan(&c, "Siti", "NIS-001").unwrap();
+        let id = by_qr(&c, &json!({ "qr": "NIS-001" })).unwrap()["id"].as_i64().unwrap();
+        c.execute(
+            "INSERT INTO treatments(patient_id, complaint, check_in_at, status, created_by_device) VALUES (?1,'Demam',?2,'RESTING','uji')",
+            params![id, utils::fmt(utils::now())],
+        )
+        .unwrap();
+        let e = delete(&c, &json!({ "id": id })).err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("masih beristirahat"), "{e}");
+        // Setelah check-out, hapus boleh.
+        c.execute("UPDATE treatments SET status='DONE', check_out_at=?1 WHERE patient_id=?2", params![utils::fmt(utils::now()), id]).unwrap();
+        delete(&c, &json!({ "id": id })).unwrap();
+    }
+
+    #[test]
+    fn kelas_harus_ada_dan_aktif() {
+        let c = db_uji();
+        let e = save(&c, &json!({ "full_name": "Zaki", "class_id": 99 })).err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("Master Daftar Kelas"), "{e}");
+        c.execute("UPDATE classes SET is_active = 0 WHERE id = 1", []).unwrap();
+        let e = save(&c, &json!({ "full_name": "Zaki", "class_id": 1 })).err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("Master Daftar Kelas"), "{e}");
+    }
+
+    #[test]
+    fn daftar_pencarian_aman_dari_wildcard_sql() {
+        let c = db_uji();
+        simpan(&c, "Siti%A", "NIS-001").unwrap();
+        simpan(&c, "SitiB", "NIS-002").unwrap();
+        let semua = list(&c, &json!({ "search": "Siti%" })).unwrap();
+        assert_eq!(semua.len(), 1, "% dari pengguna dicari apa adanya, bukan sebagai wildcard");
+    }
+}

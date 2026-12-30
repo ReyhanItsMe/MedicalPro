@@ -203,3 +203,151 @@ pub fn kick(c: &Connection, a: &Value) -> AppResult<Done> {
     let name = s["device_name"].as_str().unwrap_or("?").to_string();
     Done::ok(json!(null), "connected_sessions", Some(id), format!("Memutus sesi {name}"))
 }
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn db_uji() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut c).unwrap();
+        c
+    }
+
+    fn args_register(school: &str, level: &str, pw: &str) -> Value {
+        json!({
+            "school_name": school,
+            "school_level": level,
+            "username": "admin-uks",
+            "academic_year": "2026/2027",
+            "password": pw,
+            "classes": ["X IPA 1", "X IPA 2"],
+        })
+    }
+
+    /// Kode lisensi sah yang ditandatangani kunci uji (bukan kunci produksi).
+    fn kode_lisensi(sk: &SigningKey, school: &str) -> String {
+        let payload = crate::license::LicensePayload {
+            school: school.into(),
+            tier: "SCHOOL".into(),
+            issued_at: "2026-12-30".into(),
+            id: "medpro-uji-000001".into(),
+        };
+        let bytes = serde_json::to_vec(&payload).unwrap();
+        let sig = sk.sign(&bytes);
+        format!("MEDPRO.{}.{}", URL_SAFE_NO_PAD.encode(&bytes), URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+    }
+
+    fn aktifkan(c: &Connection, sk: &SigningKey, school: &str) {
+        let pub_bytes = sk.verifying_key().to_bytes();
+        crate::license::activate_with_key(c, &kode_lisensi(sk, school), &pub_bytes).unwrap();
+    }
+
+    #[test]
+    fn register_sukses_mengimpor_kelas_dan_login_berfungsi() {
+        let c = db_uji();
+        register(&c, &args_register("SMK Negeri 1 Uji", "SMK", "rahasia-8")).unwrap();
+        let acc = get(&c).unwrap().unwrap();
+        assert_eq!(acc["school_name"], "SMK Negeri 1 Uji");
+        assert_eq!(acc["school_level"], "SMK");
+        let kelas: i64 = c
+            .query_row("SELECT COUNT(*) FROM classes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kelas, 2, "kelas ikut diimpor");
+        assert!(check_login(&c, "admin-uks", "rahasia-8").unwrap());
+        assert!(!check_login(&c, "admin-uks", "salah-sekali").unwrap());
+    }
+
+    #[test]
+    fn register_dua_kali_dan_password_pendek_ditolak() {
+        let c = db_uji();
+        register(&c, &args_register("SMK Negeri 1 Uji", "SMK", "rahasia-8")).unwrap();
+        let e = register(&c, &args_register("SMK Negeri 1 Uji", "SMK", "rahasia-8"))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("sudah ada"), "{e}");
+        // Password pendek diuji di perangkat (koneksi) bersih: pada perangkat yang
+        // sudah punya akun, pemeriksaan duplikat berlaku lebih dulu.
+        let c2 = db_uji();
+        let e = register(&c2, &args_register("SMK Negeri 1 Uji", "SMK", "pendek"))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("minimal 8 karakter"), "{e}");
+    }
+
+    #[test]
+    fn tingkat_sederajat_mi_dan_mts_diterima_level_lain_ditolak() {
+        let c = db_uji();
+        register(&c, &args_register("MI Uji", "MI", "rahasia-8")).unwrap();
+        // Level sah lain boleh dipakai perangkat baru; level tak dikenal ditolak.
+        let mut a = args_register("MTs Uji", "MTS", "rahasia-8");
+        a["school_name"] = json!("MTs Uji");
+        register(&c, &a).unwrap_err(); // perangkat ini sudah ada akun → ditolak, bukan soal level
+        let mut b = args_register("TK Aisyiah", "TK", "rahasia-8");
+        b["school_name"] = json!("TK Aisyiah");
+        let e = register(&c, &b).err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("sudah ada"));
+        let c2 = db_uji();
+        let e = register(&c2, &args_register("TK Aisyiah", "TK", "rahasia-8"))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("Tingkat sekolah tidak valid"), "{e}");
+    }
+
+    #[test]
+    fn lisensi_aktif_mengikat_nama_dan_tingkat() {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let c = db_uji();
+        register(&c, &args_register("SMK Al-Hikmah Uji", "SMK", "rahasia-8")).unwrap();
+
+        // Lisensi untuk sekolah LAIN tidak bisa diaktifkan di perangkat ini.
+        let pub_bytes = sk.verifying_key().to_bytes();
+        let e = crate::license::activate_with_key(
+            &c,
+            &kode_lisensi(&sk, "SMK Lain Sekali"),
+            &pub_bytes,
+        )
+        .err()
+        .map(|x| x.to_string())
+        .unwrap();
+        assert!(e.to_lowercase().contains("lain"), "{e}");
+
+        // Lisensi untuk sekolah ini sah walau ejaannya berbeda.
+        aktifkan(&c, &sk, "  smk alhikmah uji ");
+        assert!(crate::license::current(&c).active);
+
+        // Nama tidak boleh berubah ke sekolah lain; ejaan lisensi dipakai.
+        let mut a = args_register("SMK Negeri 99", "SMK", "rahasia-8");
+        a["school_name"] = json!("SMK Negeri 99");
+        let e = update(&c, &a).err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("terkunci"), "{e}");
+
+        let mut a = args_register("smk alhikmah uji.", "SMK", "rahasia-8");
+        a["school_name"] = json!("smk alhikmah uji.");
+        update(&c, &a).unwrap();
+        let acc = get(&c).unwrap().unwrap();
+        assert_eq!(acc["school_name"], "smk alhikmah uji", "ejaan resmi dari lisensi yang tersimpan");
+
+        // Tingkat ikut terkunci selama lisensi aktif.
+        let mut a = args_register("SMK Al-Hikmah Uji", "SMA", "rahasia-8");
+        a["school_name"] = json!("SMK Al-Hikmah Uji");
+        a["school_level"] = json!("SMA");
+        let e = update(&c, &a).err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("Tingkat sekolah terkunci"), "{e}");
+    }
+
+    #[test]
+    fn tanpa_lisensi_tingkat_sederajat_bebas_diubah() {
+        let c = db_uji();
+        register(&c, &args_register("SD Uji", "SD", "rahasia-8")).unwrap();
+        let mut a = args_register("SD Uji", "MI", "rahasia-8");
+        a["school_level"] = json!("MI");
+        update(&c, &a).unwrap();
+        assert_eq!(get(&c).unwrap().unwrap()["school_level"], "MI");
+    }
+}

@@ -200,3 +200,85 @@ pub fn delete_class(c: &Connection, a: &Value) -> AppResult<Done> {
     c.execute("UPDATE classes SET is_active = 0 WHERE id = ?1", [id])?;
     Done::ok(json!(null), "classes", Some(id), "Menghapus kelas")
 }
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+    use crate::db;
+
+    fn db_uji() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::migrate(&mut c).unwrap();
+        c
+    }
+
+    #[test]
+    fn nilai_bawaan_terbaca_dengan_tipe_yang_benar() {
+        let c = db_uji();
+        let m = all(&c).unwrap();
+        assert_eq!(m["network_mode"], json!("WIFI"));
+        assert_eq!(m["uks_capacity"], json!(8), "berbatas angka dikembalikan sebagai angka");
+        assert_eq!(m["bgm_volume"], json!(60));
+        assert_eq!(m["bgm_enabled"], json!(0));
+        assert_eq!(m["bgm_paths"], json!(""));
+        assert_eq!(m["sanction_reset_period"], json!("monthly"), "teks tanpa batas dikembalikan apa adanya");
+    }
+
+    #[test]
+    fn set_menolak_kunci_tak_kenal_nilai_di_luar_batas_dan_pilihan_lain() {
+        let c = db_uji();
+        let err = |r: AppResult<Done>| r.err().map(|e| e.to_string());
+        assert!(err(set(&c, &json!({"values": {"kunci_misterius": "x"}}))).unwrap().contains("tidak dikenal"));
+        assert!(err(set(&c, &json!({"values": {"bgm_volume": 150}}))).unwrap().contains("antara 0 dan 100"));
+        assert!(err(set(&c, &json!({"values": {"bgm_enabled": 2}}))).unwrap().contains("antara 0 dan 1"));
+        assert!(err(set(&c, &json!({"values": {"host_port": 80}}))).unwrap().contains("antara 1024 dan 65535"));
+        assert!(err(set(&c, &json!({"values": {"network_mode": "NGAWUR"}}))).unwrap().contains("tidak valid"));
+        // Yang benar lolos semua.
+        set(&c, &json!({"values": {"bgm_volume": 85, "bgm_enabled": 1, "network_mode": "HOTSPOT"}})).unwrap();
+        let m = all(&c).unwrap();
+        assert_eq!(m["bgm_volume"], json!(85));
+        assert_eq!(m["network_mode"], json!("HOTSPOT"));
+    }
+
+    #[test]
+    fn teks_wajib_diisi_kecuali_bgm_paths_yang_boleh_kosong() {
+        let c = db_uji();
+        assert!(set(&c, &json!({"values": {"sanction_light_text": "   "}})).is_err(), "teks kosong ditolak");
+        set(&c, &json!({"values": {"bgm_paths": ""}})).unwrap(); // playlist dibersihkan = boleh kosong
+        set(&c, &json!({"values": {"bgm_paths": "[\"a.mp3\"]"}})).unwrap();
+    }
+
+    #[test]
+    fn validasi_silang_gagal_tidak_menulis_setengah() {
+        let c = db_uji();
+        set(&c, &json!({"values": {"late_after_minutes": 10, "absent_after_minutes": 30}})).unwrap();
+        // Gagalan validasi silang TIDAK boleh menyisakan nilai baru tertulis.
+        let e = set(&c, &json!({"values": {"late_after_minutes": 50, "absent_after_minutes": 20}}))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("lebih besar"), "{e}");
+        assert_eq!(get_int(&c, "late_after_minutes").unwrap(), 10, "nilai lama tetap");
+        assert_eq!(get_int(&c, "absent_after_minutes").unwrap(), 30, "nilai lama tetap");
+    }
+
+    #[test]
+    fn bgm_state_bentuk_json_sesuai_engine_frontend() {
+        let c = db_uji();
+        set(&c, &json!({"values": {"bgm_paths": "[\"a.mp3\",\"b.ogg\"]", "bgm_enabled": 1, "bgm_volume": 80}})).unwrap();
+        let s = bgm_state(&c).unwrap();
+        assert_eq!(s["paths"], json!(["a.mp3", "b.ogg"]));
+        assert_eq!(s["enabled"], json!(true));
+        assert_eq!(s["volume"], json!(80));
+    }
+
+    #[test]
+    fn put_get_roundtrip_dan_bawaan_untuk_kunci_baru() {
+        let c = db_uji();
+        put(&c, "cloud_synced_at", "2026-12-30 10:00:00").unwrap();
+        assert_eq!(get(&c, "cloud_synced_at").unwrap(), "2026-12-30 10:00:00");
+        // Kunci yang belum pernah ditulis: bawaan bila terdaftar, kosong bila tidak.
+        assert_eq!(get(&c, "network_mode").unwrap(), "WIFI");
+        assert_eq!(get(&c, "kunci_tidak_ada").unwrap(), "");
+    }
+}

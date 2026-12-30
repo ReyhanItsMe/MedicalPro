@@ -10,6 +10,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { call } from '@/services/api'
 import { inTauri } from '@/services/platform'
+import { mimeOf } from './audioMime'
 
 export interface BgmState {
   paths: string[]
@@ -23,9 +24,6 @@ let idx = 0
 let volume = 0.6
 let gestured = false
 let waitingGesture = false
-
-const extOf = (p: string) => (p.split('.').pop() ?? 'mp3').toLowerCase()
-const mimeOf = (p: string) => (extOf(p) === 'm4a' ? 'mp4' : extOf(p))
 
 async function playIndex(i: number) {
   if (!inTauri || !paths.length) return

@@ -12,8 +12,10 @@ export function errorMessage(e: unknown, fallback = 'Terjadi kesalahan. Coba lag
   if (typeof e === 'object') {
     const msg = (e as { message?: unknown }).message
     if (typeof msg === 'string' && msg.trim()) return msg
+    // Error tanpa pesan terpakai tidak boleh jatuh ke `String(e)` yang
+    // membocorkan "Error:  " ke toast pengguna.
+    if (e instanceof Error) return fallback
   }
-  if (e instanceof Error && e.message.trim()) return e.message
   const text = String(e)
   return text && text !== '[object Object]' ? text : fallback
 }

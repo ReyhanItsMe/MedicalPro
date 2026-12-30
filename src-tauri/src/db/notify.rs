@@ -250,3 +250,167 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
     let id = c.last_insert_rowid();
     Done::ok(json!({ "id": id }), "notifications", Some(id), format!("Membuat notifikasi {title}"))
 }
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+    use crate::utils;
+use crate::utils::{now_str, today_str};
+
+    fn db_uji() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut c).unwrap();
+        c
+    }
+
+    fn pasien_istirahat(c: &Connection, jam_lalu: i64) -> i64 {
+        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        c.execute(
+            "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, ?1)",
+            [now_str()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO treatments(patient_id, complaint, check_in_at, status, created_by_device) VALUES (1,'Demam',?1,'RESTING',?2)",
+            params![utils::fmt(utils::now() - chrono::Duration::hours(jam_lalu)), "Uji"],
+        )
+        .unwrap();
+        c.last_insert_rowid()
+    }
+
+    #[test]
+    fn stok_menipis_diberi_tahu_sekali_lalu_dedup() {
+        let mut c = db_uji();
+        c.execute(
+            "INSERT INTO inventory_items(name, category, unit, min_stock) VALUES ('Paracetamol','Obat','tablet',10)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO inventory_batches(item_id, qty_remaining, received_at) VALUES (1, 2, ?1)",
+            [now_str()],
+        )
+        .unwrap();
+        let d1 = sync(&mut c).unwrap();
+        let baru1 = d1.value["created"].as_array().unwrap().len();
+        assert!(baru1 >= 1, "stok menipis harus membuat notifikasi");
+        assert!(
+            d1.value["created"].as_array().unwrap().iter().any(|x| x["title"] == "Stok menipis"),
+            "{d1}"
+        );
+        // Sinkron kedua di hari yang sama tidak mengulang (dedup per hari).
+        let d2 = sync(&mut c).unwrap();
+        assert_eq!(d2.value["created"].as_array().unwrap().len(), 0, "dedup gagal");
+    }
+
+    #[test]
+    fn kapasitas_uks_hampir_penuh_dan_terlampaui() {
+        let mut c = db_uji();
+        settings::put(&c, "uks_capacity", "1").unwrap();
+        pasien_istirahat(&c, 0);
+        let d = sync(&mut c).unwrap();
+        let a = d.value["created"].as_array().unwrap();
+        assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").contains("hampir penuh")), "{d}");
+        pasien_istirahat(&c, 0);
+        let d = sync(&mut c).unwrap();
+        assert!(
+            d.value["created"].as_array().unwrap().iter().any(|x| x["title"].as_str().unwrap_or("").contains("terlampaui")),
+            "{d}"
+        );
+    }
+
+    #[test]
+    fn istirahat_lebih_dari_batas_jam_diberi_tahu_per_kunjungan() {
+        let mut c = db_uji();
+        pasien_istirahat(&c, 8);
+        pasien_istirahat(&c, 1); // baru 1 jam: belum perlu
+        let d = sync(&mut c).unwrap();
+        let a = d.value["created"].as_array().unwrap();
+        assert_eq!(a.iter().filter(|x| x["title"].as_str().unwrap_or("").contains("jam istirahat")).count(), 1);
+        // Dedup per kunjungan: sinkron ulang tetap tenang.
+        let d = sync(&mut c).unwrap();
+        assert!(d.value["created"].as_array().unwrap().iter().all(|x| !x["title"]
+            .as_str()
+            .unwrap_or("")
+            .contains("jam istirahat")));
+    }
+
+    #[test]
+    fn kedaluwarsa_mendekati_mengikuti_pengaturan_peringatan() {
+        let mut c = db_uji();
+        let dekat = (utils::now() + chrono::Duration::days(3)).date().to_string();
+        let jauh = (utils::now() + chrono::Duration::days(40)).date().to_string();
+        c.execute("INSERT INTO inventory_items(name, category, unit) VALUES ('Sirup','Obat','botol')", []).unwrap();
+        c.execute(
+            "INSERT INTO inventory_batches(item_id, qty_remaining, expired_date, received_at) VALUES (1, 5, ?1, ?2)",
+            params![dekat, now_str()],
+        )
+        .unwrap();
+        let d = sync(&mut c).unwrap();
+        assert!(
+            d.value["created"].as_array().unwrap().iter().any(|x| x["title"].as_str().unwrap_or("").contains("kedaluwarsa")),
+            "{d}"
+        );
+        // Batch kedua masih jauh: setelah dedup harian, tidak ada notif baru.
+        c.execute(
+            "INSERT INTO inventory_batches(item_id, qty_remaining, expired_date, received_at) VALUES (1, 5, ?1, ?2)",
+            params![jauh, now_str()],
+        )
+        .unwrap();
+        let d = sync(&mut c).unwrap();
+        assert!(d.value["created"].as_array().unwrap().iter().all(|x| !x["title"]
+            .as_str()
+            .unwrap_or("")
+            .contains("kedaluwarsa")));
+    }
+
+    #[test]
+    fn agenda_dan_tindak_lanjut_dokter_diberi_tahu() {
+        let mut c = db_uji();
+        c.execute(
+            "INSERT INTO calendar_events(date, title, kind, created_at) VALUES (?1,'Rapat UKS','REMINDER',?2)",
+            params![today_str(), now_str()],
+        )
+        .unwrap();
+        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        c.execute(
+            "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Budi', 1, ?1)",
+            [now_str()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO patient_flags(patient_id, kind, created_at) VALUES (1,'DOCTOR',?1)",
+            [now_str()],
+        )
+        .unwrap();
+        let d = sync(&mut c).unwrap();
+        let a = d.value["created"].as_array().unwrap();
+        assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").to_lowercase().contains("pengingat hari ini")), "{d}");
+        assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").to_lowercase().contains("tindak lanjut dokter")), "{d}");
+    }
+
+    #[test]
+    fn tandai_dibaca_menurunkan_jumlah_belum_dibaca() {
+        let mut c = db_uji();
+        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
+        c.execute(
+            "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, ?1)",
+            [now_str()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO treatments(patient_id, complaint, check_in_at, status, created_by_device) VALUES (1,'Demam',?1,'RESTING','Uji')",
+            [utils::fmt(utils::now() - chrono::Duration::hours(9))],
+        )
+        .unwrap();
+        sync(&mut c).unwrap();
+        let v = list(&c).unwrap();
+        assert!(v["unread"].as_i64().unwrap() >= 1);
+        let id = v["items"][0]["id"].as_i64().unwrap();
+        read(&c, &json!({ "id": id })).unwrap();
+        // Dibaca dua kali: UPDATE hanya menyentuh read_at IS NULL (aman, tanpa error).
+        read(&c, &json!({ "id": id })).unwrap();
+        let v = list(&c).unwrap();
+        assert_eq!(v["unread"].as_i64().unwrap(), 0, "satu-satunya notifikasi sudah dibaca");
+    }
+}

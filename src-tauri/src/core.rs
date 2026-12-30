@@ -2104,3 +2104,125 @@ impl Core {
         Ok(())
     }
 }
+
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use ed25519_dalek::{Signer, SigningKey};
+
+    const SEKOLAH: &str = "SMK Uji Core";
+    const PW: &str = "rahasia-8";
+
+    fn dir_uji(nama: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("medpro-core-{nama}-{}", crate::utils::random_token()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn kode_lisensi(sk: &SigningKey, school: &str) -> String {
+        let payload = crate::license::LicensePayload {
+            school: school.into(),
+            tier: "SCHOOL".into(),
+            issued_at: "2026-12-30".into(),
+            id: "medpro-uji-core".into(),
+        };
+        let bytes = serde_json::to_vec(&payload).unwrap();
+        let sig = sk.sign(&bytes);
+        format!("MEDPRO.{}.{}", URL_SAFE_NO_PAD.encode(&bytes), URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+    }
+
+    /// Core Host lengkap mengikuti alur produksi: lisensi dulu, lalu akun.
+    fn host_lengkap(nama: &str) -> Arc<Core> {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let core = Core::new_with_verifying_key(&dir_uji(nama), sk.verifying_key().to_bytes()).unwrap();
+        core.invoke("license.activate", json!({ "key": kode_lisensi(&sk, SEKOLAH) }), None).await.unwrap();
+        core.invoke(
+            "app.register",
+            json!({
+                "school_name": SEKOLAH,
+                "school_level": "SMK",
+                "username": "admin-uks",
+                "academic_year": "2026/2027",
+                "password": PW,
+                "classes": ["X IPA 1"],
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        core
+    }
+
+    #[test]
+    fn status_sebelum_onboarding_mode_none_dan_network_mode_wifi() {
+        let core = Core::new(&dir_uji("none")).unwrap();
+        let st = core.status();
+        assert_eq!(st["mode"], json!("none"));
+        assert_eq!(st["network_mode"], json!("WIFI"), "bawaan mode jaringan");
+        assert_eq!(st["server"]["running"], json!(false));
+        assert_eq!(st["lan_clients"], json!(0));
+        assert!(!core.is_cloud_client());
+    }
+
+    #[tokio::test]
+    async fn tulis_ditolak_tanpa_lisensi_dan_dibuka_setelah_aktif() {
+        let sk = SigningKey::from_bytes(&[11u8; 32]);
+        let core = Core::new_with_verifying_key(&dir_uji("guard"), sk.verifying_key().to_bytes()).unwrap();
+        // Guard lisensi: penulisan ditolak (bahkan sebelum akun ada).
+        let e = core
+            .run_local("class.import".into(), json!({ "names": ["X IPA 1"] }), None, None)
+            .await
+            .unwrap_err();
+        assert!(e.to_string().to_lowercase().contains("lisensi"), "{e}");
+
+        // Alur produksi: aktivasi → register → tulis dibuka + audit tercatat.
+        core.invoke("license.activate", json!({ "key": kode_lisensi(&sk, SEKOLAH) }), None).await.unwrap();
+        core.invoke(
+            "app.register",
+            json!({
+                "school_name": SEKOLAH,
+                "school_level": "SMK",
+                "username": "admin-uks",
+                "academic_year": "2026/2027",
+                "password": PW,
+                "classes": [],
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        core.run_local("class.import".into(), json!({ "names": ["X IPA 1"] }), None, None).await.unwrap();
+        let kelas = core.with_db(|c| crate::db::rows(c, "SELECT name FROM classes", [])).unwrap();
+        assert_eq!(kelas[0]["name"], "X IPA 1");
+        let audit = core
+            .with_db(|c| crate::db::rows(c, "SELECT action, device_name FROM audit_logs ORDER BY id DESC LIMIT 1", []))
+            .unwrap();
+        assert_eq!(audit[0]["action"], "class.import", "mutasi dicatat audit");
+        let acc = core.with_db(|c| crate::db::account::get(c)).unwrap().unwrap();
+        assert_eq!(acc["school_name"], SEKOLAH);
+        let baca = core.run_local("class.list".into(), json!({}), None, None).await.unwrap();
+        assert!(baca.as_array().unwrap().len() == 1);
+    }
+
+    #[tokio::test]
+    async fn lisensi_dari_kunci_lain_ditolak() {
+        let core = Core::new(&dir_uji("kunci")).unwrap();
+        // Kode ditandatangani kunci ASING → verifikasi terhadap kunci yang
+        // disuntikkan ke core menolaknya.
+        let asing = SigningKey::from_bytes(&[42u8; 32]);
+        let e = core
+            .invoke("license.activate", json!({ "key": kode_lisensi(&asing, SEKOLAH) }), None)
+            .await
+            .unwrap_err();
+        assert!(e.to_string().to_lowercase().contains("tanda tangan") || e.to_string().to_lowercase().contains("tidak valid"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn backup_ditolak_di_luar_mode_host() {
+        let core = Core::new(&dir_uji("backup")).unwrap();
+        let e = core.backup_bytes().err().map(|x| x.to_string()).unwrap();
+        assert!(e.contains("Akun Pusat"), "{e}");
+    }
+}
