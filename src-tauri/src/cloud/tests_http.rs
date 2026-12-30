@@ -315,10 +315,13 @@ async fn profil_sekolah_disimpan_dan_dibaca_dengan_url_yang_benar() {
         .school_profile_save("s-1", &json!({ "name": "SMK Al-Marwah Pamengpeuk", "level": "SMK", "username": "admin-uks" }))
         .await
         .unwrap();
-    let l = log.lock().unwrap();
-    let patch = l.iter().find(|x| x.contains("PATCH /rest/v1/schools?id=eq.s-1")).expect("PATCH profil tercatat");
+    // Guard log dibatasi blok: clippy `await_holding_lock` menuntut guard std
+    // selesai sebelum `.await` berikutnya (drop() saja tidak dihitung).
+    let patch = {
+        let l = log.lock().unwrap();
+        l.iter().find(|x| x.contains("PATCH /rest/v1/schools?id=eq.s-1")).expect("PATCH profil tercatat").clone()
+    };
     assert!(patch.contains("\"name\":\"SMK Al-Marwah Pamengpeuk\""), "{patch}");
-    drop(l);
 
     let p = cloud.school_profile("s-1").await.unwrap();
     assert_eq!(p["name"], json!("SMK Al-Marwah Pamengpeuk"));
