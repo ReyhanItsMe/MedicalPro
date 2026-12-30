@@ -324,36 +324,39 @@ export function SettingsPage() {
     })
     if (!ok) return
 
-    // Mode Cloud aktif: pemulihan juga mengunggah data ke Server Pusat, dan
-    // perangkat Client perlu tahu bahwa data sedang diganti.
     const viaCloud = !!status?.cloud_enabled && status.cloud_state === 'ACTIVE'
-    if (viaCloud) {
-      const lanjut = await ask({
-        title: 'Unggah hasil pemulihan ke Server Pusat?',
-        text:
-          'Setelah dipulihkan, seluruh data hasil backup akan diunggah otomatis ke Server Pusat, ' +
-          'dan perangkat Client perlu mengunduh ulang. Proses ini tidak bisa dibatalkan di tengah jalan.',
-        action: 'Konfirmasi',
-      })
-      if (!lanjut) return
-    }
-
     setBusy(true)
     let mulaiCloud = false
     try {
-      if (viaCloud) {
-        setRestore({ open: true, tahap: 'Menandai pemulihan di Server Pusat…' })
-        await call('cloud.restore_begin')
-        mulaiCloud = true
-      }
-      setRestore({ open: true, tahap: 'Memulihkan data dari berkas cadangan…' })
+      // PILIH FILE DULU: dialog berkas langsung terbuka setelah konfirmasi pertama,
+      // sebelum ada penandaan/unggahan apa pun ke Server Pusat. Konfirmasi unggah
+      // baru muncul setelah berkas dipilih dan data lokal berhasil dipulihkan.
+      setRestore({ open: true, tahap: 'Menunggu pemilihan file backup…' })
       const done = await restoreBackup()
       if (!done) {
-        if (mulaiCloud) await call('cloud.restore_end', { status: 'CANCELLED' }).catch(() => undefined)
         setRestore({ open: false, tahap: '' })
         return
       }
-      if (mulaiCloud) {
+      if (viaCloud) {
+        const lanjut = await ask({
+          title: 'Unggah hasil pemulihan ke Server Pusat?',
+          text:
+            'Seluruh data hasil backup akan diunggah otomatis ke Server Pusat, ' +
+            'dan perangkat Client perlu mengunduh ulang. Proses ini tidak bisa dibatalkan di tengah jalan.',
+          action: 'Konfirmasi',
+        })
+        if (!lanjut) {
+          toast(
+            'warning',
+            'Backup dipulihkan secara lokal',
+            'Data di Server Pusat belum berubah; perangkat lain masih memakai data lama.',
+          )
+          await useApp.getState().refresh()
+          return
+        }
+        setRestore({ open: true, tahap: 'Menandai pemulihan di Server Pusat…' })
+        await call('cloud.restore_begin')
+        mulaiCloud = true
         setRestore({ open: true, tahap: 'Mengunggah data ke Server Pusat…' })
         // Dikirim bertahap supaya layar kunci bisa menampilkan kemajuan dan satu
         // permintaan tidak berjalan terlalu lama.

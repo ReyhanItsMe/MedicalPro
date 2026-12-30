@@ -100,15 +100,15 @@
     outline: 2px solid var(--color-pmi-600);
     outline-offset: 2px;
   }
-  /* Input & textarea tidak memakai `outline` luar karena bisa terpotong di dalam
-     modal, tetapi tetap wajib punya penanda fokus yang jelas untuk pengguna
-     keyboard: cincin tipis di dalam kotak isian. Pembungkus `controlClass` tetap
-     menambah cincin lembutnya sendiri lewat `focus-within`. */
+  /* Input & textarea tidak memakai `outline` luar DAN tanpa cincin inset:
+     cincin inset menggambar kotak di dalam padding yang tampak "sedikit lebih
+     pendek" dari border kontrol. Penanda fokus digambar pembungkusnya
+     (`controlClass`: focus-within:border-pmi-600 + ring) sehingga menyelimuti
+     tepi kotak isian penuh. */
   input:focus-visible,
   textarea:focus-visible,
   select:focus-visible {
     outline: none;
-    box-shadow: inset 0 0 0 2px var(--color-pmi-600);
   }
   ::placeholder {
     color: var(--color-text-muted);

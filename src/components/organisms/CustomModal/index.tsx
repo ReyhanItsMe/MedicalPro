@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, type PanInfo } from 'framer-motion'
+import { AnimatePresence, motion, useDragControls, type PanInfo } from 'framer-motion'
 import { X } from 'lucide-react'
 import { useEffect, useId, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -25,6 +25,10 @@ export function CustomModal({ open, onClose, title, description, size = 'md', fo
   const mobile = useIsMobile()
   const titleId = useId()
   const play = useSfx()
+  // Geser-untuk-tutup HANYA dari bar kecil di atas (dragListener=false): geseran
+  // di dalam isi sheet (mis. menggeser bingkai crop di editor foto) tidak boleh
+  // menutup sheet seperti jenguk-jenguk app native tanpa sengaja.
+  const dragControls = useDragControls()
 
   useLayer(open, onClose)
 
@@ -63,6 +67,8 @@ export function CustomModal({ open, onClose, title, description, size = 'md', fo
             exit={mobile ? { y: '100%', transition: ease.exit } : { opacity: 0, scale: 0.97, y: 6, transition: ease.exit }}
             transition={spring.soft}
             drag={mobile ? 'y' : false}
+            dragListener={false}
+            dragControls={dragControls}
             dragConstraints={{ top: 0, bottom: 0 }}
             dragElastic={{ top: 0, bottom: 0.6 }}
             onDragEnd={onDragEnd}
@@ -72,8 +78,12 @@ export function CustomModal({ open, onClose, title, description, size = 'md', fo
             )}
           >
             {mobile && (
-              <div className="flex shrink-0 justify-center pt-2.5 pb-1" aria-hidden>
-                <span className="h-1 w-10 rounded-full bg-border-strong" />
+              <div
+                className="flex h-11 shrink-0 touch-none items-center justify-center"
+                aria-hidden
+                onPointerDown={(e) => dragControls.start(e)}
+              >
+                <span className="h-1.5 w-12 rounded-full bg-border-strong" />
               </div>
             )}
             <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border-subtle px-5 py-4">

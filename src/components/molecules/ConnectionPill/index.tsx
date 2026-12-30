@@ -7,15 +7,22 @@ import { openNetwork } from '@/stores/ui'
 
 export function useConnection(): { label: string; tone: Tone; on: boolean } {
   const s = useApp((x) => x.status)
+  // Empat keadaan status jaringan: Online (Cloud aktif), LAN (jaringan lokal
+  // berjalan), Host Tunggal (server LAN hidup tapi belum ada client), Offline.
   // Mode Cloud: status lisensi ikut menentukan, karena penulisan bisa dikunci
   // walau perangkat masih terhubung internet (masa tenggang / berakhir).
   if (s?.cloud_enabled) {
-    if (s.cloud_state === 'ACTIVE') return { label: 'Cloud', tone: 'success', on: true }
+    if (s.cloud_state === 'ACTIVE') return { label: 'Online', tone: 'success', on: true }
     if (s.cloud_state === 'GRACE') return { label: 'Cloud · tenggang', tone: 'warning', on: false }
-    return { label: 'Cloud · offline', tone: 'danger', on: false }
+    return { label: 'Offline', tone: 'danger', on: false }
   }
-  if (s?.mode === 'client') return s.connected ? { label: 'Terhubung', tone: 'success', on: true } : { label: 'Terputus', tone: 'danger', on: false }
-  return s?.server.running ? { label: 'Host Aktif', tone: 'success', on: true } : { label: 'Host Nonaktif', tone: 'neutral', on: false }
+  if (s?.mode === 'client') {
+    return s.connected ? { label: 'LAN · Terhubung', tone: 'success', on: true } : { label: 'Offline', tone: 'danger', on: false }
+  }
+  if (s?.server.running) {
+    return (s.lan_clients ?? 0) > 0 ? { label: 'LAN · Aktif', tone: 'success', on: true } : { label: 'Host Tunggal', tone: 'info', on: true }
+  }
+  return { label: 'Offline', tone: 'danger', on: false }
 }
 
 export function ConnectionPill({ compact }: { compact?: boolean }) {

@@ -420,7 +420,9 @@ export async function exportCsv(r: Report): Promise<boolean> {
         .join(','),
     ),
   ]
-  return saveFile(`Kunjungan-MedicalPro-${stamp(r)}.csv`, new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }))
+  // BOM UTF-8 (`\uFEFF`) di depan: tanpa ini Excel dengan locale Indonesia
+  // membaca berkas sebagai ANSI dan karakter non-ASCII tampil rusak (mojibake).
+  return saveFile(`Kunjungan-MedicalPro-${stamp(r)}.csv`, new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }))
 }
 
 export async function exportJson(r: Report): Promise<boolean> {

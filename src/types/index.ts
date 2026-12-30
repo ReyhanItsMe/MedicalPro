@@ -81,6 +81,8 @@ export interface AppStatus {
   restore_running?: boolean
   device_name: string
   local_account: { school_name: string; username: string } | null
+  /** Jumlah sesi LAN yang masih hidup (membedakan Host Tunggal vs LAN aktif). */
+  lan_clients?: number
   server: { running: boolean; port: number | null; ips: string[] }
   remote: { ip: string; port: number; username: string; school_name: string } | null
   connected: boolean
