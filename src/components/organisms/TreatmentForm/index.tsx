@@ -346,7 +346,7 @@ export function TreatmentForm() {
                 value={qrCode}
                 onChange={setQrCode}
                 mono
-                className="flex-1"
+                className="min-w-0 flex-1"
               />
               <Button variant="secondary" icon={QrCode} onClick={() => void scanForNew()}>
                 Scan

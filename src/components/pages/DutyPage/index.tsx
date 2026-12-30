@@ -584,7 +584,7 @@ export function DutyPage() {
                     value={volModal.qr_code}
                     onChange={(v) => setVolModal({ ...volModal, qr_code: v })}
                     mono
-                    className="flex-1"
+                    className="min-w-0 flex-1"
                   />
                   <Button
                     variant="secondary"

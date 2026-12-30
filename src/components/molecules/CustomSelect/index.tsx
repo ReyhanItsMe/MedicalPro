@@ -27,6 +27,10 @@ export function CustomSelect<T extends string | number>({ value, onChange, optio
   const play = useSfx()
   const anchor = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
+  // Daftar pilihan hanya difokuskan otomatis bila pengguna membukanya lewat
+  // keyboard (tombol panah). Membuka dengan ketukan tidak boleh memunculkan
+  // keyboard layar.
+  const [lewatKeyboard, setLewatKeyboard] = useState(false)
   const current = options.find((o) => o.value === value)
   const close = () => {
     setOpen(false)
@@ -46,11 +50,13 @@ export function CustomSelect<T extends string | number>({ value, onChange, optio
         disabled={disabled}
         onClick={() => {
           play('tap')
+          setLewatKeyboard(false)
           setOpen((o) => !o)
         }}
         onKeyDown={(e) => {
           if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             e.preventDefault()
+            setLewatKeyboard(true)
             setOpen(true)
           }
         }}
@@ -64,6 +70,7 @@ export function CustomSelect<T extends string | number>({ value, onChange, optio
       <Popover open={open} onClose={close} anchor={anchor} title={label ?? placeholder}>
         <OptionList
           id={`${id}-list`}
+          autoFocusList={lewatKeyboard}
           options={options}
           selected={value === null ? [] : [value]}
           search={search ?? options.length > 7}
@@ -83,9 +90,9 @@ export function CustomSelect<T extends string | number>({ value, onChange, optio
   )
 }
 
-interface ListProps<T> { id?: string; options: Option<T>[]; selected: T[]; search: boolean; empty: string; onPick: (v: T) => void; onCreate?: (s: string) => void }
+interface ListProps<T> { id?: string; options: Option<T>[]; selected: T[]; search: boolean; empty: string; onPick: (v: T) => void; onCreate?: (s: string) => void; autoFocusList?: boolean }
 
-export function OptionList<T extends string | number>({ id, options, selected, search, empty, onPick, onCreate }: ListProps<T>) {
+export function OptionList<T extends string | number>({ id, options, selected, search, empty, onPick, onCreate, autoFocusList }: ListProps<T>) {
   const [q, setQ] = useState('')
   const [active, setActive] = useState(() => Math.max(0, options.findIndex((o) => selected.includes(o.value))))
   const box = useRef<HTMLDivElement>(null)
@@ -94,9 +101,12 @@ export function OptionList<T extends string | number>({ id, options, selected, s
     return s ? options.filter((o) => o.label.toLowerCase().includes(s)) : options
   }, [q, options])
   const canCreate = !!onCreate && !!q.trim() && !options.some((o) => o.label.toLowerCase() === q.trim().toLowerCase())
+  // Tanpa ini pun daftar tetap bisa dipakai dengan sentuhan; fokus otomatis
+  // hanya diberikan ketika popup dibuka lewat keyboard.
   useEffect(() => {
-    box.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus({ preventScroll: true })
-  }, [])
+    if (!autoFocusList) return
+    box.current?.querySelector<HTMLElement>('ul[role="listbox"]')?.focus({ preventScroll: true })
+  }, [autoFocusList])
   useEffect(() => {
     box.current?.querySelector(`[data-i="${active}"]`)?.scrollIntoView({ block: 'nearest' })
   }, [active])
@@ -120,7 +130,7 @@ export function OptionList<T extends string | number>({ id, options, selected, s
       {search && (
         <div className={cx(controlClass(), 'mb-2 flex h-11 shrink-0 items-center gap-2 px-3')}>
           <Icon as={Search} className="text-text-muted" />
-          <input data-autofocus value={q} aria-label="Cari pilihan" placeholder={onCreate ? 'Cari atau ketik baru' : 'Cari'} autoComplete="off"
+          <input value={q} aria-label="Cari pilihan" placeholder={onCreate ? 'Cari atau ketik baru' : 'Cari'} autoComplete="off"
             onChange={(e) => {
               setQ(e.target.value)
               setActive(0)
@@ -128,7 +138,7 @@ export function OptionList<T extends string | number>({ id, options, selected, s
             className="h-full w-full bg-transparent" />
         </div>
       )}
-      <ul id={id} role="listbox" tabIndex={-1} {...(!search && { 'data-autofocus': true })} className="min-h-0 overflow-y-auto outline-none">
+      <ul id={id} role="listbox" tabIndex={-1} className="min-h-0 overflow-y-auto outline-none">
         {shown.map((o, i) => {
           const on = selected.includes(o.value)
           return (

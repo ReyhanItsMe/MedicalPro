@@ -1,6 +1,6 @@
 {
-  "version": "1.17.0",
+  "version": "1.18.0",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
-  "changelog": "Perbaikan dan fitur baru: kartu Setelan tidak lagi kosong/galat saat data sekolah belum lengkap; foto relawan dan barang otomatis diunduh dari Server Pusat (ada jumlah, ukuran, progres, tombol Mulai, Jeda, dan Hapus); unduhan berjalan sendiri tiap ada data baru tanpa membanjiri jaringan; kartu Lapor Masalah untuk menghubungi pengembang; waktu kirim data memakai jam Server Pusat sehingga perubahan tidak terlewat walau jam HP mundur; pemberitahuan sederhana bila data yang sama diubah dua perangkat.",
+  "changelog": "Pemulihan data yang lebih aman di mode Cloud (konfirmasi unggah ke Server Pusat, layar kunci selama proses, perangkat Client menunggu lalu mengunduh ulang data terbaru); pemberitahuan otomatis saat sambungan internet terputus dengan tombol Coba Lagi dan Keluar; pengaturan berjalan di latar belakang dan baterai untuk HP Android; kotak isian tidak lagi terpotong di sisi kanan dan kiri; geseran di area foto tidak lagi ikut menggulir halaman; keyboard tidak lagi terbuka sendiri saat form atau pencarian muncul; unduhan foto lebih hemat kuota dan tahan jeda.",
   "published_at": "2026-12-28"
 }

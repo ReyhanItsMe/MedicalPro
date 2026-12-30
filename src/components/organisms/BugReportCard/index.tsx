@@ -44,7 +44,7 @@ export function BugReportCard({ version }: { version: string }) {
       await navigator.clipboard.writeText(laporan)
       toast('success', 'Laporan disalin', 'Tempelkan di pesan WhatsApp atau email ke pengembang.')
     } catch {
-      toast('error', 'Tidak bisa menyalin', 'Salin manual dari teks laporan yang tampil di bawah.')
+      toast('error', 'Tidak bisa menyalin', 'Kirim lewat WhatsApp saja, lalu sebutkan versi aplikasi dan nama perangkat seperti pada kartu di atas.')
     } finally {
       setBusy(false)
     }

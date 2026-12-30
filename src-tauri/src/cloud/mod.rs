@@ -205,10 +205,6 @@ fn klasifikasi_net(e: &reqwest::Error, batas: Option<&str>) -> AppError {
     AppError::Network(format!("Cloud tidak terjangkau: {detail}"))
 }
 
-fn net(e: reqwest::Error) -> AppError {
-    klasifikasi_net(&e, None)
-}
-
 /// Padanan galat PostgREST: pesan & kode dari server diteruskan apa adanya.
 fn api_error(status: reqwest::StatusCode, body: &Value) -> AppError {
     let msg = body["message"]
@@ -677,12 +673,12 @@ impl Cloud {
             .bearer_auth(token)
             .send()
             .await
-            .map_err(net)?;
+            .map_err(|e| self.net_diag(e, None))?;
         let status = rs.status();
         if !status.is_success() {
             return Err(api_error(status, &Value::Null));
         }
-        Ok(rs.bytes().await.map_err(net)?.to_vec())
+        Ok(rs.bytes().await.map_err(|e| self.net_diag(e, None))?.to_vec())
     }
 
     /// Mengunggah foto ke bucket `<school_id>/...` (maksimal 1 MB, ditegakkan bucket).
@@ -704,9 +700,9 @@ impl Cloud {
             .body(bytes)
             .send()
             .await
-            .map_err(net)?;
+            .map_err(|e| self.net_diag(e, None))?;
         let status = rs.status();
-        let text = rs.text().await.map_err(net)?;
+        let text = rs.text().await.map_err(|e| self.net_diag(e, None))?;
         if status.is_success() {
             return Ok(());
         }

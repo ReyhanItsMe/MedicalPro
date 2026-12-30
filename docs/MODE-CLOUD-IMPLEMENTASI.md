@@ -100,7 +100,15 @@ Sudah jalan (1.16.0 – 1.17.0):
 5. **Waktu kirim memakai jam Server Pusat** (header `Date`), bukan jam perangkat, dan
    cursor tarik ikut memakai jam server. Jam HP yang mundur tidak lagi membuat
    perubahan terlewat di perangkat lain.
-6. **Penanda konflik** (`cloud_conflicts`, skema v8): bila perubahan lokal yang belum
+6. **Pemulihan data (restore) saat mode Cloud aktif** (1.18.0): Akun Pusat menandai
+   `RUNNING` di tabel `cloud_restores` (migrasi 017) sebelum berkas backup dipulihkan,
+   mengunggah seluruh baris hasil pemulihan lewat antrean, lalu menandai `DONE`.
+   Perangkat Client mengunci layar selama `RUNNING`, memuat ulang aplikasi setelah
+   selesai, dan menawarkan unduhan ulang data (Lanjut) atau Keluar. Foto tidak ikut
+   pada alur ini karena berkas backup hanya berisi data.
+7. **Popup sambungan terputus** (1.18.0): perangkat bermode Cloud mendapat
+   pemberitahuan otomatis saat internet hilang, dengan tombol Coba Lagi dan Keluar.
+8. **Penanda konflik** (`cloud_conflicts`, skema v8): bila perubahan lokal yang belum
    terkirim tertimpa versi perangkat lain, halaman Setelan menampilkan pemberitahuan
    berbahasa awam beserta nama datanya.
 

@@ -1,4 +1,5 @@
 import {
+  BatteryCharging,
   Camera,
   CloudDownload,
   DatabaseBackup,
@@ -30,6 +31,7 @@ import { AuditLogTimeline } from '@/components/organisms/AuditLogTimeline'
 import { EmergencyContactList } from '@/components/organisms/EmergencyContactList'
 import { CloudLicenseCard } from '@/components/organisms/CloudLicenseCard'
 import { UpdateBanner } from '@/components/organisms/UpdateBanner'
+import { BlockingOverlay } from '@/components/organisms/BlockingOverlay'
 import { CloudPairingCard } from '@/components/organisms/CloudPairingCard'
 import { CloudPhotoCard } from '@/components/organisms/CloudPhotoCard'
 import { CloudConflictCard } from '@/components/organisms/CloudConflictCard'
@@ -60,7 +62,7 @@ import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, Settings
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.17.0'
+const APP_VERSION = '1.18.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 
@@ -113,6 +115,11 @@ export function SettingsPage() {
   const [rules, setRules] = useState<SettingsMap | null>(boot?.settings ?? null)
   const [deviceName, setDeviceName] = useState(status?.device_name ?? '')
   const [busy, setBusy] = useState(false)
+  // Layar kunci selama pemulihan + unggah ulang ke Server Pusat (mode Cloud).
+  const [restore, setRestore] = useState<{ open: boolean; tahap: string; catatan?: string }>({
+    open: false,
+    tahap: '',
+  })
   // Periksa update manual (tombol di tab Perangkat). `app.update` memaksa
   // pengecekan ulang ke latest.json GitHub, bukan menunggu cache 12 jam.
   const checkUpdate = async () => {
@@ -316,14 +323,71 @@ export function SettingsPage() {
       danger: true,
     })
     if (!ok) return
+
+    // Mode Cloud aktif: pemulihan juga mengunggah data ke Server Pusat, dan
+    // perangkat Client perlu tahu bahwa data sedang diganti.
+    const viaCloud = !!status?.cloud_enabled && status.cloud_state === 'ACTIVE'
+    if (viaCloud) {
+      const lanjut = await ask({
+        title: 'Unggah hasil pemulihan ke Server Pusat?',
+        text:
+          'Setelah dipulihkan, seluruh data hasil backup akan diunggah otomatis ke Server Pusat, ' +
+          'dan perangkat Client perlu mengunduh ulang. Proses ini tidak bisa dibatalkan di tengah jalan.',
+        action: 'Konfirmasi',
+      })
+      if (!lanjut) return
+    }
+
     setBusy(true)
+    let mulaiCloud = false
     try {
-      const done = await restoreBackup()
-      if (done) {
-        toast('success', 'Backup berhasil dipulihkan')
-        await useApp.getState().refresh()
+      if (viaCloud) {
+        setRestore({ open: true, tahap: 'Menandai pemulihan di Server Pusat…' })
+        await call('cloud.restore_begin')
+        mulaiCloud = true
       }
+      setRestore({ open: true, tahap: 'Memulihkan data dari berkas cadangan…' })
+      const done = await restoreBackup()
+      if (!done) {
+        if (mulaiCloud) await call('cloud.restore_end', { status: 'CANCELLED' }).catch(() => undefined)
+        setRestore({ open: false, tahap: '' })
+        return
+      }
+      if (mulaiCloud) {
+        setRestore({ open: true, tahap: 'Mengunggah data ke Server Pusat…' })
+        // Dikirim bertahap supaya layar kunci bisa menampilkan kemajuan dan satu
+        // permintaan tidak berjalan terlalu lama.
+        let hasil = { sent: 0, pending: 0 }
+        for (let i = 0; i < 80; i++) {
+          hasil = await call<{ sent: number; pending: number }>('cloud.restore_push')
+          if (hasil.pending === 0 || hasil.sent === 0) break
+          setRestore({
+            open: true,
+            tahap: `Mengunggah data ke Server Pusat… (${hasil.pending} data tersisa)`,
+          })
+        }
+        // Sisa antrean (mis. sinyal jelek) tetap dikirim otomatis setelah ini.
+        if (hasil.pending > 0) {
+          toast('warning', 'Sebagian data masih menunggu', `${hasil.pending} data akan dikirim otomatis saat sambungan stabil.`)
+        }
+        await call('cloud.restore_end', { status: 'DONE' })
+        setRestore({ open: true, tahap: 'Menyiapkan aplikasi…', catatan: 'Aplikasi akan dimulai ulang otomatis.' })
+        setTimeout(() => window.location.reload(), 1200)
+        return
+      }
+      if (status?.cloud_enabled && status.cloud_state !== 'ACTIVE') {
+        toast(
+          'warning',
+          'Backup berhasil dipulihkan',
+          'Data di Server Pusat belum diperbarui karena langganan Cloud tidak aktif. Perpanjang lisensi lalu tekan Sinkronkan Sekarang.',
+        )
+      } else {
+        toast('success', 'Backup berhasil dipulihkan')
+      }
+      await useApp.getState().refresh()
     } catch (e) {
+      if (mulaiCloud) await call('cloud.restore_end', { status: 'CANCELLED' }).catch(() => undefined)
+      setRestore({ open: false, tahap: '' })
       toast('error', errorMessage(e))
     } finally {
       setBusy(false)
@@ -477,7 +541,7 @@ export function SettingsPage() {
                     value={licenseKey}
                     onChange={setLicenseKey}
                     mono
-                    className="flex-1"
+                    className="min-w-0 flex-1"
                   />
                   <div className="flex gap-2">
                     <Button variant="primary" loading={busy} onClick={() => void activateLicense()}>
@@ -546,7 +610,7 @@ export function SettingsPage() {
                 placeholder="Contoh: X RPL 3"
                 value={newClass}
                 onChange={setNewClass}
-                className="flex-1"
+                className="min-w-0 flex-1"
               />
               <Button variant="primary" icon={Plus} onClick={() => void addClass()}>
                 Tambah
@@ -678,7 +742,7 @@ export function SettingsPage() {
           <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
             <h2 className="text-h2">Identitas Perangkat Ini</h2>
             <div className="flex gap-2">
-              <CustomInput value={deviceName} onChange={setDeviceName} className="flex-1" />
+              <CustomInput value={deviceName} onChange={setDeviceName} className="min-w-0 flex-1" />
               <Button
                 variant="secondary"
                 onClick={() =>
@@ -859,6 +923,14 @@ export function SettingsPage() {
         </div>
       )}
 
+      <BlockingOverlay
+        open={restore.open}
+        title="Memulihkan data sekolah"
+        note="Seluruh interaksi dikunci sampai pemulihan dan unggah data selesai."
+        steps={restore.tahap ? [restore.tahap] : undefined}
+      />
+      {restore.catatan && <span className="sr-only">{restore.catatan}</span>}
+
       {sec === 'device' && (
         <div className="grid gap-5">
           <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
@@ -889,6 +961,41 @@ export function SettingsPage() {
             {!isAndroid && (
               <AlertBanner tone="info" icon={Info} title="Hanya di Android">
                 Di desktop, pemindaian memakai webcam lewat izin browser dan tidak perlu diatur di sini.
+              </AlertBanner>
+            )}
+          </section>
+
+          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <div className="flex items-start gap-3">
+              <BatteryCharging size={22} className="mt-0.5 shrink-0 text-pmi-600" />
+              <div>
+                <h2 className="text-h2">Berjalan di Latar Belakang &amp; Baterai</h2>
+                <p className="text-caption text-text-secondary">
+                  Bila perangkat ini dipakai sebagai Akun Pusat (Host) lokal, sistem Android bisa menghentikan
+                  sambungan saat layar mati atau aplikasi lama tidak dibuka. Izinkan aplikasi berjalan di latar
+                  belakang dan atur penggunaan baterainya ke <strong className="font-semibold">Tidak dibatasi</strong>{' '}
+                  agar Server Akun Pusat tetap hidup.
+                </p>
+              </div>
+            </div>
+
+            <ol className="grid gap-1.5 rounded-md bg-bg-subtle px-4 py-3 text-caption text-text-secondary">
+              <li>1. Tekan tombol <strong className="font-semibold text-text-primary">Buka Pengaturan Aplikasi</strong> di bawah.</li>
+              <li>2. Pilih <strong className="font-semibold text-text-primary">Baterai</strong> (atau "Baterai dan pengoptimalan").</li>
+              <li>3. Pilih <strong className="font-semibold text-text-primary">Tidak dibatasi</strong> / "Tanpa pengoptimalan".</li>
+              <li>4. Bila ada pilihan <strong className="font-semibold text-text-primary">Izinkan aktivitas di latar belakang</strong>, nyalakan juga.</li>
+            </ol>
+
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" icon={BatteryCharging} onClick={() => void openSystemSettings()} disabled={!isAndroid}>
+                Buka Pengaturan Aplikasi
+              </Button>
+            </div>
+
+            {!isAndroid && (
+              <AlertBanner tone="info" icon={Info} title="Khusus HP Android">
+                Pengaturan baterai ini hanya ada di HP Android. Di komputer, aplikasi berjalan sebagai program biasa
+                sehingga tidak perlu pengaturan tambahan.
               </AlertBanner>
             )}
           </section>

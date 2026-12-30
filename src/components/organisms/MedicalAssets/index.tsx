@@ -187,7 +187,7 @@ export function MedicalAssets() {
                         value={editing.text}
                         onChange={(v) => setEditing({ ...editing, text: v })}
                         placeholder="Contoh: 2000 atau 1,6"
-                        className="flex-1"
+                        className="min-w-0 flex-1"
                       />
                       <Button size="sm" variant="primary" icon={Check} label="Simpan jumlah" onClick={() => void saveTyped()} />
                       <Button size="sm" variant="ghost" label="Batal" onClick={() => setEditing(null)}>

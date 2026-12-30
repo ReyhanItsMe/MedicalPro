@@ -576,7 +576,7 @@ export function PatientsPage() {
                 value={patientModal.qr_code ?? ''}
                 onChange={(v) => setPatientModal((p) => ({ ...p, qr_code: v }))}
                 mono
-                className="flex-1"
+                className="min-w-0 flex-1"
               />
               <Button variant="secondary" icon={QrCode} onClick={() => void scanIntoForm()}>
                 Scan

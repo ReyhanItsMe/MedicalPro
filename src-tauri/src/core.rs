@@ -98,6 +98,9 @@ pub struct Core {
     syncing: Mutex<bool>,
     /// Galat sinkronisasi terakhir (agar notifikasi tidak berulang tiap menit).
     sync_seen: Mutex<String>,
+    /// Status pemulihan data di sekolah (NONE/RUNNING/DONE/CANCELLED) yang
+    /// terakhir diketahui perangkat ini.
+    restore_state: Mutex<String>,
     /// Keadaan unduhan foto dari Server Pusat.
     photo_job: Mutex<PhotoJob>,
     /// Cache daftar foto Cloud (2 menit) agar kartu Setelan tidak memanggil server
@@ -152,6 +155,7 @@ impl Core {
             cloud_seen: Mutex::new(String::new()),
             syncing: Mutex::new(false),
             sync_seen: Mutex::new(String::new()),
+            restore_state: Mutex::new(String::new()),
             photo_job: Mutex::new(PhotoJob::default()),
             photo_cloud: Mutex::new(None),
             verifying_key,
@@ -535,6 +539,18 @@ impl Core {
                     .unwrap_or_else(|_| json!({ "count": 0, "items": [] }));
                 return Ok(v);
             }
+            // ---- Pemulihan data (backup) saat mode Cloud aktif ----
+            "cloud.restore_begin" => return self.cloud_restore_begin().await,
+            "cloud.restore_push" => return self.cloud_restore_push().await,
+            "cloud.restore_end" => return self.cloud_restore_end(a).await,
+            "cloud.restore_state" => return self.cloud_restore_state().await,
+            "cloud.restore_clear" => {
+                let _ = self.with_db(|c| {
+                    c.execute("DELETE FROM app_settings WHERE key = 'cloud_restore_pending'", [])?;
+                    Ok(())
+                });
+                return Ok(json!({ "cleared": true }));
+            }
             "cloud.conflicts_clear" => {
                 let n = self.with_db(|c| sync::clear_conflicts(c)).unwrap_or(0);
                 self.emit(json!({ "type": "status" }));
@@ -580,6 +596,13 @@ impl Core {
     async fn run_cloud_client(self: Arc<Self>, cmd: String, a: Value, request_id: Option<String>) -> AppResult<Value> {
         // Membaca tidak butuh sesi Cloud: cermin lokal tetap bisa dibuka offline.
         if !commands::is_read(&cmd) {
+            // Saat Akun Pusat memulihkan data, isi Cloud belum final: Client
+            // menunggu dulu supaya tidak ada data yang masuk ke tengah proses.
+            if lock(&self.restore_state).as_str() == "RUNNING" {
+                return biz(
+                    "Akun Pusat sedang memulihkan data. Mohon tunggu sampai selesai sebelum menambah data.",
+                );
+            }
             if !self.cloud.signed_in() {
                 return biz("Sesi Cloud berakhir. Sambungkan internet lalu buka ulang aplikasi untuk memuat sesi baru.");
             }
@@ -613,7 +636,14 @@ impl Core {
         let lic = self.license_status();
         let (cloud_state, cloud_days) = self.cloud.local_state();
         let antrean = self.with_db(|c| Ok(sync::stats(c))).unwrap_or((0, 0));
+        // Sisa pemulihan yang belum diunduh ulang perangkat ini (khusus Client).
+        let restore_pending =
+            self.with_db(|c| settings::get(c, "cloud_restore_pending")).unwrap_or_default();
+        let restore_pending =
+            if restore_pending.trim().is_empty() { Value::Null } else { Value::String(restore_pending) };
         json!({
+            "cloud_restore_pending": restore_pending,
+            "restore_running": lock(&self.restore_state).as_str() == "RUNNING",
             "mode": d.mode,
             "cloud_enabled": d.cloud,
             "cloud_state": cloud_state,
@@ -1037,9 +1067,18 @@ impl Core {
     /// `sync::MAX_ATTEMPTS`), ditolak server (4xx/RLS) → `mark_failed` permanen
     /// sehingga tidak pernah diambil ulang oleh `take()`.
     async fn flush_sync(self: &Arc<Self>) -> AppResult<usize> {
+        self.flush_sync_batch(usize::MAX).await
+    }
+
+    /// `flush_sync` dengan batas jumlah putaran. Dipakai jalur yang ditunggu
+    /// pengguna (pemulihan data): satu panggilan tidak boleh berjalan lebih lama
+    /// daripada jaring pengaman IPC, jadi sisanya dilanjutkan panggilan berikutnya.
+    async fn flush_sync_batch(self: &Arc<Self>, maks_putaran: usize) -> AppResult<usize> {
         let Some(school) = self.cloud.school_id() else { return Ok(0) };
         let mut sent = 0usize;
-        loop {
+        let mut putaran = 0usize;
+        while putaran < maks_putaran {
+            putaran += 1;
             let batch = self.with_db(|c| sync::take(c, 200))?;
             if batch.is_empty() {
                 break;
@@ -1245,10 +1284,12 @@ impl Core {
         let dir = self.photos();
         let (lokal_n, lokal_bytes) = self.foto_lokal();
         let job = lock(&self.photo_job).clone();
-        let state = if job.running {
-            "running"
-        } else if job.paused {
+        // Dijeda dibaca lebih dulu: saat unduhan sedang berjalan lalu pengguna
+        // menekan Jeda, tombol Lanjutkan harus langsung aktif.
+        let state = if job.paused {
             "paused"
+        } else if job.running {
+            "running"
         } else {
             "idle"
         };
@@ -1433,6 +1474,11 @@ impl Core {
             }
             let sukses = match self.cloud.storage_get(&format!("{school}/{name}")).await {
                 Ok(bytes) if !bytes.is_empty() && bytes.len() <= 1_000_000 => {
+                    // Selama menunggu jawaban server pengguna bisa menekan Hapus:
+                    // jangan menulis apa pun kalau unduhan sudah dibatalkan.
+                    if !lock(&self.photo_job).running {
+                        return;
+                    }
                     // Ditulis ke `.part` lalu diganti nama: unduhan yang terputus
                     // tidak meninggalkan foto rusak yang tampil di aplikasi.
                     let sementara = dir.join(format!("{name}.part"));
@@ -1533,6 +1579,106 @@ impl Core {
         let pulled = self.pull_cloud(true).await?;
         self.emit(json!({ "type": "changed", "table": "cloud" }));
         Ok(json!({ "pulled": pulled }))
+    }
+
+    // ---- Pemulihan data (restore) saat mode Cloud aktif -------------------
+
+    /// Menandai di Server Pusat bahwa Akun Pusat **sedang** memulihkan data.
+    ///
+    /// Dipanggil sebelum berkas backup dipulihkan supaya perangkat Client tahu
+    /// harus menunggu, bukan menarik data setengah jadi.
+    async fn cloud_restore_begin(self: &Arc<Self>) -> AppResult<Value> {
+        if lock(&self.device).mode != Mode::Host {
+            return biz("Pemulihan data ke Server Pusat hanya dilakukan dari perangkat Akun Pusat");
+        }
+        if !self.cloud.signed_in() {
+            return biz("Sambungkan perangkat ke akun Cloud terlebih dahulu");
+        }
+        let device = lock(&self.device).device_name.clone();
+        let v = self.cloud.rpc("cloud_restore_mulai", json!({ "p_device": device })).await?;
+        *lock(&self.restore_state) = "RUNNING".into();
+        self.emit(json!({ "type": "status" }));
+        Ok(v)
+    }
+
+    /// Mengirim seluruh isi database hasil pemulihan ke Server Pusat.
+    ///
+    /// Semua baris tabel cermin dimasukkan ke antrean sekali, lalu dikirim per
+    /// batch oleh `flush_sync`. Bila jaringan terputus di tengah jalan, sisanya
+    /// tetap di antrean dan dilanjutkan otomatis pada siklus berikutnya.
+    async fn cloud_restore_push(self: &Arc<Self>) -> AppResult<Value> {
+        if lock(&self.device).mode != Mode::Host {
+            return biz("Pemulihan data ke Server Pusat hanya dilakukan dari perangkat Akun Pusat");
+        }
+        if !self.cloud.signed_in() {
+            return biz("Sambungkan perangkat ke akun Cloud terlebih dahulu");
+        }
+        // Saat masa tenggang/berakhir, Server Pusat menolak tulisan. Mengirim
+        // sekarang hanya akan membuat antrean berstatus gagal permanen, jadi
+        // pemulihan ditutup tanpa unggah dan pengguna diminta memperpanjang.
+        let (state, _) = self.cloud.local_state();
+        if state != "ACTIVE" {
+            return biz(if state == "GRACE" {
+                "Langganan Cloud dalam masa tenggang: data hasil pemulihan belum bisa diunggah. Perpanjang lisensi lalu jalankan Sinkronkan Sekarang."
+            } else {
+                "Langganan Cloud sudah berakhir: data hasil pemulihan belum bisa diunggah. Perpanjang lisensi cloud terlebih dahulu."
+            });
+        }
+        let queued = self.with_db(|c| sync::enqueue_all(c))?;
+        // Maksimal 15 batch (200 baris per batch) per panggilan; pemanggil
+        // mengulang selama masih ada sisa, jadi layar kunci tetap bisa
+        // menampilkan kemajuan tanpa memutus koneksi IPC.
+        let sent = self.flush_sync_batch(15).await?;
+        let (pending, failed) = self.with_db(|c| Ok(sync::stats(c)))?;
+        self.emit(json!({ "type": "status" }));
+        Ok(json!({ "queued": queued, "sent": sent, "pending": pending, "failed": failed }))
+    }
+
+    /// Menutup status pemulihan di Server Pusat (`DONE` atau `CANCELLED`).
+    async fn cloud_restore_end(self: &Arc<Self>, a: Value) -> AppResult<Value> {
+        if lock(&self.device).mode != Mode::Host {
+            return biz("Hanya Akun Pusat yang boleh menutup status pemulihan");
+        }
+        let status = a.text("status").unwrap_or_else(|| "DONE".into()).to_uppercase();
+        let kirim = if status == "CANCELLED" { "CANCELLED" } else { "DONE" };
+        let v = self.cloud.rpc("cloud_restore_selesai", json!({ "p_status": kirim })).await?;
+        *lock(&self.restore_state) = kirim.into();
+        self.emit(json!({ "type": "status" }));
+        Ok(v)
+    }
+
+    /// Status pemulihan terbaru dari Server Pusat (dipakai perangkat Client).
+    ///
+    /// Bila pemulihan sudah selesai dan perangkat ini belum menindaklanjutinya,
+    /// `restart` bernilai true: aplikasi perlu dibuka ulang lalu menawarkan
+    /// unduhan ulang data. Saat offline, status terakhir yang diketahui dipakai
+    /// supaya layar tidak berubah-ubah tanpa alasan.
+    async fn cloud_restore_state(self: &Arc<Self>) -> AppResult<Value> {
+        if !self.cloud.signed_in() {
+            return Ok(json!({ "status": "NONE", "restart": false }));
+        }
+        let v = match self.cloud.rpc("cloud_restore_status", json!({})).await {
+            Ok(v) => v,
+            Err(e) if matches!(e, AppError::Network(_)) => {
+                json!({ "status": lock(&self.restore_state).clone() })
+            }
+            Err(e) => return Err(e),
+        };
+        let status = v["status"].as_str().unwrap_or("NONE").to_string();
+        let selesai = v["finished_at"].as_str().filter(|s| !s.trim().is_empty()).map(str::to_string);
+        *lock(&self.restore_state) = status.clone();
+        let mut mulai_ulang = false;
+        if status == "DONE" {
+            if let Some(waktu) = selesai {
+                let dilihat = self.with_db(|c| settings::get(c, "cloud_restore_seen")).unwrap_or_default();
+                if dilihat != waktu {
+                    let _ = self.with_db(|c| settings::put(c, "cloud_restore_seen", &waktu));
+                    let _ = self.with_db(|c| settings::put(c, "cloud_restore_pending", &waktu));
+                    mulai_ulang = true;
+                }
+            }
+        }
+        Ok(json!({ "status": status, "finished_at": selesai, "restart": mulai_ulang }))
     }
 
     /// Backup Cloud ke Lokal: tarik semua data sekolah dari Supabase, terapkan ke

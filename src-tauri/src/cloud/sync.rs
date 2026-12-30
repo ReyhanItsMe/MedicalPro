@@ -198,6 +198,37 @@ pub fn row_payload(c: &Connection, table: &str, id: i64) -> Option<Value> {
     db::row(c, &format!("SELECT * FROM {table} WHERE id = ?1"), [id]).ok().flatten()
 }
 
+/// Memasukkan **semua** baris tabel cermin ke antrean kirim sekali jalan.
+///
+/// Dipakai setelah pemulihan backup: isi database lokal berubah total, jadi Server
+/// Pusat harus menerima salinan barunya. Baris yang sudah punya antrean `PENDING`
+/// dilewati supaya tidak menumpuk saat tombol dipakai berulang.
+pub fn enqueue_all(c: &Connection) -> AppResult<usize> {
+    let mut n = 0usize;
+    for &table in TABLES {
+        if !mirrored(table) {
+            continue;
+        }
+        let ids = db::rows(c, &format!("SELECT id FROM {table}"), [])?;
+        for row in ids {
+            let Some(id) = row["id"].as_i64() else { continue };
+            let sudah = db::int(
+                c,
+                "SELECT COUNT(*) FROM sync_queue WHERE table_name = ?1 AND local_id = ?2 AND status = 'PENDING'",
+                params![table, id],
+            )
+            .unwrap_or(0)
+                > 0;
+            if sudah {
+                continue;
+            }
+            enqueue(c, table, id, &new_request_id())?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 /// Jumlah baris yang benar-benar menunggu dikirim (dipakai header
 /// "menunggu sinkronisasi"). Baris `FAILED` **tidak** dihitung: baris itu tidak
 /// akan dicoba lagi sampai pengguna memintanya, jadi bukan antrean aktif.
@@ -851,6 +882,18 @@ mod tests {
         let baru = json!({ "id": uuid, "school_id": "s", "name": "Y", "updated_at": "2026-12-29T09:00:00Z" });
         apply_rows(&mut c, "classes", &[baru]).unwrap();
         assert_eq!(conflict_count(&c), 0);
+    }
+
+    #[test]
+    fn pemulihan_mengantrekan_semua_baris_tanpa_menumpuk() {
+        let c = uji();
+        c.execute("INSERT INTO classes(name) VALUES ('X IPA 1'), ('X IPA 2')", []).unwrap();
+        c.execute("INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, '2026-12-29 08:00:00')", []).unwrap();
+
+        assert_eq!(enqueue_all(&c).unwrap(), 3);
+        // Baris yang sudah menunggu tidak dimasukkan dua kali.
+        assert_eq!(enqueue_all(&c).unwrap(), 0);
+        assert_eq!(pending(&c), 3);
     }
 
     #[test]

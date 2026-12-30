@@ -382,8 +382,7 @@ export function QrScannerOverlay() {
                   value={manual}
                   onChange={setManual}
                   mono
-                  className="flex-1"
-                  autoFocus
+                  className="min-w-0 flex-1"
                 />
                 <Button type="submit" variant="primary">
                   Gunakan

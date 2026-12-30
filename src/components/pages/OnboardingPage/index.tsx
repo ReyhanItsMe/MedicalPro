@@ -353,7 +353,7 @@ export function OnboardingPage() {
           >
             {backHeader('Masuk Akun Pusat', status?.local_account?.school_name ?? 'Gunakan akun lokal perangkat ini.')}
             <CustomInput label="Username Akun" value={loginUser} onChange={setLoginUser} mono required />
-            <CustomInput label="Password" type="password" value={loginPw} onChange={setLoginPw} required autoFocus />
+            <CustomInput label="Password" type="password" value={loginPw} onChange={setLoginPw} required />
             {error && <p className="rounded-md bg-danger-soft px-3 py-2 text-caption font-semibold text-danger">{error}</p>}
             <Button type="submit" variant="primary" loading={busy} className="w-full">
               Masuk sebagai Host
@@ -424,7 +424,7 @@ export function OnboardingPage() {
                       value={licenseKey}
                       onChange={setLicenseKey}
                       mono
-                      className="flex-1"
+                      className="min-w-0 flex-1"
                     />
                     <div className="flex gap-2">
                       <Button

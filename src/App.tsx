@@ -7,6 +7,8 @@ import { SplashScreen } from '@/components/organisms/SplashScreen'
 import { ConfirmDialog } from '@/components/organisms/ConfirmDialog'
 import { CustomToast } from '@/components/organisms/CustomToast'
 import { CalendarSheet } from '@/components/organisms/CalendarSheet'
+import { CloudRestoreGate } from '@/components/organisms/CloudRestoreGate'
+import { OfflineGate } from '@/components/organisms/OfflineGate'
 import { NetworkPanel } from '@/components/organisms/NetworkPanel'
 import { QrScannerOverlay } from '@/components/organisms/QrScannerOverlay'
 import { TreatmentForm } from '@/components/organisms/TreatmentForm'
@@ -200,6 +202,9 @@ export function App() {
       <NetworkPanel />
       <QrScannerOverlay />
       <CalendarSheet />
+      {/* Dua penjaga berikut bekerja di level aplikasi agar berlaku di semua halaman. */}
+      <CloudRestoreGate />
+      <OfflineGate />
       <ConfirmDialog />
       <CustomToast />
     </ReducedMotion>

@@ -223,7 +223,19 @@ export function PhotoEditor({ src, onCancel, onDone }: Props) {
           onPointerMove={move}
           onPointerUp={() => setDrag(null)}
           onPointerCancel={() => setDrag(null)}
-          className="relative mx-auto w-fit max-w-full touch-none select-none"
+          /* Sentuhan/geseran di area foto **tidak** boleh menggulir halaman atau
+             popup di belakangnya. `touch-action: none` mematikan gulir bawaan
+             peramban untuk area ini, `onPointerDown` menahan gejolak ke atas
+             (stopPropagation) dan mencegah aksi bawaan (preventDefault). Gulir
+             tetap berjalan normal bila pengguna menggeser di luar area foto. */
+          onPointerDown={(e) => {
+            e.stopPropagation()
+            e.preventDefault()
+          }}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+          style={{ touchAction: 'none' }}
+          className="relative mx-auto w-fit max-w-full touch-none select-none overscroll-contain"
         >
           {/* Gambar saja yang dipotong tepinya; pembungkus luar sengaja tanpa
               `overflow-hidden` agar handle pojok tetap terlihat utuh. */}

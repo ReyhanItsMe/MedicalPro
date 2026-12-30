@@ -75,6 +75,10 @@ export interface AppStatus {
   /** Baris antrean yang menyerah setelah beberapa percobaan (perlu kirim ulang). */
   sync_failed?: number
   cloud?: CloudInfo
+  /** Ada pemulihan data dari Akun Pusat yang belum diunduh ulang perangkat ini. */
+  cloud_restore_pending?: string | null
+  /** Akun Pusat sedang memulihkan data (perangkat ini menunggu). */
+  restore_running?: boolean
   device_name: string
   local_account: { school_name: string; username: string } | null
   server: { running: boolean; port: number | null; ips: string[] }
