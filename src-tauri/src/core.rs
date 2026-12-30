@@ -1669,11 +1669,11 @@ impl Core {
         *lock(&self.restore_state) = status.clone();
         let mut mulai_ulang = false;
         if status == "DONE" {
-            if let Some(waktu) = selesai {
+            if let Some(waktu) = selesai.as_deref() {
                 let dilihat = self.with_db(|c| settings::get(c, "cloud_restore_seen")).unwrap_or_default();
                 if dilihat != waktu {
-                    let _ = self.with_db(|c| settings::put(c, "cloud_restore_seen", &waktu));
-                    let _ = self.with_db(|c| settings::put(c, "cloud_restore_pending", &waktu));
+                    let _ = self.with_db(|c| settings::put(c, "cloud_restore_seen", waktu));
+                    let _ = self.with_db(|c| settings::put(c, "cloud_restore_pending", waktu));
                     mulai_ulang = true;
                 }
             }
