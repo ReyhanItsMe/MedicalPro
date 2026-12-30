@@ -57,14 +57,29 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
         }
     };
     // Hari libur juga menonaktifkan presensi jaga pada tanggal tersebut.
+    // Cermin duty_holidays (v9) ikut dikawal: catat hapus lama dulu, tulis baru,
+    // lalu antrekan — kalau tidak, libur hanya berubah di perangkat ini.
+    let hid_lama: Option<i64> = c.query_row("SELECT id FROM duty_holidays WHERE date = ?1", [&date], |r| r.get(0)).ok();
+    if let Some(hid) = hid_lama {
+        let _ = crate::cloud::sync::enqueue_delete(c, "duty_holidays", hid, &crate::cloud::sync::new_request_id());
+    }
     c.execute("DELETE FROM duty_holidays WHERE date = ?1", [&date])?;
     if kind == "HOLIDAY" {
-        c.execute("INSERT OR REPLACE INTO duty_holidays(date, note) VALUES (?1, ?2)", params![date, title])?;
+        c.execute(
+            "INSERT INTO duty_holidays(date, note) VALUES (?1, ?2) ON CONFLICT(date) DO UPDATE SET note = excluded.note",
+            params![date, title],
+        )?;
     } else {
         let still = rows(c, "SELECT id FROM calendar_events WHERE date = ?1 AND kind = 'HOLIDAY' AND id <> ?2", params![date, id])?;
         if !still.is_empty() {
-            c.execute("INSERT OR REPLACE INTO duty_holidays(date, note) VALUES (?1, ?2)", params![date, title])?;
+            c.execute(
+                "INSERT INTO duty_holidays(date, note) VALUES (?1, ?2) ON CONFLICT(date) DO UPDATE SET note = excluded.note",
+                params![date, title],
+            )?;
         }
+    }
+    if let Some(hid) = c.query_row("SELECT id FROM duty_holidays WHERE date = ?1", [&date], |r| r.get(0)).ok() {
+        let _ = crate::cloud::sync::enqueue(c, "duty_holidays", hid, &crate::cloud::sync::new_request_id());
     }
     Done::ok(json!({ "id": id }), "calendar_events", Some(id), format!("Menyimpan agenda {title}"))
 }
@@ -79,11 +94,19 @@ pub fn toggle(c: &Connection, a: &Value) -> AppResult<Done> {
 pub fn delete(c: &Connection, a: &Value) -> AppResult<Done> {
     let id = a.need_int("id", "Agenda")?;
     let ev = need_row(c, "SELECT date, title, kind FROM calendar_events WHERE id = ?1", [id], "Agenda")?;
+    // Hapus keras kini dicatat ke antrean SEBELUM barisnya hilang (payload membawa
+    // UUID Cloud); sebelumnya baris Cloud tidak pernah ikut terhapus dan agenda
+    // yang dihapus "bangkit kembali" saat tarikan berikutnya.
+    let _ = crate::cloud::sync::enqueue_delete(c, "calendar_events", id, &crate::cloud::sync::new_request_id());
     c.execute("DELETE FROM calendar_events WHERE id = ?1", [id])?;
     if ev["kind"] == "HOLIDAY" {
         let date = ev["date"].as_str().unwrap_or("");
         let left = rows(c, "SELECT id FROM calendar_events WHERE date = ?1 AND kind = 'HOLIDAY'", [date])?;
         if left.is_empty() {
+            let hid: Option<i64> = c.query_row("SELECT id FROM duty_holidays WHERE date = ?1", [date], |r| r.get(0)).ok();
+            if let Some(hid) = hid {
+                let _ = crate::cloud::sync::enqueue_delete(c, "duty_holidays", hid, &crate::cloud::sync::new_request_id());
+            }
             c.execute("DELETE FROM duty_holidays WHERE date = ?1", [date])?;
         }
     }

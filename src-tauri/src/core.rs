@@ -658,6 +658,11 @@ impl Core {
             "server": { "running": port.is_some(), "port": port, "ips": if port.is_some() { local_ips() } else { vec![] } },
             "remote": d.remote.map(|r| json!({ "ip": r.ip, "port": r.port, "username": r.username, "school_name": r.school_name })),
             "connected": self.client.is_connected(),
+            // Jumlah perangkat LAN yang sesinya masih hidup: dipakai pill status
+            // untuk membedakan "Host Tunggal" dan "LAN aktif".
+            "lan_clients": self
+                .with_db(|c| crate::db::int(c, "SELECT COUNT(*) FROM connected_sessions WHERE is_revoked = 0", []))
+                .unwrap_or(0),
             "queue_count": self.client.queue_count(),
             "license": lic,
         })
@@ -958,10 +963,27 @@ impl Core {
                     // Jangan sampai kegagalan tarik ikut menahan pengiriman antrean.
                     Err(e) => gagal = Some(e),
                 }
+                // Baris antrean yang dulu gagal (mis. konflik unik) dibaca ulang
+                // dengan payload segar: tarikan tadi mungkin mengadopsi baris lawan,
+                // sehingga kirim ulang sekarang bisa berhasil tanpa tombol manual.
+                let pulih = self.with_db(|c| sync::requeue_failed(c)).unwrap_or(0);
+                if pulih > 0 {
+                    menarik += pulih;
+                    n += pulih;
+                }
             }
-            n += self.flush_sync().await?;
+            let terkirim = self.flush_sync().await?;
+            n += terkirim;
             if pull {
                 n += self.sync_photos().await?;
+            }
+            // Baru saja mengirim data? Tarik segera supaya perubahan perangkat lain
+            // sampai cepat, bukan menunggu siklus tarik 5 menit berikutnya.
+            if !pull && terkirim > 0 {
+                if let Ok(k) = self.pull_cloud(false).await {
+                    n += k;
+                    menarik += k;
+                }
             }
             // Ada data baru dari Server Pusat → fotonya ikut diunduh otomatis
             // (hemat kuota: berkas yang sudah ada tidak diminta ulang).
@@ -1100,10 +1122,18 @@ impl Core {
                     if hapus.is_empty() {
                         continue;
                     }
+                    // UUID Cloud diambil dari payload `enqueue_delete` bila ada
+                    // (baris lokal sudah dihapus, `cloud_id_of` tidak bisa dipakai);
+                    // kalau tidak, dicari dari baris lokal yang masih ada.
                     let ids: Vec<String> = hapus
                         .iter()
-                        .filter_map(|i| i.local_id)
-                        .filter_map(|lid| self.with_db(|c| Ok(sync::cloud_id_of(c, &table, lid))).ok().flatten())
+                        .filter_map(|i| {
+                            if let Some(cid) = i.payload.as_ref().and_then(|p| p["cloud_id"].as_str()) {
+                                return Some(cid.to_string());
+                            }
+                            i.local_id
+                                .and_then(|lid| self.with_db(|c| Ok(sync::cloud_id_of(c, &table, lid))).ok().flatten())
+                        })
                         .collect();
                     if ids.is_empty() {
                         for item in &hapus {
@@ -1145,7 +1175,7 @@ impl Core {
                     // Baris baru mendapat UUID Cloud di sini (sekali, lalu dipakai ulang).
                     let cid = item
                         .local_id
-                        .map(|lid| self.with_db(|c| sync::ensure_cloud_id(c, &table, lid)).ok().flatten());
+                        .map(|lid| self.with_db(|c| sync::ensure_cloud_id(c, &table, lid, &school)).ok().flatten());
                     let cid = match cid {
                         Some(Some(id)) => id,
                         _ => {

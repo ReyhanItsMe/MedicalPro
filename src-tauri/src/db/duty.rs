@@ -106,7 +106,14 @@ fn is_holiday(c: &Connection, d: &str) -> AppResult<bool> {
 /// Mengembalikan jumlah absen baru.
 pub fn evaluate(c: &Connection, at: NaiveDateTime) -> AppResult<usize> {
     let today = at.date();
-    c.execute("INSERT OR IGNORE INTO duty_active_days(date) VALUES (?1)", [today.to_string()])?;
+    let hari_baru = c.execute("INSERT OR IGNORE INTO duty_active_days(date) VALUES (?1)", [today.to_string()])?;
+    // Tabel ini kini cermin Cloud (v9). Timer latar belakang tidak lewat dispatcher
+    // `Done`, jadi baris hari aktif yang baru diantrekan manual di sini.
+    if hari_baru > 0 {
+        if let Ok(aid) = c.query_row("SELECT id FROM duty_active_days WHERE date = ?1", [today.to_string()], |r| r.get::<_, i64>(0)) {
+            let _ = crate::cloud::sync::enqueue(c, "duty_active_days", aid, &crate::cloud::sync::new_request_id());
+        }
+    }
     let limit = settings::get_int(c, "absent_after_minutes")?;
     let since = (today - Duration::days(14)).to_string();
     let days = rows(
@@ -361,13 +368,26 @@ pub fn holiday(c: &Connection, a: &Value) -> AppResult<Done> {
     let d = parse_date(&a.need_text("date", "Tanggal")?)?;
     let ds = d.to_string();
     if a.flag("on") {
-        c.execute("INSERT OR REPLACE INTO duty_holidays(date, note) VALUES (?1,?2)", params![ds, a.text("note")])?;
+        // ON CONFLICT (bukan REPLACE) supaya rowid + cloud_id baris lama tidak hilang
+        // (REPLACE menghapus baris lama; cermin Cloud jadi duplikat).
+        c.execute(
+            "INSERT INTO duty_holidays(date, note) VALUES (?1,?2) ON CONFLICT(date) DO UPDATE SET note = excluded.note",
+            params![ds, a.text("note")],
+        )?;
+        let hid: i64 = c.query_row("SELECT id FROM duty_holidays WHERE date = ?1", [&ds], |r| r.get(0))?;
+        let _ = crate::cloud::sync::enqueue(c, "duty_holidays", hid, &crate::cloud::sync::new_request_id());
         let hit = rows(c, "SELECT volunteer_id FROM duty_attendances WHERE date=?1 AND is_auto=1", [&ds])?;
         c.execute("DELETE FROM duty_attendances WHERE date=?1 AND is_auto=1", [&ds])?;
         for h in hit {
             recompute(c, h["volunteer_id"].as_i64().unwrap_or(0), d)?;
         }
     } else {
+        // Catat hapus SEBELUM menghapus: UUID Cloud ikut disimpan di payload antrean
+        // (setelah baris hilang, `cloud_id_of` tidak bisa menemukannya lagi).
+        let hid: Option<i64> = c.query_row("SELECT id FROM duty_holidays WHERE date = ?1", [&ds], |r| r.get(0)).ok();
+        if let Some(hid) = hid {
+            let _ = crate::cloud::sync::enqueue_delete(c, "duty_holidays", hid, &crate::cloud::sync::new_request_id());
+        }
         c.execute("DELETE FROM duty_holidays WHERE date=?1", [&ds])?;
     }
     Done::ok(json!(null), "duty_holidays", None, format!("{} libur jaga {ds}", if a.flag("on") { "Menandai" } else { "Membatalkan" }))

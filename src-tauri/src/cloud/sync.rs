@@ -52,7 +52,10 @@ pub const RELASI: &[(&str, &str, &str)] = &[
     ("treatment_items", "item_id", "inventory_items"),
     ("duty_schedules", "volunteer_id", "volunteers"),
     ("duty_attendances", "volunteer_id", "volunteers"),
-    ("duty_attendances", "swap_with_id", "duty_attendances"),
+    // `swap_with_id` adalah UUID **relawan pengganti** (FK Cloud & skema lokal
+    // sama-sama menunjuk `volunteers`), bukan baris kehadiran lain. Salah target
+    // membuat push presensi tukar-shift tertunda selamanya atau gagal FK di Cloud.
+    ("duty_attendances", "swap_with_id", "volunteers"),
     ("sanction_logs", "volunteer_id", "volunteers"),
     ("cash_transactions", "ref_rab_id", "rab_plans"),
     ("rab_items", "rab_id", "rab_plans"),
@@ -64,10 +67,29 @@ fn induk(table: &str, kolom: &str) -> Option<&'static str> {
     RELASI.iter().find(|(t, k, _)| *t == table && *k == kolom).map(|(_, _, induk)| *induk)
 }
 
-/// UUID baru untuk identitas baris Cloud (v4, tanpa crate tambahan).
+/// UUID baru untuk identitas baris Cloud (v4 via crate `uuid`; penyusunan manual
+/// dari token acak tidak lagi dipakai karena bergantung pada asumsi format token).
 pub fn new_cloud_id() -> String {
-    let b = random_token();
-    format!("{}-{}-4{}-a{}-{}", &b[0..8], &b[8..12], &b[13..16], &b[17..20], &b[20..32])
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// UUID v4-format **deterministik** dari sebuah seed (mis. `school_id|tabel|tanggal`).
+///
+/// Dipakai tabel berkunci alami (`duty_holidays`, `duty_active_days`) supaya dua
+/// perangkat menyimpulkan UUID yang **sama** untuk baris logis yang sama — upsert
+/// Cloud (unik per `(school_id, date)`) tidak pernah menduplikasi baris.
+fn deterministic_cloud_id(seed: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(seed.as_bytes());
+    let mut v = [0u8; 16];
+    v.copy_from_slice(&d[..16]);
+    // Patuhkan UUID v4: nibble versi pada grup ke-3, varian RFC 4122 pada grup ke-4.
+    v[6] = (v[6] & 0x0f) | 0x40;
+    v[8] = (v[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]
+    )
 }
 
 /// `cloud_id` milik satu baris lokal.
@@ -96,16 +118,32 @@ pub fn bind_cloud_id(c: &Connection, table: &str, local_id: i64, cloud_id: &str)
 
 /// Mengambil UUID Cloud untuk sebuah baris lokal; dibuat dan disimpan bila belum ada.
 ///
-/// Dibuat di sisi perangkat supaya push bisa idempoten: percobaan ulang memakai
-/// UUID yang sama, sehingga tidak pernah membuat baris ganda di Cloud.
-pub fn ensure_cloud_id(c: &Connection, table: &str, local_id: i64) -> AppResult<Option<String>> {
+/// Dibuat di sisi perangkat supaya push bisa idempoten: percobaan ulang memakai UUID
+/// yang sama, sehingga tidak pernah membuat baris ganda di Cloud. Untuk tabel
+/// berkunci alami (`duty_holidays`, `duty_active_days`) UUID **disimpulkan
+/// deterministik** dari `(school_id, tabel, tanggal)` agar dua perangkat menghasilkan
+/// UUID yang sama dan unik Cloud per tanggal tidak pernah ditabrakkan.
+pub fn ensure_cloud_id(c: &Connection, table: &str, local_id: i64, school_id: &str) -> AppResult<Option<String>> {
     if !mirrored(table) {
         return Ok(None);
     }
     if let Some(id) = cloud_id_of(c, table, local_id) {
         return Ok(Some(id));
     }
-    let id = new_cloud_id();
+    let id = if table == "duty_holidays" || table == "duty_active_days" {
+        let tanggal: Option<String> = db::row(c, &format!("SELECT date FROM {table} WHERE id = ?1"), [local_id])
+            .ok()
+            .flatten()
+            .and_then(|v| v["date"].as_str().map(str::to_string))
+            .filter(|s| !s.is_empty());
+        match tanggal {
+            Some(t) => deterministic_cloud_id(&format!("{school_id}|{table}|{t}")),
+            // Tanggal tidak terbaca (kondisi tak wajar): fallback acak tetap aman.
+            None => new_cloud_id(),
+        }
+    } else {
+        new_cloud_id()
+    };
     bind_cloud_id(c, table, local_id, &id)?;
     Ok(Some(id))
 }
@@ -143,6 +181,10 @@ pub const TABLES: &[&str] = &[
     "calendar_events",
     "notifications",
     "audit_logs",
+    // Tabel status berkunci tanggal (UUID Cloud deterministik, lihat
+    // `ensure_cloud_id`); keduanya punya kolom `cloud_id` sejak migrasi v9.
+    "duty_holidays",
+    "duty_active_days",
 ];
 
 pub fn mirrored(table: &str) -> bool {
@@ -321,6 +363,56 @@ pub fn mark_failed(c: &Connection, id: i64, err: &str) -> AppResult<()> {
 /// Membuang antrean yang sudah terkirim agar database tidak menggelembung.
 pub fn prune(c: &Connection) -> AppResult<()> {
     c.execute("DELETE FROM sync_queue WHERE status='SENT'", [])?;
+    Ok(())
+}
+
+/// Menjadikan ulang baris `FAILED` yang datanya masih ada di SQLite.
+///
+/// Payload **dibaca ulang** dari baris lokal (termasuk `cloud_id` hasil adopsi
+/// tarikan terakhir), sehingga konflik unik lintas perangkat (kelas/QR sama,
+/// presensi ganda) bisa pulih sendiri setelah baris lawan ditarik dari Cloud —
+/// tanpa tombol "kirim ulang" manual. Maks 200 baris per panggilan; baris yang
+/// lokalnya sudah hilang dibiarkan `FAILED` (memang tidak bisa direkonstruksi).
+pub fn requeue_failed(c: &Connection) -> AppResult<usize> {
+    let gagal = db::rows(
+        c,
+        "SELECT id, table_name, local_id FROM sync_queue WHERE status='FAILED' AND op='UPSERT' ORDER BY id LIMIT 200",
+        [],
+    )?;
+    let mut n = 0usize;
+    for r in gagal {
+        let (qid, table, lid) = (
+            r["id"].as_i64().unwrap_or(0),
+            r["table_name"].as_str().unwrap_or(""),
+            r["local_id"].as_i64(),
+        );
+        let Some(lid) = lid else { continue };
+        if !mirrored(table) || row_payload(c, table, lid).is_none() {
+            continue;
+        }
+        mark_sent(c, qid)?;
+        enqueue(c, table, lid, &new_request_id())?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Mencatat **hapus keras** ke antrean. Dipanggil **sebelum** `DELETE`: UUID Cloud
+/// baris ikut disimpan di payload, karena begitu baris lokal hilang, `cloud_id_of`
+/// tidak bisa lagi menemukannya dan penghapusan tidak akan diteruskan ke Cloud.
+/// Baris yang belum pernah terkirim (tanpa `cloud_id`) tidak perlu dicatat.
+pub fn enqueue_delete(c: &Connection, table: &str, local_id: i64, request_id: &str) -> AppResult<()> {
+    if !mirrored(table) {
+        return Ok(());
+    }
+    let Some(cid) = cloud_id_of(c, table, local_id) else {
+        return Ok(());
+    };
+    c.execute(
+        "INSERT INTO sync_queue(request_id, table_name, local_id, op, payload, created_at)
+         VALUES (?1,?2,?3,'DELETE',?4,?5) ON CONFLICT(request_id) DO NOTHING",
+        params![request_id, table, local_id, serde_json::json!({ "cloud_id": cid }).to_string(), now_str()],
+    )?;
     Ok(())
 }
 
@@ -693,9 +785,12 @@ pub fn apply_rows(c: &mut Connection, table: &str, rows: &[Value]) -> AppResult<
 }
 
 /// Query PostgREST untuk menarik baris satu tabel sejak `since` (RFC3339).
+/// Nilai di-encode (`urlencoding`) agar karakter khusus tidak memecah filter.
 pub fn pull_query(table: &str, school_id: &str, since: &str, limit: i64) -> String {
     format!(
-        "{table}?select=*&school_id=eq.{school_id}&{stamp}=gt.{since}&order={stamp}.asc&limit={limit}",
+        "{table}?select=*&school_id=eq.{school}&{stamp}=gt.{sejak}&order={stamp}.asc&limit={limit}",
+        school = urlencoding::encode(school_id),
+        sejak = urlencoding::encode(since),
         stamp = stamp_column(table),
         limit = limit.clamp(1, 1000)
     )
@@ -725,13 +820,13 @@ mod tests {
     fn konversi_baris_lokal_ke_cloud_memakai_uuid() {
         let c = uji();
         c.execute("INSERT INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
-        let kelas = ensure_cloud_id(&c, "classes", 1).unwrap().unwrap();
+        let kelas = ensure_cloud_id(&c, "classes", 1, "school-1").unwrap().unwrap();
         c.execute(
             "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, '2026-12-29 08:00:00')",
             [],
         )
         .unwrap();
-        let pasien = ensure_cloud_id(&c, "patients", 1).unwrap().unwrap();
+        let pasien = ensure_cloud_id(&c, "patients", 1, "school-1").unwrap().unwrap();
         let local = row_payload(&c, "patients", 1).unwrap();
         let row = cloud_row(&c, "patients", &local, "school-1", &pasien).unwrap();
 
@@ -754,8 +849,8 @@ mod tests {
     fn uuid_cloud_dibuat_sekali_lalu_dipakai_ulang() {
         let c = uji();
         c.execute("INSERT INTO classes(name) VALUES ('X')", []).unwrap();
-        let a = ensure_cloud_id(&c, "classes", 1).unwrap().unwrap();
-        let b = ensure_cloud_id(&c, "classes", 1).unwrap().unwrap();
+        let a = ensure_cloud_id(&c, "classes", 1, "school-1").unwrap().unwrap();
+        let b = ensure_cloud_id(&c, "classes", 1, "school-1").unwrap().unwrap();
         assert_eq!(a, b, "percobaan ulang harus memakai UUID yang sama");
         assert_eq!(cloud_id_of(&c, "classes", 1).as_deref(), Some(a.as_str()));
     }
@@ -821,6 +916,21 @@ mod tests {
     fn stempel_cloud_kembali_ke_format_lokal() {
         assert_eq!(local_stamp("2026-12-29T08:00:00.123+00:00"), "2026-12-29 08:00:00");
         assert_eq!(local_stamp("2026-12-29T08:00:00Z"), "2026-12-29 08:00:00");
+    }
+
+    #[test]
+    fn uuid_tabel_tanggal_deterministik() {
+        let c = uji();
+        c.execute("INSERT INTO duty_holidays(date, note) VALUES ('2026-12-31', 'Tahun Baru')", []).unwrap();
+        let a = ensure_cloud_id(&c, "duty_holidays", 1, "school-1").unwrap().unwrap();
+        // Dua perangkat (school sama, tanggal sama) harus menyimpulkan UUID yang sama.
+        assert_eq!(a, deterministic_cloud_id("school-1|duty_holidays|2026-12-31"));
+        assert_eq!(a.len(), 36);
+        // Penanda UUID v4: versi `4` pada awal grup ketiga, varian 8/9/a/b pada awal grup keempat.
+        assert_eq!(a.chars().nth(14), Some('4'));
+        assert!(matches!(a.chars().nth(19), Some('8' | '9' | 'a' | 'b')));
+        // School berbeda → UUID berbeda (id adalah PK global di Cloud).
+        assert_ne!(a, deterministic_cloud_id("school-2|duty_holidays|2026-12-31"));
     }
 
     #[test]
