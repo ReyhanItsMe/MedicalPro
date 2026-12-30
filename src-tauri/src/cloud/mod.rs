@@ -130,6 +130,10 @@ struct Persisted {
     /// bisa dibaca dari `cloud.status` untuk memastikan penyebab sebenarnya.
     #[serde(default)]
     diag: Vec<String>,
+    /// Selisih jam perangkat terhadap jam Server Pusat (milidetik), disimpan agar
+    /// perangkat yang baru dibuka tanpa internet tetap memakai stempel yang wajar.
+    #[serde(default)]
+    clock_offset_ms: i64,
 }
 
 /// Menyisakan 20 catatan diagnostik terakhir.
@@ -286,6 +290,9 @@ impl Cloud {
         let path = dir.join(SESSION_FILE);
         let mut state: Persisted =
             fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // Stempel waktu yang dikirim ke Cloud memakai jam server; selisih terakhir
+        // dipakai lagi sebelum ada jawaban server pada sesi ini.
+        sync::set_clock_offset_ms(state.clock_offset_ms);
         // Batas waktu total dipasang per request (lihat `send_h`), bukan di sini,
         // supaya jalur verifikasi bisa memakai batas yang lebih pendek.
         let tls = tls_bawaan();
@@ -408,7 +415,17 @@ impl Cloud {
         let batas = format!("{} detik", timeout.as_secs());
         let rs = rq.send().await.map_err(|e| self.net_diag(e, Some(&batas)))?;
         let status = rs.status();
+        // Header `Date` dari Server Pusat dipakai menormalkan `updated_at`, sehingga
+        // jam HP yang mundur tidak membuat perubahan dilewatkan perangkat lain.
+        let jam_server = rs
+            .headers()
+            .get(reqwest::header::DATE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
         let text = rs.text().await.map_err(|e| self.net_diag(e, Some(&batas)))?;
+        if let Some(jam) = jam_server {
+            self.atur_selisih_jam(&jam);
+        }
         let value: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };
         if status.is_success() {
             Ok(value)
@@ -591,8 +608,32 @@ impl Cloud {
         .map(|_| ())
     }
 
-    /// Daftar nama foto milik sekolah di bucket Storage (maksimal 1000 per panggilan).
-    pub async fn storage_list(&self, prefix: &str) -> AppResult<Vec<String>> {
+    /// Menyimpan selisih jam terhadap Server Pusat (dari header `Date`).
+    ///
+    /// Hanya ditulis ulang ke `cloud.json` bila selisihnya berubah lebih dari 2
+    /// detik, supaya berkas tidak ditulis pada setiap request.
+    fn atur_selisih_jam(&self, tanggal: &str) {
+        let Ok(t) = chrono::DateTime::parse_from_rfc2822(tanggal.trim()) else { return };
+        let server_ms = t.timestamp_millis();
+        if server_ms <= 0 {
+            return;
+        }
+        let selisih = (server_ms - now_ms()).clamp(-86_400_000, 86_400_000);
+        sync::set_clock_offset_ms(selisih);
+        let mut st = lock(&self.state);
+        if (selisih - st.clock_offset_ms).abs() < 2_000 {
+            return;
+        }
+        st.clock_offset_ms = selisih;
+        let clone = st.clone();
+        drop(st);
+        let _ = self.save(&clone);
+    }
+
+    /// Daftar foto milik sekolah di bucket Storage: nama berkas + ukurannya.
+    /// Ukuran dipakai halaman Setelan untuk menampilkan total foto yang harus
+    /// diunduh sebelum pengguna memutuskan mulai.
+    pub async fn storage_list_files(&self, prefix: &str) -> AppResult<Vec<(String, i64)>> {
         let token = self.token().await?;
         let body = json!({ "prefix": format!("{prefix}/"), "limit": 1000 });
         let v = self
@@ -608,10 +649,15 @@ impl Cloud {
         Ok(v.as_array()
             .map(|a| {
                 a.iter()
-                    .filter_map(|o| o["name"].as_str())
                     // Objek bertingkat (folder) tidak dipakai: foto selalu satu tingkat.
-                    .filter(|n| !n.is_empty() && !n.contains('/'))
-                    .map(str::to_string)
+                    .filter_map(|o| {
+                        let name = o["name"].as_str()?;
+                        if name.is_empty() || name.contains('/') {
+                            return None;
+                        }
+                        let size = o["metadata"]["size"].as_i64().unwrap_or(0).max(0);
+                        Some((name.to_string(), size))
+                    })
                     .collect()
             })
             .unwrap_or_default())

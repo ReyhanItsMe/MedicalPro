@@ -39,7 +39,7 @@ type Tab = 'resting' | 'history' | 'patients'
 const EMPTY_CLASSES: SchoolClass[] = []
 
 export function PatientsPage() {
-  const restLimit = useApp((s) => s.boot?.settings.rest_limit_minutes ?? 120)
+  const restLimit = useApp((s) => s.boot?.settings?.rest_limit_minutes ?? 120)
   const bootClasses = useApp((s) => s.boot?.classes)
   const classes = bootClasses ?? EMPTY_CLASSES
   const now = useNow(1000)

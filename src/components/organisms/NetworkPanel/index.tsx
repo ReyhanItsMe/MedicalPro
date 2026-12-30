@@ -101,7 +101,7 @@ export function NetworkPanel() {
               <p className="text-caption font-semibold text-text-secondary">Mode Jaringan</p>
               <div className="flex flex-wrap gap-2">
                 {(['LAN', 'HOTSPOT', 'WIFI'] as const).map((m) => (
-                  <Chip key={m} on={boot.settings.network_mode === m} onClick={() => void setMode(m)}>
+                  <Chip key={m} on={boot.settings?.network_mode === m} onClick={() => void setMode(m)}>
                     {NETWORK_MODES[m]}
                   </Chip>
                 ))}
@@ -112,8 +112,8 @@ export function NetworkPanel() {
               <QrPairingCard
                 ips={status.server.ips}
                 port={status.server.port}
-                username={boot.account.username}
-                schoolName={boot.license?.school ?? boot.account.school_name}
+                username={boot.account?.username ?? ''}
+                schoolName={boot.license?.school ?? boot.account?.school_name ?? ''}
               />
             ) : (
               <AlertBanner tone="info" icon={Server} title="Berjalan Offline Lokal">

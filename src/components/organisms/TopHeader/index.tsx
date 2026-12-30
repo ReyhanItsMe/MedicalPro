@@ -29,9 +29,13 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
   const unread = inbox.data?.unread ?? 0
   const [title, sub] = TITLES[page]
   const license = boot?.license ?? status?.license
+  // Nama sekolah bisa datang dari tiga tempat: lisensi (paling resmi), akun
+  // sekolah di perangkat ini, atau akun yang dibagikan Akun Pusat. Semua dibaca
+  // dengan `?.` karena perangkat Client bisa belum punya akun sama sekali.
+  const school = boot?.license?.school ?? boot?.account?.school_name ?? status?.local_account?.school_name
 
-  const last = boot?.settings.last_backup_at
-  const interval = boot?.settings.backup_interval_days ?? 7
+  const last = boot?.settings?.last_backup_at
+  const interval = boot?.settings?.backup_interval_days ?? 7
   const backupDue =
     status?.mode === 'host' && (!last || -daysUntil(last) >= interval)
 
@@ -120,11 +124,11 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
               aria-label="Profil sekolah"
             >
               <Avatar
-                name={boot?.license?.school ?? boot?.account.school_name ?? 'UKS'}
+                name={school ?? 'UKS'}
                 className="size-8 text-caption"
               />
               <span className="hidden max-w-36 truncate text-caption font-semibold text-text-primary xl:block">
-                {boot?.license?.school ?? boot?.account.school_name ?? 'MedicalPro'}
+                {school ?? 'MedicalPro'}
               </span>
             </button>
           </div>

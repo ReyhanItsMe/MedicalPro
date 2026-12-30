@@ -21,7 +21,7 @@ const stamp = (r: Report) => `${r.from}_sd_${r.to}`
  */
 function schoolOf(r: Report, license?: LicenseStatus): string {
   const fromLicense = license?.active ? license.school?.trim() : ''
-  return fromLicense || r.account.school_name
+  return fromLicense || r.account?.school_name || 'MedicalPro'
 }
 
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, '-')
@@ -56,7 +56,7 @@ export async function exportExcel(r: Report, license?: LicenseStatus): Promise<b
   wb.creator = 'MedicalPro'
   wb.created = new Date()
   wb.title = `Laporan UKS — ${school}`
-  wb.subject = `${r.account.school_level} · ${r.account.academic_year}`
+  wb.subject = `${r.account?.school_level ?? '-'} · ${r.account?.academic_year ?? '-'}`
   wb.company = school
 
   // 1. Pasien & Berobat
@@ -276,7 +276,7 @@ export async function exportPdf(r: Report, license?: LicenseStatus): Promise<boo
   doc.setFontSize(10)
   doc.setFont('helvetica', 'normal')
   doc.text(
-    `${r.account.school_level} · Tahun Ajaran ${r.account.academic_year} · Periode ${date(r.from)} – ${date(r.to)}`,
+    `${r.account?.school_level ?? '-'} · Tahun Ajaran ${r.account?.academic_year ?? '-'} · Periode ${date(r.from)} – ${date(r.to)}`,
     margin,
     18,
   )
@@ -391,7 +391,7 @@ export async function exportPdf(r: Report, license?: LicenseStatus): Promise<boo
   doc.text('Pembina UKS', margin, y + 6)
   doc.text('Ketua UKS', 140, y + 6)
   doc.setTextColor(...DARK_RGB)
-  doc.text(`( ${r.account.advisor_name || '..............................'} )`, margin, y + 26)
+  doc.text(`( ${r.account?.advisor_name || '..............................'} )`, margin, y + 26)
   doc.text('( .............................. )', 140, y + 26)
 
   if (license?.tier === 'PMR') {

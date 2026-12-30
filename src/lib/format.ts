@@ -2,7 +2,21 @@ import type { AttendanceStatus, MutationType, RabStatus, SanctionLevel } from '@
 
 export const SITE_URL = 'https://medicalpro.prixmastudio.web.id'
 
+/** Nomor WhatsApp dukungan resmi (sama dengan yang tertera di situs MedicalPro). */
+export const SUPPORT_WA = '6283177694170'
+
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
+
+/**
+ * Ukuran berkas dalam bahasa awam: `820 KB`, `1,4 MB`, `12 MB`.
+ * Angka desimal memakai koma supaya sesuai kebiasaan penulisan Indonesia.
+ */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB'
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  const mb = bytes / (1024 * 1024)
+  return `${mb.toFixed(mb >= 10 ? 0 : 1).replace('.', ',')} MB`
+}
 
 const pad = (n: number) => String(n).padStart(2, '0')
 export const isoDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`

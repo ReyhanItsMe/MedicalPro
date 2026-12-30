@@ -1,6 +1,6 @@
 {
-  "version": "1.15.0",
+  "version": "1.17.0",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
-  "changelog": "Perbaikan menyeluruh: lisensi tidak lagi menimpa nama sekolah dan username Akun Pusat tetap bisa diubah; pemulihan backup lebih aman (batas ukuran, kunci lisensi perangkat tidak tertimpa); izin Akun Pusat diperluas ke hapus data; sinkronisasi foto Cloud tahan gangguan jaringan dan menarik foto dari perangkat lain; jumlah stok boleh desimal (2,5 botol) dengan pesan galat jelas; pemakaian obat boleh desimal; editor foto lebih rapi (bingkai potong tidak terpotong, foto besar diperkecil, orientasi EXIF diikuti); tanggal dan angka tidak lagi tampil NaN/Infinity; label periode sanksi lebih mudah dibaca; tombol notifikasi uji jujur soal izin perangkat; password minimal 6 karakter; penanda fokus keyboard lebih jelas.",
+  "changelog": "Perbaikan dan fitur baru: kartu Setelan tidak lagi kosong/galat saat data sekolah belum lengkap; foto relawan dan barang otomatis diunduh dari Server Pusat (ada jumlah, ukuran, progres, tombol Mulai, Jeda, dan Hapus); unduhan berjalan sendiri tiap ada data baru tanpa membanjiri jaringan; kartu Lapor Masalah untuk menghubungi pengembang; waktu kirim data memakai jam Server Pusat sehingga perubahan tidak terlewat walau jam HP mundur; pemberitahuan sederhana bila data yang sama diubah dua perangkat.",
   "published_at": "2026-12-28"
 }

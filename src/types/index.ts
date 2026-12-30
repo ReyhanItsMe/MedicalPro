@@ -32,6 +32,40 @@ export interface CloudInfo {
   grace_days_left?: number
 }
 
+export interface CloudPhotoInfo {
+  /** Jumlah foto yang tersedia di Server Pusat. */
+  total: number
+  /** Total ukuran foto di Server Pusat (byte). */
+  total_bytes: number
+  /** Jumlah foto yang sudah ada di perangkat ini. */
+  have: number
+  have_bytes: number
+  /** Foto yang belum diunduh. */
+  pending: number
+  /** Kemajuan unduhan berjalan. */
+  done: number
+  failed: number
+  bytes: number
+  state: 'idle' | 'running' | 'paused'
+  have_local: number
+  have_local_bytes: number
+  signed_in: boolean
+  offline?: boolean
+  message?: string
+}
+
+export interface CloudConflict {
+  tabel: string
+  label: string
+  local_at: string | null
+  server_at: string | null
+}
+
+export interface CloudConflicts {
+  count: number
+  items: CloudConflict[]
+}
+
 export interface AppStatus {
   mode: Mode
   cloud_enabled?: boolean
@@ -74,7 +108,8 @@ export interface SettingsMap {
 }
 export interface SchoolClass { id: Id; name: string; grade: string | null; patient_count: number }
 export interface Bootstrap {
-  account: Account
+  /** `null` bila perangkat ini belum punya akun sekolah (mis. Client Cloud yang baru terhubung). */
+  account: Account | null
   settings: SettingsMap
   classes: SchoolClass[]
   categories: string[]
@@ -380,6 +415,7 @@ export type CoreEvent =
   | { type: 'absent'; count: number }
   | { type: 'notify'; items: { title: string; body: string }[] }
   | { type: 'sync_error'; message: string }
+  | { type: 'photos' }
   | { type: 'update'; update: { version: string; current: string; download_url: string; changelog: string } }
   | { type: 'error'; message: string }
 export interface CoreError { kind: 'business' | 'network' | 'unauthorized' | 'internal'; message: string }

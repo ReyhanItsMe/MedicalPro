@@ -61,6 +61,27 @@ struct Device {
     cloud: bool,
 }
 
+/// Keadaan unduhan foto dari Server Pusat, ditampilkan di halaman Setelan.
+///
+/// Unduhan berjalan di latar (satu perangkat, satu unduhan sekaligus) sehingga UI
+/// hanya perlu membaca angka di sini; tidak ada request jaringan saat memantau.
+#[derive(Clone, Debug, Default, Serialize)]
+struct PhotoJob {
+    running: bool,
+    /// Dijeda pengguna. Unduhan otomatis tidak boleh membukanya sendiri.
+    paused: bool,
+    /// Berkas yang diunduh pada sesi ini; ikut dihapus bila pengguna menekan Hapus.
+    downloaded: Vec<String>,
+    done: usize,
+    failed: usize,
+    bytes: i64,
+    /// Waktu (epoch ms) unduhan otomatis terakhir dimulai, untuk mencegah spam.
+    last_auto_ms: i64,
+}
+
+/// Daftar foto Cloud (nama + ukuran) beserta waktu pengambilannya.
+type DaftarFotoCloud = Option<(Vec<(String, i64)>, i64)>;
+
 pub struct Core {
     dir: PathBuf,
     db: Mutex<Option<Connection>>,
@@ -77,7 +98,17 @@ pub struct Core {
     syncing: Mutex<bool>,
     /// Galat sinkronisasi terakhir (agar notifikasi tidak berulang tiap menit).
     sync_seen: Mutex<String>,
+    /// Keadaan unduhan foto dari Server Pusat.
+    photo_job: Mutex<PhotoJob>,
+    /// Cache daftar foto Cloud (2 menit) agar kartu Setelan tidak memanggil server
+    /// berulang kali saat dipantau.
+    photo_cloud: Mutex<DaftarFotoCloud>,
     verifying_key: [u8; 32],
+}
+
+/// Waktu sekarang dalam epoch milidetik (dipakai jeda unduhan otomatis).
+fn epoch_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -121,6 +152,8 @@ impl Core {
             cloud_seen: Mutex::new(String::new()),
             syncing: Mutex::new(false),
             sync_seen: Mutex::new(String::new()),
+            photo_job: Mutex::new(PhotoJob::default()),
+            photo_cloud: Mutex::new(None),
             verifying_key,
         });
         core.housekeeping()?;
@@ -193,7 +226,18 @@ impl Core {
         c.execute("DELETE FROM processed_requests WHERE created_at < ?1", [old])?;
         for e in fs::read_dir(self.photos())?.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if db::int(c, "SELECT COUNT(*) FROM inventory_items WHERE photo_path=?1", [name])? == 0 {
+            // Sisa unduhan yang terputus (berkas sementara) dibuang saat aplikasi
+            // dibuka supaya folder foto tidak menggelembung.
+            if name.ends_with(".part") {
+                let _ = fs::remove_file(e.path());
+                continue;
+            }
+            // Foto bisa dipakai barang inventaris **atau** profil relawan. Dulu
+            // hanya barang inventaris yang diperiksa, sehingga foto relawan yang
+            // baru diunduh ikut terhapus setiap aplikasi dibuka (avatar kosong).
+            let dipakai = db::int(c, "SELECT COUNT(*) FROM inventory_items WHERE photo_path=?1", [&name])?
+                + db::int(c, "SELECT COUNT(*) FROM volunteers WHERE photo_path=?1", [&name])?;
+            if dipakai == 0 {
                 let _ = fs::remove_file(e.path());
             }
         }
@@ -220,6 +264,8 @@ impl Core {
                         if let Ok(n) = me.pull_cloud(true).await {
                             if n > 0 {
                                 me.emit(json!({ "type": "changed", "table": "cloud" }));
+                                // Foto (avatar relawan, foto obat) menyusul otomatis.
+                                me.auto_start_photos();
                             }
                             me.emit(json!({ "type": "status" }));
                         }
@@ -477,6 +523,23 @@ impl Core {
                 return Ok(json!({ "retried": n }));
             }
             "cloud.pull" => return self.cloud_pull_now().await,
+            // ---- Pengelola unduhan foto (halaman Setelan) ----
+            "cloud.photos" => return self.cloud_photos_info(a.flag("refresh")).await,
+            "cloud.photos.start" => return self.start_photo_job(),
+            "cloud.photos.pause" => return Ok(self.pause_photo_job()),
+            "cloud.photos.delete" => return Ok(self.delete_photo_job()),
+            // ---- Penanda konflik antar perangkat ----
+            "cloud.conflicts" => {
+                let v = self
+                    .with_db(|c| Ok(json!({ "count": sync::conflict_count(c), "items": sync::conflicts(c, 20) })))
+                    .unwrap_or_else(|_| json!({ "count": 0, "items": [] }));
+                return Ok(v);
+            }
+            "cloud.conflicts_clear" => {
+                let n = self.with_db(|c| sync::clear_conflicts(c)).unwrap_or(0);
+                self.emit(json!({ "type": "status" }));
+                return Ok(json!({ "cleared": n }));
+            }
             _ => {}
         }
         let d = lock(&self.device).clone();
@@ -719,6 +782,8 @@ impl Core {
             Ok(n) => (n, None),
             Err(e) => (0, Some(e.to_string())),
         };
+        // Avatar & foto pasien langsung diunduh di latar setelah klaim berhasil.
+        self.auto_start_photos();
         self.emit(json!({ "type": "status" }));
         let mut out = self.status();
         out["claimed"] = info;
@@ -851,11 +916,15 @@ impl Core {
                 return Ok(0);
             }
             let mut n = 0usize;
+            let mut menarik = 0usize;
             let mut gagal: Option<AppError> = None;
             // Tarik hanya bila diminta (tiap 5 menit / tombol Sinkronkan).
             if pull {
                 match self.pull_cloud(false).await {
-                    Ok(k) => n += k,
+                    Ok(k) => {
+                        n += k;
+                        menarik += k;
+                    }
                     // Jangan sampai kegagalan tarik ikut menahan pengiriman antrean.
                     Err(e) => gagal = Some(e),
                 }
@@ -863,8 +932,11 @@ impl Core {
             n += self.flush_sync().await?;
             if pull {
                 n += self.sync_photos().await?;
-                // Foto dari perangkat lain ikut ditarik (hanya yang belum ada).
-                n += self.pull_photos().await.unwrap_or(0);
+            }
+            // Ada data baru dari Server Pusat → fotonya ikut diunduh otomatis
+            // (hemat kuota: berkas yang sudah ada tidak diminta ulang).
+            if menarik > 0 {
+                self.auto_start_photos();
             }
             match gagal {
                 Some(e) => Err(e),
@@ -930,7 +1002,9 @@ impl Core {
                         }
                     }
                     // Cursor tabel ini baru maju setelah tabel ini benar-benar sukses.
-                    let _ = self.with_db(|c| settings::put(c, &key, &now_str()));
+                    // Nilainya memakai jam Server Pusat: jam perangkat yang mundur
+                    // tidak boleh membuat perubahan berikutnya terlewat.
+                    let _ = self.with_db(|c| settings::put(c, &key, &sync::server_now_str()));
                 }
                 Err(e) => {
                     // Tabel lain tetap dicoba; kegagalan pertama dilaporkan di akhir.
@@ -942,7 +1016,7 @@ impl Core {
         }
         if full {
             // Kunci lama (versi ≤ 1.11.0) ikut dimajukan agar tidak memicu tarik penuh.
-            let _ = self.with_db(|c| settings::put(c, "cloud_last_pull", &now_str()));
+            let _ = self.with_db(|c| settings::put(c, "cloud_last_pull", &sync::server_now_str()));
         }
         if total > 0 {
             self.emit(json!({ "type": "changed", "table": "cloud" }));
@@ -1092,7 +1166,7 @@ impl Core {
         let mut names: Vec<String> = fs::read_dir(&dir)?
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| utils::image::is_safe_name(n) && !n.ends_with(".tmp"))
+            .filter(|n| utils::image::is_safe_name(n) && !n.ends_with(".tmp") && !n.ends_with(".part"))
             .collect();
         names.sort();
         let mut n = 0usize;
@@ -1127,32 +1201,289 @@ impl Core {
         Ok(n)
     }
 
-    /// Menarik foto dari Cloud Storage yang belum ada di folder `photos/`.
-    ///
-    /// Hemat kuota: nama berkas yang **sudah ada** di perangkat tidak diunduh ulang,
-    /// dan tiap siklus hanya mengambil maksimal 20 foto.
-    async fn pull_photos(self: &Arc<Self>) -> AppResult<usize> {
-        let Some(school) = self.cloud.school_id() else { return Ok(0) };
-        let dir = self.photos();
-        fs::create_dir_all(&dir)?;
-        let names = self.cloud.storage_list(&school).await?;
-        let mut n = 0usize;
-        for name in names {
-            if !utils::image::is_safe_name(&name) || dir.join(&name).is_file() {
-                continue;
-            }
-            let Ok(bytes) = self.cloud.storage_get(&format!("{school}/{name}")).await else { continue };
-            if bytes.is_empty() || bytes.len() > 1_000_000 {
-                continue;
-            }
-            if fs::write(dir.join(&name), bytes).is_ok() {
-                n += 1;
-                if n >= 20 {
-                    break;
+    // ---- Unduhan foto dari Server Pusat ------------------------------------
+
+    /// Daftar foto di Server Pusat (nama + ukuran). Hasilnya di-cache 2 menit
+    /// supaya kartu Setelan tidak memanggil server berulang kali saat dipantau.
+    async fn foto_cloud(self: &Arc<Self>, paksa: bool) -> AppResult<Vec<(String, i64)>> {
+        let Some(school) = self.cloud.school_id() else { return Ok(Vec::new()) };
+        if !paksa {
+            if let Some((files, at)) = lock(&self.photo_cloud).clone() {
+                if epoch_ms() - at < 120_000 {
+                    return Ok(files);
                 }
             }
         }
-        Ok(n)
+        let files = self.cloud.storage_list_files(&school).await?;
+        *lock(&self.photo_cloud) = Some((files.clone(), epoch_ms()));
+        Ok(files)
+    }
+
+    /// Jumlah foto yang sudah ada di perangkat ini (berkas nyata, bukan `.part`).
+    fn foto_lokal(&self) -> (usize, i64) {
+        let mut n = 0usize;
+        let mut bytes = 0i64;
+        if let Ok(rd) = fs::read_dir(self.photos()) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !utils::image::is_safe_name(&name) || name.ends_with(".part") {
+                    continue;
+                }
+                n += 1;
+                bytes += e.metadata().map(|m| m.len() as i64).unwrap_or(0);
+            }
+        }
+        (n, bytes)
+    }
+
+    /// Ringkasan unduhan foto untuk halaman Setelan.
+    ///
+    /// `total`/`total_bytes` berasal dari Server Pusat, `have`/`have_bytes` dari
+    /// berkas yang benar-benar sudah ada di perangkat (jadi hemat kuota: yang
+    /// sudah ada tidak diunduh lagi).
+    async fn cloud_photos_info(self: &Arc<Self>, paksa: bool) -> AppResult<Value> {
+        let dir = self.photos();
+        let (lokal_n, lokal_bytes) = self.foto_lokal();
+        let job = lock(&self.photo_job).clone();
+        let state = if job.running {
+            "running"
+        } else if job.paused {
+            "paused"
+        } else {
+            "idle"
+        };
+        let dasar = json!({
+            "done": job.done,
+            "failed": job.failed,
+            "bytes": job.bytes,
+            "state": state,
+            "have_local": lokal_n,
+            "have_local_bytes": lokal_bytes,
+            "signed_in": self.cloud.signed_in(),
+        });
+        let mut out = match self.foto_cloud(paksa).await {
+            Ok(files) => {
+                let total = files.len();
+                let total_bytes: i64 = files.iter().map(|(_, b)| *b).sum();
+                let mut ada = 0usize;
+                let mut ada_bytes = 0i64;
+                for (name, ukuran) in &files {
+                    let path = dir.join(name);
+                    if let Ok(m) = fs::metadata(&path) {
+                        ada += 1;
+                        ada_bytes += if *ukuran > 0 { *ukuran } else { m.len() as i64 };
+                    }
+                }
+                json!({
+                    "total": total,
+                    "total_bytes": total_bytes,
+                    "have": ada,
+                    "have_bytes": ada_bytes,
+                    "pending": total.saturating_sub(ada),
+                })
+            }
+            // Offline / server tidak menjawab: tampilkan angka lokal saja, jangan
+            // gagalkan seluruh kartu. Pesannya dipakai UI sebagai keterangan.
+            Err(e) => json!({
+                "total": lokal_n,
+                "total_bytes": lokal_bytes,
+                "have": lokal_n,
+                "have_bytes": lokal_bytes,
+                "pending": 0,
+                "offline": true,
+                "message": e.to_string(),
+            }),
+        };
+        if let (Some(a), Some(b)) = (out.as_object_mut(), dasar.as_object()) {
+            for (k, v) in b {
+                a.insert(k.clone(), v.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Memulai (atau melanjutkan) unduhan foto. Aman dipanggil berkali-kali.
+    fn start_photo_job(self: &Arc<Self>) -> AppResult<Value> {
+        if !self.cloud.signed_in() {
+            return biz("Sambungkan perangkat ke internet lalu masuk ke akun Cloud terlebih dahulu");
+        }
+        let (perlu_spawn, sudah) = {
+            let mut job = lock(&self.photo_job);
+            let sudah = job.running;
+            job.paused = false;
+            if sudah {
+                (false, true)
+            } else {
+                job.running = true;
+                job.done = 0;
+                job.failed = 0;
+                job.bytes = 0;
+                job.downloaded.clear();
+                job.last_auto_ms = epoch_ms();
+                (true, false)
+            }
+        };
+        if perlu_spawn {
+            let me = self.clone();
+            tokio::spawn(async move { me.run_photo_job().await });
+        }
+        self.emit(json!({ "type": "photos" }));
+        Ok(json!({ "state": "running", "resumed": sudah }))
+    }
+
+    /// Menjeda unduhan. Berkas yang sudah selesai tetap disimpan.
+    fn pause_photo_job(self: &Arc<Self>) -> Value {
+        let mut job = lock(&self.photo_job);
+        job.paused = true;
+        drop(job);
+        self.emit(json!({ "type": "photos" }));
+        json!({ "state": "paused" })
+    }
+
+    /// Membatalkan unduhan dan menghapus hasil yang belum selesai (termasuk berkas
+    /// setengah jadi `.part`), supaya sisa kuota tidak terpakai untuk data yang
+    /// tidak diinginkan. Foto yang sudah selesai sebelumnya **tidak** dihapus.
+    fn delete_photo_job(self: &Arc<Self>) -> Value {
+        let downloaded = {
+            let mut job = lock(&self.photo_job);
+            job.running = false;
+            job.paused = false;
+            job.done = 0;
+            job.failed = 0;
+            job.bytes = 0;
+            job.last_auto_ms = epoch_ms();
+            std::mem::take(&mut job.downloaded)
+        };
+        let dir = self.photos();
+        let mut hapus = 0usize;
+        for name in downloaded {
+            if fs::remove_file(dir.join(&name)).is_ok() {
+                hapus += 1;
+            }
+        }
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.ends_with(".part") && fs::remove_file(e.path()).is_ok() {
+                    hapus += 1;
+                }
+            }
+        }
+        self.emit(json!({ "type": "photos" }));
+        json!({ "deleted": hapus })
+    }
+
+    /// Memulai unduhan otomatis setelah ada data baru dari Server Pusat.
+    ///
+    /// Dijaga agar tidak spam: satu unduhan sekaligus, unduhan yang dijeda pengguna
+    /// tidak dibuka paksa, dan minimal 5 menit sejak percobaan otomatis terakhir.
+    /// Unduhan yang macet (mis. sinyal hilang) juga tidak memicu loop karena
+    /// `finish` selalu mengisi `last_auto_ms`.
+    fn auto_start_photos(self: &Arc<Self>) {
+        if !self.cloud.signed_in() || self.cloud.school_id().is_none() {
+            return;
+        }
+        {
+            let job = lock(&self.photo_job);
+            if job.running || job.paused || epoch_ms() - job.last_auto_ms < 300_000 {
+                return;
+            }
+        }
+        let _ = self.start_photo_job();
+    }
+
+    /// Satu putaran unduh: lewati berkas yang sudah ada, jangan hentikan antrean
+    /// karena satu foto gagal, dan berhenti bila dijeda atau dibatalkan.
+    async fn run_photo_job(self: Arc<Self>) {
+        let dir = self.photos();
+        let files = match self.foto_cloud(true).await {
+            Ok(f) => f,
+            Err(_) => {
+                self.finish_photo_job();
+                return;
+            }
+        };
+        let Some(school) = self.cloud.school_id() else {
+            self.finish_photo_job();
+            return;
+        };
+        let mut gagal_beruntun = 0u32;
+        for (name, ukuran) in files {
+            if !utils::image::is_safe_name(&name) {
+                continue;
+            }
+            // Tunggu selama dijeda; berhenti bila pengguna menekan Hapus.
+            loop {
+                let (jalan, jeda) = {
+                    let j = lock(&self.photo_job);
+                    (j.running, j.paused)
+                };
+                if !jalan {
+                    return;
+                }
+                if !jeda {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(600)).await;
+            }
+            if dir.join(&name).is_file() {
+                let mut j = lock(&self.photo_job);
+                j.done += 1;
+                continue;
+            }
+            let sukses = match self.cloud.storage_get(&format!("{school}/{name}")).await {
+                Ok(bytes) if !bytes.is_empty() && bytes.len() <= 1_000_000 => {
+                    // Ditulis ke `.part` lalu diganti nama: unduhan yang terputus
+                    // tidak meninggalkan foto rusak yang tampil di aplikasi.
+                    let sementara = dir.join(format!("{name}.part"));
+                    let ok = fs::write(&sementara, &bytes).is_ok() && fs::rename(&sementara, dir.join(&name)).is_ok();
+                    if ok {
+                        let mut j = lock(&self.photo_job);
+                        j.done += 1;
+                        j.bytes += if ukuran > 0 { ukuran } else { bytes.len() as i64 };
+                        j.downloaded.push(name.clone());
+                        drop(j);
+                        // Berkas ini sudah ada di Server Pusat, jadi catat supaya
+                        // tidak diunggah balik pada siklus berikutnya (hemat kuota).
+                        let _ = self.with_db(|c| sync::mark_photo(c, &name, bytes.len() as i64));
+                    } else {
+                        let _ = fs::remove_file(&sementara);
+                        let mut j = lock(&self.photo_job);
+                        j.failed += 1;
+                    }
+                    ok
+                }
+                // Satu foto bermasalah (rusak/ditolak/jaringan) dilewati saja.
+                _ => {
+                    let mut j = lock(&self.photo_job);
+                    j.failed += 1;
+                    false
+                }
+            };
+            if sukses {
+                gagal_beruntun = 0;
+            } else {
+                gagal_beruntun += 1;
+            }
+            self.emit(json!({ "type": "photos" }));
+            // Berhenti hanya bila jaringan tampak bermasalah (beberapa gagal
+            // berturut-turut), bukan karena satu berkas.
+            if gagal_beruntun >= 5 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+        self.finish_photo_job();
+    }
+
+    fn finish_photo_job(self: &Arc<Self>) {
+        {
+            let mut job = lock(&self.photo_job);
+            job.running = false;
+            job.last_auto_ms = epoch_ms();
+        }
+        self.emit(json!({ "type": "photos" }));
+        self.emit(json!({ "type": "changed", "table": "cloud" }));
     }
 
     /// Tombol "Sinkronkan Sekarang" / setelah re-otorisasi: tarik lalu kirim.
@@ -1174,6 +1505,10 @@ impl Core {
         let pulled = self.pull_cloud(false).await?;
         let sent = self.flush_sync().await?;
         let photos = self.sync_photos().await?;
+        // Data baru berarti foto baru: unduhan jalan sendiri, tanpa tombol.
+        if pulled > 0 || sent > 0 {
+            self.auto_start_photos();
+        }
         self.emit(json!({ "type": "status" }));
         let (pending, failed) = self.with_db(|c| Ok(sync::stats(c)))?;
         Ok(json!({

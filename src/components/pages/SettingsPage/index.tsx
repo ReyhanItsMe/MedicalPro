@@ -31,6 +31,9 @@ import { EmergencyContactList } from '@/components/organisms/EmergencyContactLis
 import { CloudLicenseCard } from '@/components/organisms/CloudLicenseCard'
 import { UpdateBanner } from '@/components/organisms/UpdateBanner'
 import { CloudPairingCard } from '@/components/organisms/CloudPairingCard'
+import { CloudPhotoCard } from '@/components/organisms/CloudPhotoCard'
+import { CloudConflictCard } from '@/components/organisms/CloudConflictCard'
+import { BugReportCard } from '@/components/organisms/BugReportCard'
 import { QrPairingCard } from '@/components/organisms/QrPairingCard'
 import {
   cameraPermission,
@@ -57,7 +60,7 @@ import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, Settings
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.16.1'
+const APP_VERSION = '1.17.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 
@@ -94,11 +97,11 @@ export function SettingsPage() {
   }, [initialSection])
 
   // Profile state
-  const [schoolName, setSchoolName] = useState(boot?.account.school_name ?? '')
-  const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(boot?.account.school_level ?? 'SMK')
-  const [username, setUsername] = useState(boot?.account.username ?? '')
-  const [year, setYear] = useState(boot?.account.academic_year ?? '')
-  const [advisor, setAdvisor] = useState(boot?.account.advisor_name ?? '')
+  const [schoolName, setSchoolName] = useState(boot?.account?.school_name ?? '')
+  const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(boot?.account?.school_level ?? 'SMK')
+  const [username, setUsername] = useState(boot?.account?.username ?? '')
+  const [year, setYear] = useState(boot?.account?.academic_year ?? '')
+  const [advisor, setAdvisor] = useState(boot?.account?.advisor_name ?? '')
   const [oldPw, setOldPw] = useState('')
   const [newPw, setNewPw] = useState('')
 
@@ -134,12 +137,13 @@ export function SettingsPage() {
   const license = boot?.license ?? status?.license
 
   useEffect(() => {
-    if (boot) {
-      setSchoolName(boot.account.school_name)
-      setSchoolLevel(boot.account.school_level)
-      setUsername(boot.account.username)
-      setYear(boot.account.academic_year)
-      setAdvisor(boot.account.advisor_name ?? '')
+    const acc = boot?.account
+    if (acc) {
+      setSchoolName(acc.school_name)
+      setSchoolLevel(acc.school_level)
+      setUsername(acc.username)
+      setYear(acc.academic_year)
+      setAdvisor(acc.advisor_name ?? '')
       setRules(boot.settings)
     }
   }, [boot])
@@ -502,6 +506,14 @@ export function SettingsPage() {
 
           <CloudLicenseCard />
 
+          {/* Dua kartu berikut hanya berguna bila perangkat memakai Cloud. */}
+          {status?.cloud_enabled && (
+            <>
+              <CloudConflictCard />
+              <CloudPhotoCard />
+            </>
+          )}
+
           {isHost && (
             <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
               <div>
@@ -697,7 +709,7 @@ export function SettingsPage() {
                   {(['LAN', 'HOTSPOT', 'WIFI', 'CLOUD'] as const).map((m) => (
                     <Chip
                       key={m}
-                      on={boot.settings.network_mode === m}
+                      on={boot.settings?.network_mode === m}
                       onClick={() => void run('settings.set', { values: { network_mode: m } })}
                     >
                       {NETWORK_MODES[m]}
@@ -710,8 +722,8 @@ export function SettingsPage() {
                   <QrPairingCard
                     ips={status.server.ips}
                     port={status.server.port}
-                    username={boot.account.username}
-                    schoolName={boot.account.school_name}
+                    username={boot.account?.username ?? ''}
+                    schoolName={boot.account?.school_name ?? ''}
                   />
                 )}
               </section>
@@ -803,9 +815,9 @@ export function SettingsPage() {
                   dari Server Pusat lebih dulu, lalu menyimpannya dalam format `.medpro-backup` yang sama.
                 </p>
               </div>
-              {boot?.settings.last_backup_at ? (
+              {boot?.settings?.last_backup_at ? (
                 <Badge tone="success" icon={DatabaseBackup}>
-                  Terakhir: {dateTime(boot.settings.last_backup_at)}
+                  Terakhir: {dateTime(boot.settings?.last_backup_at)}
                 </Badge>
               ) : (
                 <Badge tone="warning">Belum pernah backup</Badge>
@@ -923,6 +935,8 @@ export function SettingsPage() {
               tidak perlu izin penyimpanan tambahan.
             </AlertBanner>
           </section>
+
+          <BugReportCard version={APP_VERSION} />
 
           <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
             <h2 className="text-h2">Tentang Aplikasi</h2>

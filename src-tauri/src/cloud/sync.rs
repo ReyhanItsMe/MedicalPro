@@ -15,6 +15,8 @@
 //! (skema v7), sedangkan kolom relasi lokal tetap `class_id` berisi rowid lokal.
 //! Semua konversi terjadi di satu tempat ini.
 
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use rusqlite::{params, Connection};
 use serde_json::{Map, Value};
 
@@ -291,6 +293,108 @@ pub fn prune(c: &Connection) -> AppResult<()> {
     Ok(())
 }
 
+// ---- Jam Server Pusat ---------------------------------------------------
+
+/// Selisih jam perangkat terhadap jam Server Pusat (milidetik).
+///
+/// Nilainya diambil dari header `Date` pada setiap jawaban Server Pusat, jadi
+/// perangkat yang jamnya mundur jauh tidak lagi menulis `updated_at` yang lebih
+/// tua daripada datanya sendiri. Perangkat lain menarik perubahan dengan
+/// `updated_at > cursor`, sehingga stempel yang mundur membuat perubahan itu
+/// **tidak pernah terlihat**.
+static CLOCK_OFFSET_MS: AtomicI64 = AtomicI64::new(0);
+
+/// Menyimpan selisih jam terbaru (dipanggil `Cloud` setiap ada jawaban server).
+pub fn set_clock_offset_ms(v: i64) {
+    CLOCK_OFFSET_MS.store(v, Ordering::Relaxed);
+}
+
+pub fn clock_offset_ms() -> i64 {
+    CLOCK_OFFSET_MS.load(Ordering::Relaxed)
+}
+
+/// Waktu Server Pusat dalam format lokal, dipakai sebagai stempel `updated_at`.
+///
+/// Selisih dibatasi ±1 hari: cukup untuk jam perangkat yang salah, tanpa risiko
+/// nilai ekstrem dari berkas sesi lama.
+pub fn server_now_str() -> String {
+    let ms = clock_offset_ms().clamp(-86_400_000, 86_400_000);
+    fmt(now() + chrono::Duration::milliseconds(ms))
+}
+
+// ---- Penanda konflik ----------------------------------------------------
+
+/// Apakah baris lokal ini punya perubahan yang **belum terkirim** ke Cloud?
+///
+/// Bila ya dan versi Cloud yang lebih baru menimpanya, pengguna perlu tahu:
+/// perubahannya kalah (perubahan terakhir menang).
+fn ada_perubahan_tertunda(c: &Connection, table: &str, local_id: i64) -> bool {
+    db::int(
+        c,
+        "SELECT COUNT(*) FROM sync_queue WHERE table_name = ?1 AND local_id = ?2 AND status = 'PENDING'",
+        params![table, local_id],
+    )
+    .unwrap_or(0)
+        > 0
+}
+
+/// Label manusiawi dari satu baris (nama pasien/obat/kelas) untuk pemberitahuan
+/// konflik. Diambil dari kolom teks pertama yang berisi.
+fn label_baris(row: &Value) -> String {
+    for k in ["full_name", "name", "title", "batch_code", "code", "summary", "note"] {
+        if let Some(t) = row.get(k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+            return t.chars().take(60).collect();
+        }
+    }
+    String::new()
+}
+
+/// Stempel waktu sebuah baris (`updated_at`, lalu `created_at`).
+fn stempel_baris(row: &Value) -> Option<String> {
+    ["updated_at", "created_at", "check_in_at"]
+        .iter()
+        .find_map(|k| row.get(*k).and_then(Value::as_str).map(str::to_string))
+}
+
+/// Mencatat bahwa perubahan lokal pada satu baris tertimpa versi dari perangkat
+/// lain. Satu baris hanya muncul sekali (dibuat ulang bila kejadiannya berulang).
+fn catat_konflik(c: &Connection, table: &str, local_id: i64, label: &str, local_at: Option<&str>, server_at: Option<&str>) {
+    let _ = c.execute(
+        "INSERT INTO cloud_conflicts(tabel, row_id, label, local_at, server_at, created_at)
+         VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(tabel, row_id) DO UPDATE SET
+           label = excluded.label, local_at = excluded.local_at,
+           server_at = excluded.server_at, created_at = excluded.created_at",
+        params![table, local_id, label, local_at, server_at, now_str()],
+    );
+    // Cukup 50 kejadian terakhir yang disimpan agar database tidak menggelembung.
+    let _ = c.execute(
+        "DELETE FROM cloud_conflicts WHERE id NOT IN (SELECT id FROM cloud_conflicts ORDER BY id DESC LIMIT 50)",
+        [],
+    );
+}
+
+/// Jumlah konflik yang belum ditinjau pengguna.
+pub fn conflict_count(c: &Connection) -> i64 {
+    db::int(c, "SELECT COUNT(*) FROM cloud_conflicts", []).unwrap_or(0)
+}
+
+/// Daftar konflik terbaru untuk halaman Setelan (maksimal 20).
+pub fn conflicts(c: &Connection, limit: i64) -> Value {
+    let rows = db::rows(
+        c,
+        "SELECT tabel, label, local_at, server_at FROM cloud_conflicts ORDER BY id DESC LIMIT ?1",
+        [limit.clamp(1, 20)],
+    )
+    .unwrap_or_default();
+    Value::Array(rows)
+}
+
+/// Menandai semua pemberitahuan konflik sudah dibaca.
+pub fn clear_conflicts(c: &Connection) -> AppResult<usize> {
+    Ok(c.execute("DELETE FROM cloud_conflicts", [])?)
+}
+
 // ---- Konversi baris lokal → baris Cloud ---------------------------------
 
 /// Mengubah satu baris SQLite menjadi baris PostgREST.
@@ -316,9 +420,12 @@ pub fn cloud_row(c: &Connection, table: &str, local: &Value, school_id: &str, cl
         match k.as_str() {
             // Identitas lokal & kolom yang tidak ada di Cloud.
             "id" | "is_deleted" | "cloud_id" => {}
-            "created_at" | "updated_at" if v.is_string() => {
+            "created_at" if v.is_string() => {
                 out.insert(k.clone(), Value::String(rfc3339(v.as_str().unwrap_or_default())));
             }
+            // `updated_at` sengaja tidak memakai jam perangkat: nilainya diisi jam
+            // Server Pusat di bagian bawah fungsi ini (lihat komentar di sana).
+            "updated_at" => {}
             kolom if induk(table, kolom).is_some() => {
                 // Rowid lokal -> UUID induk. NULL tetap NULL.
                 match v.as_i64() {
@@ -342,14 +449,14 @@ pub fn cloud_row(c: &Connection, table: &str, local: &Value, school_id: &str, cl
         }
     }
     if deleted {
-        out.insert("deleted_at".into(), Value::String(rfc3339(&now_str())));
+        out.insert("deleted_at".into(), Value::String(rfc3339(&server_now_str())));
     }
     // Tabel cermin menarik perubahan lewat `updated_at=gt.<cursor>`. Sebagian
     // tabel lokal (mis. `patients`) tidak punya kolom itu, jadi tanpa pengisian
     // di sini perubahan nama/kelas tidak akan pernah terlihat oleh perangkat
     // lain. `audit_logs` dikecualikan karena memakai `created_at` sebagai stempel.
     if table != "audit_logs" && !out.contains_key("updated_at") {
-        out.insert("updated_at".into(), Value::String(rfc3339(&now_str())));
+        out.insert("updated_at".into(), Value::String(rfc3339(&server_now_str())));
     }
     Some(Value::Object(out))
 }
@@ -448,6 +555,16 @@ pub fn apply_rows(c: &mut Connection, table: &str, rows: &[Value]) -> AppResult<
             }
         }
         let baru = local_id.is_none();
+        // Salinan versi lokal sebelum ditimpa + apakah perangkat ini punya
+        // perubahan yang belum terkirim. Bila keduanya benar, versi Cloud yang
+        // menang menimpa perubahan lokal → dicatat sebagai konflik.
+        let (lama, tertunda) = match (baru, local_id) {
+            (false, Some(id)) => (
+                db::row(&tx, &format!("SELECT * FROM {table} WHERE id = ?1"), [id]).ok().flatten(),
+                ada_perubahan_tertunda(&tx, table, id),
+            ),
+            _ => (None, false),
+        };
 
         // 4. Susun kolom + nilai (relasi sudah diterjemahkan ke rowid lokal).
         let mut names: Vec<String> = vec!["cloud_id".into()];
@@ -525,6 +642,19 @@ pub fn apply_rows(c: &mut Connection, table: &str, rows: &[Value]) -> AppResult<
         };
         if hasil.is_ok() {
             applied += 1;
+            if tertunda {
+                if let Some(lama) = lama.as_ref() {
+                    let server_at = stempel_baris(r);
+                    catat_konflik(
+                        &tx,
+                        table,
+                        local_id.unwrap_or_default(),
+                        &label_baris(lama),
+                        stempel_baris(lama).as_deref(),
+                        server_at.as_deref(),
+                    );
+                }
+            }
         }
     }
     tx.commit()?;
@@ -660,6 +790,67 @@ mod tests {
     fn stempel_cloud_kembali_ke_format_lokal() {
         assert_eq!(local_stamp("2026-12-29T08:00:00.123+00:00"), "2026-12-29 08:00:00");
         assert_eq!(local_stamp("2026-12-29T08:00:00Z"), "2026-12-29 08:00:00");
+    }
+
+    #[test]
+    fn stempel_kirim_memakai_jam_server_pusat() {
+        // Jam perangkat mundur 1 jam: stempel yang dikirim harus tetap memakai
+        // jam Server Pusat supaya perangkat lain tidak melewatkan perubahan ini.
+        set_clock_offset_ms(-3_600_000);
+        let lokal = now_str();
+        let dikirim = server_now_str();
+        let beda = chrono::NaiveDateTime::parse_from_str(&lokal, "%Y-%m-%dT%H:%M:%S").unwrap()
+            - chrono::NaiveDateTime::parse_from_str(&dikirim, "%Y-%m-%dT%H:%M:%S").unwrap();
+        assert!(beda.num_minutes() >= 59 && beda.num_minutes() <= 61, "selisih {beda}");
+        set_clock_offset_ms(0);
+        assert_eq!(clock_offset_ms(), 0);
+    }
+
+    #[test]
+    fn konflik_dicatat_saat_perubahan_lokal_tertimpa() {
+        let mut c = uji();
+        let uuid = new_cloud_id();
+        // Versi pertama dari Cloud masuk ke perangkat ini.
+        let awal = json!({
+            "id": uuid, "school_id": "s", "name": "X IPA 1",
+            "updated_at": "2026-12-29T08:00:00Z"
+        });
+        assert_eq!(apply_rows(&mut c, "classes", &[awal]).unwrap(), 1);
+        let baris = local_id_for_cloud(&c, "classes", &uuid).unwrap();
+
+        // Perangkat ini mengubahnya dan perubahannya belum sempat terkirim …
+        c.execute("UPDATE classes SET name = 'X IPA 9' WHERE id = ?1", [baris]).unwrap();
+        enqueue(&c, "classes", baris, &new_request_id()).unwrap();
+        assert_eq!(conflict_count(&c), 0);
+
+        // … lalu perangkat lain mengirim versi yang lebih baru (menang).
+        let baru = json!({
+            "id": uuid, "school_id": "s", "name": "X IPA 2",
+            "updated_at": "2026-12-29T09:00:00Z"
+        });
+        assert_eq!(apply_rows(&mut c, "classes", &[baru]).unwrap(), 1);
+
+        assert_eq!(conflict_count(&c), 1);
+        let daftar = conflicts(&c, 20);
+        let satu = &daftar.as_array().unwrap()[0];
+        assert_eq!(satu["tabel"], "classes");
+        assert_eq!(satu["label"], "X IPA 9");
+        assert_eq!(satu["server_at"], "2026-12-29T09:00:00Z");
+
+        // Pemberitahuan bisa ditutup pengguna.
+        assert_eq!(clear_conflicts(&c).unwrap(), 1);
+        assert_eq!(conflict_count(&c), 0);
+    }
+
+    #[test]
+    fn baris_tanpa_perubahan_tertunda_bukan_konflik() {
+        let mut c = uji();
+        let uuid = new_cloud_id();
+        let awal = json!({ "id": uuid, "school_id": "s", "name": "X", "updated_at": "2026-12-29T08:00:00Z" });
+        apply_rows(&mut c, "classes", &[awal]).unwrap();
+        let baru = json!({ "id": uuid, "school_id": "s", "name": "Y", "updated_at": "2026-12-29T09:00:00Z" });
+        apply_rows(&mut c, "classes", &[baru]).unwrap();
+        assert_eq!(conflict_count(&c), 0);
     }
 
     #[test]

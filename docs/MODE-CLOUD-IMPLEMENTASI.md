@@ -71,26 +71,44 @@ Hasil uji nyata (akun `zz-cloud…@medicalpro.test`):
   lalu muncul form email + password cloud dan tombol "Gabung lewat Cloud" — alur tetap
   scan QR seperti LAN, tanpa menu baru.
 
-## 4. Pemetaan ID untuk sinkronisasi data (temuan penting)
+## 4. Pemetaan ID untuk sinkronisasi data (keputusan final)
 
-Tabel cermin di Supabase sudah menyimpan **dua kolom identitas**: `id uuid` (kunci Cloud)
-dan `local_id bigint` (kunci SQLite Host), ditambah kolom turunan seperti
-`patients.class_local_id`, `treatments.patient_local_id`. Artinya sinkronisasi tulis nanti
-memakai upsert dengan kunci `(school_id, local_id)` sehingga data lokal tidak perlu
-dibuat ulang dan ID antar perangkat tetap konsisten.
+Identitas baris di Cloud adalah **`id uuid`** yang dibuat perangkat (skema lokal v7,
+`cloud_id`). Nomor baris lokal (`local_id`) hanya informasi asal, bukan kunci tulis,
+sehingga dua perangkat (Akun Pusat + HP relawan) tidak pernah berebut nomor.
 
-## 5. Belum dikerjakan (lanjutan)
+- Kirim: `POST /rest/v1/<tabel>?on_conflict=id` dengan `Prefer: resolution=merge-duplicates`.
+- Kolom relasi (`patients.class_id`, `treatments.patient_id`, ...) dikirim sebagai UUID
+  induk, lalu dipetakan balik ke nomor lokal perangkat penerima.
+- Terima: baris dicocokkan lewat `cloud_id`; baris lama yang masih membawa `local_id`
+  diadopsi supaya data yang sudah ada tidak terduplikasi.
+- Induk yang belum dikenal → baris ditunda, bukan dibuang.
 
-1. **Sinkronisasi tulis data ke Cloud** (inti sisa pekerjaan): tabel `sync_queue` lokal
-   ber-`request_id` (schema_v5), pengiriman batch ke `POST /rest/v1/<tabel>` dengan
-   `Prefer: resolution=merge-duplicates` + `on_conflict=school_id,local_id`, penanda
-   "menunggu sinkronisasi" di header, lalu tarik data Cloud sebelum mengirim antrean
-   saat re-otorisasi.
-2. **Backup Cloud ke Lokal** (spesifikasi §11): menarik seluruh data `school_id` + foto
-   dari Supabase menjadi `.medpro-backup`. Perintah Rust dan tombolnya belum ada.
-3. **Unggah foto ke Storage** `<school_id>/…` + kompresi < 1 MB di Rust; saat ini foto masih
-   tersimpan lokal seperti mode offline.
-4. Bersih-bersih data uji `ZZ CLOUD …`, `ZZ RS UJI …`, `zz-cloud…@medicalpro.test`.
+## 5. Status pekerjaan
+
+Sudah jalan (1.16.0 – 1.17.0):
+
+1. **Tulis dari Host maupun Client** ke Cloud lewat antrean `sync_queue` per perangkat
+   (`request_id` membuat pengiriman ulang tidak pernah menggandakan data).
+2. **Backup Cloud ke Lokal** dan **unggah foto** `<school_id>/…` (maksimal 1 MB).
+3. **Unduh foto** dari Server Pusat ke folder `photos/`, dengan pengelola unduhan di
+   halaman Setelan (jumlah + ukuran, tombol Mulai, Jeda, Hapus, progres). Berkas yang
+   sudah ada tidak diunduh ulang.
+4. **Unduhan otomatis**: setiap ada data baru dari Server Pusat, foto terkait langsung
+   diunduh di latar. Satu unduhan sekaligus, dijeda pengguna dihormati, jeda minimal
+   5 menit antar percobaan otomatis (tidak ada spam request).
+5. **Waktu kirim memakai jam Server Pusat** (header `Date`), bukan jam perangkat, dan
+   cursor tarik ikut memakai jam server. Jam HP yang mundur tidak lagi membuat
+   perubahan terlewat di perangkat lain.
+6. **Penanda konflik** (`cloud_conflicts`, skema v8): bila perubahan lokal yang belum
+   terkirim tertimpa versi perangkat lain, halaman Setelan menampilkan pemberitahuan
+   berbahasa awam beserta nama datanya.
+
+Belum dikerjakan:
+
+1. Pelepasan index unik `uq_<tabel>_sync` / `uq_<tabel>_local` di Supabase (aman
+   dibiarkan selama `local_id` bukan kunci tulis).
+2. Pembersihan data uji `ZZ CLOUD …`, `ZZ RS UJI …`, `zz-cloud…@medicalpro.test`.
 
 ## 6. Verifikasi
 
