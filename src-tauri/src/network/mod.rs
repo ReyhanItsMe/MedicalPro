@@ -113,27 +113,31 @@ mod uji_lan {
         assert_eq!(boot["account"]["school_name"], json!(SEKOLAH));
 
         // Mutasi berjalan offline-first: masuk antrean lokal dulu (Client belum
-        // memulai loop koneksi), lalu flush mengirim ke Host.
-        client.rpc(&r, "class.import", json!({ "names": ["XI IPA 7"] }), Some("req-lan-1".into())).await.unwrap();
+        // memulai loop koneksi), lalu flush mengirim ke Host. `patient.save`
+        // sengaja dipilih karena memang diizinkan untuk perangkat Client
+        // (beda dengan class.import yang HOST_ONLY).
+        client.rpc(&r, "patient.save", json!({ "full_name": "Budi Uji", "class_id": 1 }), Some("req-lan-1".into())).await.unwrap();
         assert_eq!(client.queue_count(), 1, "mutasi masuk antrean lokal");
         client.flush(&host, &r).await.unwrap();
-        assert_eq!(client.queue_count(), 0, "antrean habis setelah flush");
-        let kelas = host.with_db(|c| crate::db::rows(c, "SELECT name FROM classes WHERE name='XI IPA 7'", [])).unwrap();
-        assert_eq!(kelas.len(), 1, "Host menerima mutasi dari Client");
+        let sisa = client.queue().unwrap();
+        assert_eq!(client.queue_count(), 0, "antrean habis setelah flush: {sisa:?}");
+        let pasien = host
+            .with_db(|c| crate::db::rows(c, "SELECT full_name FROM patients WHERE full_name='Budi Uji'", []))
+            .unwrap();
+        assert_eq!(pasien.len(), 1, "Host menerima mutasi dari Client");
 
         // Audit log Host mencatat perangkat Client.
         let audit = host
-            .with_db(|c| crate::db::rows(c, "SELECT device_name, action FROM audit_logs WHERE action='class.import'", []))
+            .with_db(|c| crate::db::rows(c, "SELECT device_name, action FROM audit_logs WHERE action='patient.save'", []))
             .unwrap();
         assert_eq!(audit[0]["device_name"], json!("Uji HP"));
 
-        // Request id yang sama dikirim ulang: tidak menambah antrean dan tidak
-        // menduplikasi kelas di Host (idempoten dua lapis).
-        client.rpc(&r, "class.import", json!({ "names": ["XI IPA 7"] }), Some("req-lan-1".into())).await.unwrap();
-        assert_eq!(client.queue_count(), 0, "ON CONFLICT(request_id) DO NOTHING di antrean");
+        // Request id yang sama dikirim ulang: tidak menduplikasi data di Host
+        // (idempoten dua lapis: antrean + processed_requests di Host).
+        client.rpc(&r, "patient.save", json!({ "full_name": "Budi Uji", "class_id": 1 }), Some("req-lan-1".into())).await.unwrap();
         client.flush(&host, &r).await.unwrap();
         let jumlah: i64 = host
-            .with_db(|c| crate::db::int(c, "SELECT COUNT(*) FROM classes WHERE name='XI IPA 7'", []))
+            .with_db(|c| crate::db::int(c, "SELECT COUNT(*) FROM patients WHERE full_name='Budi Uji'", []))
             .unwrap();
         assert_eq!(jumlah, 1, "ON CONFLICT request_id mencegah duplikasi");
 
@@ -151,7 +155,7 @@ mod uji_lan {
         // Jalur offline: server dimatikan → mutasi Client masuk antrean lokal.
         h.stop().await;
         assert!(!host.status()["server"]["running"].as_bool().unwrap_or(true), "server benar-benar berhenti");
-        let _ = client.rpc(&r, "class.import", json!({ "names": ["XI IPA 8"] }), Some("req-lan-2".into())).await;
+        let _ = client.rpc(&r, "patient.save", json!({ "full_name": "Sari Uji", "class_id": 1 }), Some("req-lan-2".into())).await;
         assert_eq!(client.queue_count(), 1, "mutasi offline masuk antrean lokal");
     }
 

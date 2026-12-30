@@ -4,9 +4,8 @@ name: Build MedicalPro (Android Universal APK)
 # ditandatangani dengan keystore permanen dari GitHub Secrets.
 # Build Windows/Linux tetap tersedia di `.github/workflows/desktop-optional.yml`.
 on:
-  push:
-    tags:
-      - 'v*.*.*'
+  # Auto-run saat push tag dimatikan (permintaan: tidak ada workflow yang
+  # jalan otomatis pada commit/push). Build APK cukup dipicu manual.
   workflow_dispatch:
 
 # Default aman: hanya baca. Job Android menaikkan izinnya sendiri untuk release.

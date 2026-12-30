@@ -1,0 +1,79 @@
+name: Uji Manual (Sementara)
+
+# WORKFLOW SEMENTARA untuk iterasi perbaikan test di runner GitHub.
+# Sengaja TIDAK punya trigger push/PR — hanya jalan bila di-dispatch manual,
+# supaya commit/perbaikan yang sudah fix tidak diulang terus.
+# Setelah semua hijau & aman, file ini boleh dihapus (Verify sudah meng-cover).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 22
+
+concurrency:
+  group: uji-manual
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (cargo test + clippy)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: rust-uji-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --no-default-features
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --no-default-features --all-targets -- -D warnings
+
+  frontend:
+    name: Frontend (typecheck, lint, vitest)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout (SHA-256 safe)
+        shell: bash
+        env:
+          GH_TOKEN_CHECKOUT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN_CHECKOUT}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --no-tags --depth=1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
