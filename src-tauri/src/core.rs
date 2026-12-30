@@ -835,6 +835,11 @@ impl Core {
         let aktif = sub["can_write"].as_bool().unwrap_or(false) || sub["status"].as_str() == Some("GRACE");
         self.cache_cloud(&sub);
         self.save_device(|d| d.cloud = aktif)?;
+        // Catch-up: data yang dibuat sebelum Cloud aktif ikut tersinkron sekarang.
+        if aktif {
+            let _ = self.catch_up_cloud();
+            self.schedule_sync();
+        }
         let plan = sub["plan"].as_str().unwrap_or("CLOUD").to_string();
         self.audit_cloud("cloud.verify", &format!("Token Cloud diverifikasi ({plan})"));
         self.emit(json!({ "type": "status" }));
@@ -886,6 +891,7 @@ impl Core {
             d.cloud = true;
             d.remote = None;
         })?;
+        let _ = self.catch_up_cloud();
         // Tarik seluruh data sekolah supaya aplikasi langsung berisi. Gagal jaringan
         // tidak membatalkan klaim: data menyusul pada tarikan berkala. Galatnya tetap
         // dilaporkan (`pull_error`) supaya UI bisa memberi tahu, bukan diam saja
@@ -1007,6 +1013,30 @@ impl Core {
         });
     }
 
+    /// Catch-up **sekali per perangkat**: mengantrekan SEMUA data lokal ke Cloud.
+    ///
+    /// Menutup celah lama: `record_cloud_change` melewatkan baris yang dibuat
+    /// SEBELUM langganan Cloud aktif, dan satu-satunya pengantar massal dulu hanya
+    /// ada di alur pemulihan backup — akibatnya data yang dibuat sebelum verifikasi
+    /// kode Cloud tidak pernah terkirim. Ditandai `cloud_catch_up_done` supaya
+    /// berjalan sekali (antrean yang sudah PENDING tetap dilewati `enqueue_all`).
+    fn catch_up_cloud(&self) -> AppResult<usize> {
+        let (state, _) = self.cloud.local_state();
+        if state != "ACTIVE" {
+            return Ok(0);
+        }
+        let sudah = self.with_db(|c| settings::get(c, "cloud_catch_up_done"))?;
+        if sudah == "1" {
+            return Ok(0);
+        }
+        let n = self.with_db(|c| sync::enqueue_all(c))?;
+        self.with_db(|c| settings::put(c, "cloud_catch_up_done", "1"))?;
+        if n > 0 {
+            eprintln!("[cloud] catch-up: {n} baris lokal diantrekan ke Cloud");
+        }
+        Ok(n)
+    }
+
     /// Satu siklus: tarik data Cloud dulu, lalu kirim antrean lokal, lalu unggah foto.
     /// Saat GRACE/EXPIRED penulisan tidak dicoba sama sekali (RLS juga menolak),
     /// tetapi pembacaan tetap tersedia lewat `cloud.pull` / Backup Cloud.
@@ -1027,6 +1057,9 @@ impl Core {
             if state != "ACTIVE" {
                 return Ok(0);
             }
+            // Catch-up sekali untuk perangkat yang sudah Cloud-aktif sebelum
+            // pembaruan aplikasi: data pra-verifikasi kini ikut diantrekan.
+            let _ = self.catch_up_cloud();
             let mut n = 0usize;
             let mut menarik = 0usize;
             let mut gagal: Option<AppError> = None;
