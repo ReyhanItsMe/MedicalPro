@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::{sync::broadcast, task::JoinHandle};
@@ -531,6 +531,16 @@ impl Core {
         })
         .await?;
         let (v, table) = out?;
+        if table == Some("school_account") {
+            // Profil sekolah berubah (account.update): dorong ke Cloud agar
+            // perangkat Client Cloud milik sekolah ini ikut memperbarui tampilan.
+            let me = self.clone();
+            tokio::spawn(async move {
+                if let Err(e) = me.push_school_profile().await {
+                    eprintln!("[cloud] push profil sekolah gagal: {e}");
+                }
+            });
+        }
         if table.is_some() {
             self.schedule_sync();
         }
@@ -838,6 +848,11 @@ impl Core {
         // Catch-up: data yang dibuat sebelum Cloud aktif ikut tersinkron sekarang.
         if aktif {
             let _ = self.catch_up_cloud();
+            // Profil Host (nama/tingkat/tahun/pembina) ikut dituliskan ke Cloud
+            // untuk perangkat Client Cloud milik sekolah yang sama.
+            if let Err(e) = self.push_school_profile().await {
+                eprintln!("[cloud] push profil sekolah gagal: {e}");
+            }
             self.schedule_sync();
         }
         let plan = sub["plan"].as_str().unwrap_or("CLOUD").to_string();
@@ -1037,6 +1052,75 @@ impl Core {
         Ok(n)
     }
 
+    /// Host menuliskan profil sekolah (nama/tingkat/tahun ajaran/pembina/username)
+    /// ke baris `schools` Cloud supaya perangkat Client Cloud menampilkannya juga.
+    async fn push_school_profile(self: &Arc<Self>) -> AppResult<()> {
+        if lock(&self.device).mode != Mode::Host {
+            return Ok(());
+        }
+        if !self.cloud.signed_in() {
+            return Ok(());
+        }
+        let Some(school) = self.cloud.school_id() else { return Ok(()) };
+        let Some(acc) = self.with_db(|c| account::get(c))? else { return Ok(()) };
+        let profil = json!({
+            "name": acc["school_name"],
+            "level": acc["school_level"],
+            "academic_year": acc["academic_year"],
+            "advisor_name": acc["advisor_name"],
+            "username": acc["username"],
+        });
+        self.cloud.school_profile_save(&school, &profil).await?;
+        Ok(())
+    }
+
+    /// Client Cloud mengisi `school_account` lokal dari profil `schools` Cloud:
+    /// nama sekolah, tingkat, tahun ajaran, dan pembina tampil tanpa onboarding
+    /// (Client tidak punya form registrasi). Host di-skip: dialah sumber kebenaran.
+    /// Mengembalikan true bila profil benar-benar berubah (untuk emit ke UI).
+    fn apply_school_profile(&self, v: &Value) -> AppResult<bool> {
+        let nama = v["name"].as_str().unwrap_or("").trim().to_string();
+        let level = v["level"].as_str().unwrap_or("").trim().to_uppercase();
+        // Tingkat harus dikenal skema lokal (CHECK school_account.school_level).
+        if nama.is_empty() || !["SD", "SMP", "SMA", "SMK", "KULIAH"].contains(&level.as_str()) {
+            return Ok(false);
+        }
+        let tahun = v["academic_year"].as_str().unwrap_or("").trim().to_string();
+        let pembina = v["advisor_name"].as_str().unwrap_or("").trim().to_string();
+        let user = v["username"].as_str().unwrap_or("admin-uks").trim().to_string();
+        let berubah: bool = self.with_db(|c| {
+            let lama: Option<(String, String, String, String, Option<String>)> = c
+                .query_row(
+                    "SELECT school_name, school_level, academic_year, username, advisor_name FROM school_account WHERE id = 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()?;
+            let sudah_sama = matches!(&lama, Some((n, l, t, u, p))
+                if n == &nama && l == &level && t == &tahun && u == &user
+                    && p.as_deref().unwrap_or("").trim() == pembina);
+            if sudah_sama {
+                return Ok(false);
+            }
+            c.execute(
+                "INSERT INTO school_account(id, school_name, school_level, username, password_hash, academic_year, advisor_name, created_at)
+                 VALUES (1, ?1, ?2, ?3, '', ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET school_name = excluded.school_name, school_level = excluded.school_level,
+                   username = excluded.username, academic_year = excluded.academic_year, advisor_name = excluded.advisor_name",
+                params![
+                    nama,
+                    level,
+                    user,
+                    tahun,
+                    if pembina.is_empty() { None } else { Some(pembina.clone()) },
+                    now_str(),
+                ],
+            )?;
+            Ok(true)
+        })?;
+        Ok(berubah)
+    }
+
     /// Satu siklus: tarik data Cloud dulu, lalu kirim antrean lokal, lalu unggah foto.
     /// Saat GRACE/EXPIRED penulisan tidak dicoba sama sekali (RLS juga menolak),
     /// tetapi pembacaan tetap tersedia lewat `cloud.pull` / Backup Cloud.
@@ -1177,6 +1261,20 @@ impl Core {
                     if gagal.is_none() {
                         gagal = Some(e);
                     }
+                }
+            }
+        }
+        // Profil sekolah: Host menulis baris `schools`, perangkat Client Cloud
+        // membacanya supaya nama/tingkat/tahun/pembina terisi tanpa onboarding.
+        match self.cloud.school_profile(&school).await {
+            Ok(v) => {
+                if self.apply_school_profile(&v)? {
+                    self.emit(json!({ "type": "changed", "table": "school_account" }));
+                }
+            }
+            Err(e) => {
+                if gagal.is_none() {
+                    gagal = Some(e);
                 }
             }
         }
@@ -2235,5 +2333,49 @@ mod uji {
         let core = Core::new(&dir_uji("backup")).unwrap();
         let e = core.backup_bytes().err().map(|x| x.to_string()).unwrap();
         assert!(e.contains("Akun Pusat"), "{e}");
+    }
+
+    #[test]
+    fn client_cloud_mengisi_profil_sekolah_dari_cloud() {
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let core = Core::new_with_verifying_key(&dir_uji("profil"), sk.verifying_key().to_bytes()).unwrap();
+        core.ensure_db().unwrap();
+        core.save_device(|d| d.mode = Mode::Client).unwrap();
+
+        let profil = json!({
+            "name": "SMK Al-Marwah Pamengpeuk",
+            "level": "SMK",
+            "academic_year": "2026/2027",
+            "advisor_name": "Bu Rina",
+            "username": "admin-uks",
+        });
+        assert!(core.apply_school_profile(&profil).unwrap(), "profil pertama diterapkan");
+        let acc = core.with_db(|c| account::get(c)).unwrap().unwrap();
+        assert_eq!(acc["school_name"], "SMK Al-Marwah Pamengpeuk");
+        assert_eq!(acc["school_level"], "SMK");
+        assert_eq!(acc["academic_year"], "2026/2027");
+        assert_eq!(acc["advisor_name"], "Bu Rina");
+        assert_eq!(acc["username"], "admin-uks");
+
+        // Sama persis → tidak ada perubahan (tidak spam emit ke UI).
+        assert!(!core.apply_school_profile(&profil).unwrap());
+
+        // Perubahan pembina diterapkan.
+        let mut baru = profil.clone();
+        baru["advisor_name"] = json!("Bu Sari");
+        assert!(core.apply_school_profile(&baru).unwrap());
+        let acc = core.with_db(|c| account::get(c)).unwrap().unwrap();
+        assert_eq!(acc["advisor_name"], "Bu Sari");
+
+        // Tingkat tak dikenal (melanggar CHECK skema) ditolak apa adanya.
+        assert!(!core.apply_school_profile(&json!({ "name": "X", "level": "TK" })).unwrap());
+        // Nama kosong ditolak.
+        assert!(!core.apply_school_profile(&json!({ "name": "", "level": "SMK" })).unwrap());
+
+        // Host adalah sumber kebenaran: apply di-skip apa pun isinya.
+        core.save_device(|d| d.mode = Mode::Host).unwrap();
+        assert!(!core.apply_school_profile(&json!({ "name": "Lain Sekali", "level": "SMA" })).unwrap());
+        let acc = core.with_db(|c| account::get(c)).unwrap().unwrap();
+        assert_eq!(acc["school_name"], "SMK Al-Marwah Pamengpeuk", "Host tidak tertimpa");
     }
 }

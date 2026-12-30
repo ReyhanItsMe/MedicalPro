@@ -290,3 +290,39 @@ async fn galat_server_dipetakan_dengan_pesan_yang_jelas() {
     assert!(err.to_string().contains("PGRST106"), "{err}");
     bersih();
 }
+
+#[tokio::test]
+async fn profil_sekolah_disimpan_dan_dibaca_dengan_url_yang_benar() {
+    let _g = MOCK_GUARD.lock().await;
+    let (cloud, log, routes) = baru();
+    {
+        let mut r = routes.lock().unwrap();
+        r.insert("POST /auth/v1/token".into(), (200, SESI_JSON.into()));
+        r.insert("PATCH /rest/v1/schools".into(), (204, String::new()));
+        r.insert(
+            "GET /rest/v1/schools".into(),
+            (
+                200,
+                r#"[{"name":"SMK Al-Marwah Pamengpeuk","level":"SMK","academic_year":"2026/2027","advisor_name":"Bu Rina","username":"admin-uks"}]"#.into(),
+            ),
+        );
+    }
+    let url = spawn_mock(routes.clone(), log.clone()).await;
+    std::env::set_var("MEDPRO_CLOUD_URL", &url);
+    cloud.sign_in("uji@example.com", "rahasia-panjang").await.unwrap();
+
+    cloud
+        .school_profile_save("s-1", &json!({ "name": "SMK Al-Marwah Pamengpeuk", "level": "SMK", "username": "admin-uks" }))
+        .await
+        .unwrap();
+    let l = log.lock().unwrap();
+    let patch = l.iter().find(|x| x.contains("PATCH /rest/v1/schools?id=eq.s-1")).expect("PATCH profil tercatat");
+    assert!(patch.contains("\"name\":\"SMK Al-Marwah Pamengpeuk\""), "{patch}");
+    drop(l);
+
+    let p = cloud.school_profile("s-1").await.unwrap();
+    assert_eq!(p["name"], json!("SMK Al-Marwah Pamengpeuk"));
+    assert_eq!(p["level"], json!("SMK"));
+    assert_eq!(p["advisor_name"], json!("Bu Rina"));
+    bersih();
+}

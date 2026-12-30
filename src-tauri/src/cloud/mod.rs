@@ -557,6 +557,42 @@ impl Cloud {
         self.send(reqwest::Method::GET, &format!("/rest/v1/{path_and_query}"), None, Some(&token)).await
     }
 
+    /// Profil sekolah dari baris `schools` Cloud (nama, tingkat, tahun ajaran,
+    /// pembina, username). Dipakai perangkat Client Cloud untuk mengisi profil
+    /// lokal tanpa onboarding.
+    pub async fn school_profile(&self, school_id: &str) -> AppResult<Value> {
+        let token = self.token().await?;
+        let v = self
+            .send_h(
+                reqwest::Method::GET,
+                &format!(
+                    "/rest/v1/schools?id=eq.{school_id}&select=name,level,academic_year,advisor_name,username"
+                ),
+                None,
+                Some(&token),
+                &[],
+                TIMEOUT_NORMAL,
+            )
+            .await?;
+        Ok(v.as_array().and_then(|a| a.first().cloned()).unwrap_or(Value::Null))
+    }
+
+    /// Host menuliskan profil sekolah lokal ke baris `schools` Cloud.
+    /// RLS: hanya anggota berperan OWNER/ADVISOR (Akun Pusat) yang boleh mengubah.
+    pub async fn school_profile_save(&self, school_id: &str, profil: &Value) -> AppResult<()> {
+        let token = self.token().await?;
+        self.send_h(
+            reqwest::Method::PATCH,
+            &format!("/rest/v1/schools?id=eq.{school_id}"),
+            Some(profil),
+            Some(&token),
+            &[("prefer", "return=minimal")],
+            TIMEOUT_NORMAL,
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// ID sekolah Cloud dari status langganan terakhir.
     pub fn school_id(&self) -> Option<String> {
         lock(&self.state)
