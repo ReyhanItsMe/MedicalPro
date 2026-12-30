@@ -280,7 +280,7 @@ use crate::utils::{now_str, today_str};
 
     #[test]
     fn stok_menipis_diberi_tahu_sekali_lalu_dedup() {
-        let mut c = db_uji();
+        let c = db_uji();
         c.execute(
             "INSERT INTO inventory_items(name, category, unit, min_stock, updated_at) VALUES ('Paracetamol','Obat','tablet',10,?1)",
             [now_str()],
@@ -291,7 +291,7 @@ use crate::utils::{now_str, today_str};
             [now_str()],
         )
         .unwrap();
-        let d1 = sync(&mut c).unwrap();
+        let d1 = sync(&c).unwrap();
         let baru1 = d1.value["created"].as_array().unwrap().len();
         assert!(baru1 >= 1, "stok menipis harus membuat notifikasi");
         assert!(
@@ -299,20 +299,20 @@ use crate::utils::{now_str, today_str};
             "{d1:?}"
         );
         // Sinkron kedua di hari yang sama tidak mengulang (dedup per hari).
-        let d2 = sync(&mut c).unwrap();
+        let d2 = sync(&c).unwrap();
         assert_eq!(d2.value["created"].as_array().unwrap().len(), 0, "dedup gagal");
     }
 
     #[test]
     fn kapasitas_uks_hampir_penuh_dan_terlampaui() {
-        let mut c = db_uji();
+        let c = db_uji();
         settings::put(&c, "uks_capacity", "1").unwrap();
         pasien_istirahat(&c, 0);
-        let d = sync(&mut c).unwrap();
+        let d = sync(&c).unwrap();
         let a = d.value["created"].as_array().unwrap();
         assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").contains("hampir penuh")), "{d:?}");
         pasien_istirahat(&c, 0);
-        let d = sync(&mut c).unwrap();
+        let d = sync(&c).unwrap();
         assert!(
             d.value["created"].as_array().unwrap().iter().any(|x| x["title"].as_str().unwrap_or("").contains("terlampaui")),
             "{d:?}"
@@ -321,14 +321,14 @@ use crate::utils::{now_str, today_str};
 
     #[test]
     fn istirahat_lebih_dari_batas_jam_diberi_tahu_per_kunjungan() {
-        let mut c = db_uji();
+        let c = db_uji();
         pasien_istirahat(&c, 8);
         pasien_istirahat(&c, 1); // baru 1 jam: belum perlu
-        let d = sync(&mut c).unwrap();
+        let d = sync(&c).unwrap();
         let a = d.value["created"].as_array().unwrap();
         assert_eq!(a.iter().filter(|x| x["title"].as_str().unwrap_or("").contains("jam istirahat")).count(), 1);
         // Dedup per kunjungan: sinkron ulang tetap tenang.
-        let d = sync(&mut c).unwrap();
+        let d = sync(&c).unwrap();
         assert!(d.value["created"].as_array().unwrap().iter().all(|x| !x["title"]
             .as_str()
             .unwrap_or("")
@@ -337,7 +337,7 @@ use crate::utils::{now_str, today_str};
 
     #[test]
     fn kedaluwarsa_mendekati_mengikuti_pengaturan_peringatan() {
-        let mut c = db_uji();
+        let c = db_uji();
         let dekat = (utils::now() + chrono::Duration::days(3)).date().to_string();
         let jauh = (utils::now() + chrono::Duration::days(40)).date().to_string();
         c.execute(
@@ -350,7 +350,7 @@ use crate::utils::{now_str, today_str};
             params![dekat, now_str()],
         )
         .unwrap();
-        let d = sync(&mut c).unwrap();
+        let d = sync(&c).unwrap();
         assert!(
             d.value["created"].as_array().unwrap().iter().any(|x| x["title"].as_str().unwrap_or("").contains("kedaluwarsa")),
             "{d:?}"
@@ -361,7 +361,7 @@ use crate::utils::{now_str, today_str};
             params![jauh, now_str()],
         )
         .unwrap();
-        let d = sync(&mut c).unwrap();
+        let d = sync(&c).unwrap();
         assert!(d.value["created"].as_array().unwrap().iter().all(|x| !x["title"]
             .as_str()
             .unwrap_or("")
@@ -370,7 +370,7 @@ use crate::utils::{now_str, today_str};
 
     #[test]
     fn agenda_dan_tindak_lanjut_dokter_diberi_tahu() {
-        let mut c = db_uji();
+        let c = db_uji();
         c.execute(
             "INSERT INTO calendar_events(date, title, kind, created_at) VALUES (?1,'Rapat UKS','REMINDER',?2)",
             params![today_str(), now_str()],
@@ -387,7 +387,7 @@ use crate::utils::{now_str, today_str};
             [now_str()],
         )
         .unwrap();
-        let d = sync(&mut c).unwrap();
+        let d = sync(&c).unwrap();
         let a = d.value["created"].as_array().unwrap();
         assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").to_lowercase().contains("pengingat hari ini")), "{d:?}");
         assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").to_lowercase().contains("tindak lanjut dokter")), "{d:?}");
@@ -395,7 +395,7 @@ use crate::utils::{now_str, today_str};
 
     #[test]
     fn tandai_dibaca_menurunkan_jumlah_belum_dibaca() {
-        let mut c = db_uji();
+        let c = db_uji();
         c.execute("INSERT OR IGNORE INTO classes(name) VALUES ('X IPA 1')", []).unwrap();
         c.execute(
             "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, ?1)",
@@ -407,7 +407,7 @@ use crate::utils::{now_str, today_str};
             [utils::fmt(utils::now() - chrono::Duration::hours(9))],
         )
         .unwrap();
-        sync(&mut c).unwrap();
+        sync(&c).unwrap();
         let v = list(&c).unwrap();
         assert!(v["unread"].as_i64().unwrap() >= 1);
         let id = v["items"][0]["id"].as_i64().unwrap();

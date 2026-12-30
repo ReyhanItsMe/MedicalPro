@@ -17,7 +17,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// Env `MEDPRO_CLOUD_URL` global ke proses: semua uji mock berjalan serial.
-static MOCK_GUARD: Mutex<()> = Mutex::new(());
+/// Pakai `tokio::sync::Mutex` agar guard boleh dipegang lintas `.await`
+/// (clippy `await_holding_lock` menolak `std::sync::Mutex` di test async).
+static MOCK_GUARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 type Log = Arc<Mutex<Vec<String>>>;
 type Routes = Arc<Mutex<HashMap<String, (u16, String)>>>;
@@ -99,7 +101,7 @@ fn klasifikasi_galat_sesi_dan_kredensial() {
 
 #[tokio::test]
 async fn sign_in_menyimpan_sesi_dan_menormalkan_email() {
-    let _g = MOCK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOCK_GUARD.lock().await;
     let (cloud, log, routes) = baru();
     routes.lock().unwrap().insert("POST /auth/v1/token".into(), (200, SESI_JSON.into()));
     let url = spawn_mock(routes.clone(), log.clone()).await;
@@ -112,7 +114,7 @@ async fn sign_in_menyimpan_sesi_dan_menormalkan_email() {
 
 #[tokio::test]
 async fn sign_in_email_tak_valid_ditolak_tanpa_jaringan() {
-    let _g = MOCK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOCK_GUARD.lock().await;
     let (cloud, log, routes) = baru();
     let url = spawn_mock(routes.clone(), log.clone()).await;
     std::env::set_var("MEDPRO_CLOUD_URL", &url);
@@ -124,7 +126,7 @@ async fn sign_in_email_tak_valid_ditolak_tanpa_jaringan() {
 
 #[tokio::test]
 async fn verifikasi_token_cloud_berhasil_lengkap() {
-    let _g = MOCK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOCK_GUARD.lock().await;
     let (cloud, log, routes) = baru();
     {
         let mut r = routes.lock().unwrap();
@@ -173,7 +175,7 @@ async fn verifikasi_token_cloud_berhasil_lengkap() {
 
 #[tokio::test]
 async fn verifikasi_token_tidak_dikenal_ditolak_dan_diingat() {
-    let _g = MOCK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOCK_GUARD.lock().await;
     let (cloud, log, routes) = baru();
     {
         let mut r = routes.lock().unwrap();
@@ -205,7 +207,7 @@ async fn verifikasi_token_tidak_dikenal_ditolak_dan_diingat() {
 
 #[tokio::test]
 async fn redeem_belum_terdaftar_mengembalikan_none() {
-    let _g = MOCK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOCK_GUARD.lock().await;
     let (cloud, log, routes) = baru();
     {
         let mut r = routes.lock().unwrap();
@@ -223,7 +225,7 @@ async fn redeem_belum_terdaftar_mengembalikan_none() {
 
 #[tokio::test]
 async fn upsert_tanpa_sesi_cloud_ditolak_jelas() {
-    let _g = MOCK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOCK_GUARD.lock().await;
     let (cloud, log, routes) = baru();
     let url = spawn_mock(routes.clone(), log.clone()).await;
     std::env::set_var("MEDPRO_CLOUD_URL", &url);
@@ -235,7 +237,7 @@ async fn upsert_tanpa_sesi_cloud_ditolak_jelas() {
 
 #[tokio::test]
 async fn storage_put_get_roundtrip() {
-    let _g = MOCK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOCK_GUARD.lock().await;
     let (cloud, log, routes) = baru();
     {
         let mut r = routes.lock().unwrap();
@@ -256,7 +258,7 @@ async fn storage_put_get_roundtrip() {
 
 #[tokio::test]
 async fn ping_menjawab_dengan_status_dan_waktu() {
-    let _g = MOCK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOCK_GUARD.lock().await;
     let (cloud, log, routes) = baru();
     routes.lock().unwrap().insert("GET /rest/v1/".into(), (200, "{}".into()));
     let url = spawn_mock(routes.clone(), log.clone()).await;
@@ -270,7 +272,7 @@ async fn ping_menjawab_dengan_status_dan_waktu() {
 
 #[tokio::test]
 async fn galat_server_dipetakan_dengan_pesan_yang_jelas() {
-    let _g = MOCK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOCK_GUARD.lock().await;
     let (cloud, log, routes) = baru();
     {
         let mut r = routes.lock().unwrap();
