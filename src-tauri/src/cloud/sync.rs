@@ -602,13 +602,15 @@ mod tests {
     #[test]
     fn baris_tanpa_induk_ditunda_bukan_dibuang() {
         let c = uji();
+        // Kelas ada (kunci asing lokal terpenuhi) tetapi belum punya `cloud_id`:
+        // artinya antrean induk belum terkirim.
+        c.execute("INSERT INTO classes(name) VALUES ('X')", []).unwrap();
         c.execute(
             "INSERT INTO patients(full_name, class_id, created_at) VALUES ('Siti', 1, '2026-12-29 08:00:00')",
             [],
         )
         .unwrap();
         let local = row_payload(&c, "patients", 1).unwrap();
-        // classes id 1 belum punya cloud_id -> payload belum bisa dibuat.
         assert!(cloud_row(&c, "patients", &local, "school-1", &new_cloud_id()).is_none());
     }
 
