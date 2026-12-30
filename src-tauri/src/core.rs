@@ -483,17 +483,14 @@ impl Core {
             let _ = self.with_db(|c| settings::put(c, kunci, &epoch_ms().to_string()));
             return;
         }
-        match self.pull_cloud(true).await {
-            Ok(n) => {
-                let _ = self.with_db(|c| settings::put(c, kunci, &epoch_ms().to_string()));
-                for t in &beda {
-                    self.emit(json!({ "type": "changed", "table": t }));
-                }
-                if n > 0 {
-                    self.emit(json!({ "type": "status" }));
-                }
+        if let Ok(n) = self.pull_cloud(true).await {
+            let _ = self.with_db(|c| settings::put(c, kunci, &epoch_ms().to_string()));
+            for t in &beda {
+                self.emit(json!({ "type": "changed", "table": t }));
             }
-            Err(_) => {}
+            if n > 0 {
+                self.emit(json!({ "type": "status" }));
+            }
         }
     }
 
