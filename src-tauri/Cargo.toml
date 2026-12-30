@@ -1,6 +1,6 @@
 [package]
 name = "medicalpro"
-version = "1.15.0"
+version = "1.15.1"
 description = "Aplikasi manajemen UKS mandiri, local-first"
 edition = "2021"
 rust-version = "1.88"

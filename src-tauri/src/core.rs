@@ -417,6 +417,7 @@ impl Core {
             // ---- Cloud (Akses Online). Semua lewat pintu IPC yang sama. ----
             "cloud.status" => return Ok(self.cloud_payload()),
             "cloud.logout" => return self.cloud_logout(),
+            "cloud.ping" => return self.cloud_ping().await,
             "cloud.activate" => return self.cloud_activate(a).await,
             "cloud.refresh" => return self.cloud_refresh().await,
             "cloud.pair" => return self.cloud_pair(a).await,
@@ -539,6 +540,14 @@ impl Core {
     /// Tidak ada paket/durasi yang dikirim dari aplikasi: masa aktif dan paket
     /// sepenuhnya ditetapkan admin saat menerbitkan token, lalu diperiksa Server
     /// Pusat (nama sekolah + ID lisensi offline + masa berlaku).
+    /// "Tes Koneksi": memastikan Server Pusat terjangkau sebelum hal lain dicoba.
+    ///
+    /// Tidak butuh lisensi aktif maupun akun, karena tujuannya hanya menilai
+    /// jaringan. Pesan galatnya berasal dari `cloud::ping` (DNS/TLS/koneksi/waktu).
+    async fn cloud_ping(self: Arc<Self>) -> AppResult<Value> {
+        self.cloud.ping().await
+    }
+
     async fn cloud_activate(self: Arc<Self>, a: Value) -> AppResult<Value> {
         if lock(&self.device).mode != Mode::Host {
             return biz("Verifikasi Cloud hanya bisa dilakukan di perangkat Akun Pusat (Host)");

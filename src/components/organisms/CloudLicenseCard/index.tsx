@@ -1,4 +1,4 @@
-import { Cloud, CloudOff, KeyRound, RefreshCw, ShieldCheck, TimerReset } from 'lucide-react'
+import { Cloud, CloudOff, KeyRound, RefreshCw, ShieldCheck, TimerReset, Wifi } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
@@ -32,7 +32,10 @@ const STATUS_TEXT = {
  * berhenti dan pengguna mendapat penjelasan.
  */
 const UI_TIMEOUT_MS = 20_000
-const TIMEOUT_TEXT = 'Server Pusat tidak menjawab dalam 20 detik. Periksa koneksi internet, lalu coba lagi.'
+/** Tes koneksi boleh lebih pendek: hanya satu permintaan ringan ke Server Pusat. */
+const PING_TIMEOUT_MS = 8_000
+const TIMEOUT_TEXT = 'Verifikasi belum selesai dalam 20 detik. Periksa koneksi internet, lalu coba lagi.'
+const PING_TIMEOUT_TEXT = 'Server Pusat tidak menjawab dalam 8 detik. Sinyal internet mungkin lambat.'
 const OFFLINE_TEXT = 'Tidak ada koneksi internet. Sambungkan perangkat ke internet untuk memverifikasi kode Cloud.'
 
 export function CloudLicenseCard() {
@@ -68,6 +71,27 @@ export function CloudLicenseCard() {
       toast('error', errorMessage(e))
     } finally {
       setBusy(null)
+    }
+  }
+
+  /**
+   * Menanyakan langsung ke Server Pusat apakah benar-benar terjangkau.
+   *
+   * Dipakai sebelum verifikasi: lebih cepat dan jauh lebih jelas daripada menunggu
+   * 20 detik lalu menebak "tidak ada internet" padahal internet perangkat hidup.
+   * Galat DNS/TLS/koneksi/batas waktu diteruskan apa adanya dari Rust.
+   */
+  const ping = async (): Promise<boolean> => {
+    try {
+      const r = await withTimeout(
+        call<{ ok: boolean; ms: number }>('cloud.ping'),
+        PING_TIMEOUT_MS,
+        PING_TIMEOUT_TEXT,
+      )
+      return r?.ok !== false
+    } catch (e) {
+      toast('error', errorMessage(e))
+      return false
     }
   }
 
@@ -173,7 +197,15 @@ export function CloudLicenseCard() {
               }
               setCodeError(null)
               setCode(kode)
-              void run('verify', 'cloud.activate', { code: kode }, 'Token Cloud berhasil diverifikasi')
+              void (async () => {
+                // Periksa jaringan lebih dulu: bila server memang tidak terjangkau,
+                // pengguna langsung tahu penyebabnya tanpa menunggu 20 detik.
+                setBusy('verify')
+                const sehat = await ping()
+                setBusy(null)
+                if (!sehat) return
+                void run('verify', 'cloud.activate', { code: kode }, 'Token Cloud berhasil diverifikasi')
+              })()
             }}
           >
             <CustomInput
@@ -211,6 +243,21 @@ export function CloudLicenseCard() {
             tidak perlu dipilih di sini.
           </p>
           <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              icon={Wifi}
+              loading={busy === 'ping'}
+              onClick={() => {
+                setBusy('ping')
+                void ping()
+                  .then((sehat) => {
+                    if (sehat) toast('success', 'Server Pusat terjangkau', 'Koneksi internet perangkat siap dipakai.')
+                  })
+                  .finally(() => setBusy(null))
+              }}
+            >
+              Tes Koneksi
+            </Button>
             <Button
               variant="secondary"
               icon={RefreshCw}

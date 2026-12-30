@@ -41,8 +41,13 @@ const TIMEOUT_VERIFY: Duration = Duration::from_secs(12);
 /// Batas waktu membuka koneksi TCP/TLS.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Batas waktu **total** satu klik "Verifikasi" (login + klaim + baca status).
-/// Beberapa request berurutan tidak boleh menumpuk melewati angka ini.
-const VERIFY_TOTAL: Duration = Duration::from_secs(15);
+/// Beberapa request berurutan tidak boleh menumpuk melewati angka ini. Angkanya
+/// sengaja di bawah jaring pengaman tampilan (20 detik) supaya jawaban Rust selalu
+/// sampai lebih dulu; pengguna tidak pernah melihat pesan "tidak menjawab".
+const VERIFY_TOTAL: Duration = Duration::from_secs(12);
+
+/// Batas waktu pemeriksaan koneksi ke Server Pusat ("Tes Koneksi").
+const TIMEOUT_PING: Duration = Duration::from_secs(6);
 
 /// Format resmi token Cloud dari RPC `admin_grant_cloud_license`
 /// (`supabase/migrations/013_token_cloud.sql` → `cloud_token_baru()`):
@@ -79,6 +84,38 @@ pub fn valid_cloud_code(raw: &str) -> bool {
         && sisa
             .iter()
             .all(|p| p.len() == 4 && p.chars().all(|x| matches!(x, '0'..='9' | 'A'..='F')))
+}
+
+/// Menerjemahkan kegagalan transport (DNS, TLS, koneksi, batas waktu) menjadi
+/// kalimat yang bisa ditindaklanjuti pengguna. Dipakai "Tes Koneksi" agar pesan
+/// ambigu seperti "tidak ada internet" tidak dipakai saat internetnya justru hidup.
+fn ping_error(e: &reqwest::Error) -> AppError {
+    let detail = e.to_string().to_lowercase();
+    if e.is_timeout() {
+        return biz(format!(
+            "Server Pusat tidak menjawab dalam {} detik. Sinyal internet mungkin lambat.",
+            TIMEOUT_PING.as_secs()
+        ));
+    }
+    if detail.contains("dns") || detail.contains("lookup") || detail.contains("resolve") {
+        return biz(
+            "Nama server Pusat tidak bisa dicari (masalah DNS). Coba matikan lalu nyalakan data/Wi-Fi, \
+             atau ganti ke jaringan lain.",
+        );
+    }
+    if detail.contains("tls") || detail.contains("certificate") || detail.contains("handshake") {
+        return biz(
+            "Koneksi aman ke Server Pusat gagal (sertifikat/jam perangkat). Periksa tanggal & jam HP, \
+             lalu coba lagi.",
+        );
+    }
+    if e.is_connect() {
+        return biz(
+            "Tidak bisa membuka koneksi ke Server Pusat. Internet perangkat lain, tetapi server tidak \
+             terjangkau dari jaringan ini (mungkin diblokir). Coba jaringan lain.",
+        );
+    }
+    AppError::Network(format!("Koneksi ke Server Pusat gagal: {e}"))
 }
 
 /// Pesan seragam (bahasa awam) saat token lolos format tetapi tidak terdaftar di
@@ -741,8 +778,32 @@ impl Cloud {
     }
 
     /// Cek ulang status langganan ke server (tombol "Perbarui Status Langganan").
+    /// Memeriksa apakah Server Pusat benar-benar terjangkau dari perangkat ini.
+    ///
+    /// Dipakai sebelum verifikasi token dan oleh tombol "Tes Koneksi". Jawaban HTTP
+    /// apa pun (termasuk 401/404) berarti jaringan sehat; yang dianggap gagal hanya
+    /// kegagalan transport, dan pesannya dibedakan (DNS, TLS, koneksi, batas waktu).
+    pub async fn ping(&self) -> AppResult<Value> {
+        let started = std::time::Instant::now();
+        let rs = self
+            .http
+            .get(format!("{SUPABASE_URL}/rest/v1/"))
+            .timeout(TIMEOUT_PING)
+            .header("apikey", SUPABASE_KEY)
+            .send()
+            .await
+            .map_err(|e| ping_error(&e))?;
+        Ok(json!({
+            "ok": true,
+            "status": rs.status().as_u16(),
+            "ms": started.elapsed().as_millis() as u64,
+        }))
+    }
+
     pub async fn refresh(&self) -> AppResult<Value> {
-        let v = self.rpc("cloud_subscription", json!({})).await?;
+        // Tombol "Perbarui Status Langganan" ditunggu pengguna, jadi memakai batas
+        // waktu jalur verifikasi (12 detik), bukan batas sinkronisasi (30 detik).
+        let v = self.rpc_fast("cloud_subscription", json!({})).await?;
         self.store_subscription(v.clone())?;
         Ok(v)
     }

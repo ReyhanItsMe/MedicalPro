@@ -76,6 +76,37 @@ if (existsSync(defaultRules)) {
   console.log('[android] proguard-rules.pro dibuat dengan aturan ML Kit.')
 }
 
+// ---------- 2b. Izin jaringan ----------
+// Proyek Gradle hasil `tauri android init` tidak selalu memuat izin ini, padahal
+// tanpa INTERNET semua panggilan Rust ke Server Pusat gagal/tergantung, dan tanpa
+// ACCESS_NETWORK_STATE `navigator.onLine` di WebView selalu melaporkan "online"
+// sehingga tombol verifikasi tidak pernah tahu perangkat sedang offline.
+const MANIFEST = join(APP, 'src/main/AndroidManifest.xml')
+const PERMISSIONS = [
+  ['android.permission.INTERNET', 'akses internet ke Server Pusat'],
+  ['android.permission.ACCESS_NETWORK_STATE', 'status koneksi untuk tombol verifikasi'],
+]
+if (existsSync(MANIFEST)) {
+  let xml = readFileSync(MANIFEST, 'utf8')
+  const before = xml
+  for (const [name, why] of PERMISSIONS) {
+    if (new RegExp(`android:name="${name.replace(/\./g, '\\.')}"`).test(xml)) continue
+    const tag = `    <uses-permission android:name="${name}" /> <!-- ${why} -->`
+    xml = xml.includes('<application')
+      ? xml.replace(/(\n\s*<application)/, `\n${tag}$1`)
+      : xml.replace('</manifest>', `${tag}\n</manifest>`)
+  }
+  if (xml !== before) {
+    writeFileSync(MANIFEST, xml)
+    console.log('[android] Izin INTERNET & ACCESS_NETWORK_STATE ditambahkan ke AndroidManifest.xml.')
+  } else {
+    console.log('[android] Izin jaringan sudah ada di AndroidManifest.xml.')
+  }
+} else {
+  console.error(`[android] ${MANIFEST} tidak ditemukan. Jalankan "npx tauri android init --ci" lebih dulu.`)
+  process.exit(1)
+}
+
 // ---------- 3. Status bar & navigation bar gelap ----------
 // Android modern (target 35+, edge-to-edge) sering mengabaikan `android:statusBarColor`
 // di tema, jadi kita lakukan dua-duanya: tema XML + MainActivity.kt. Hasilnya bar
