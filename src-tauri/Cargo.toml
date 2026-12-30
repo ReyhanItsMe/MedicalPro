@@ -60,9 +60,15 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 local-ip-address = "0.6"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "macros"] }
 axum = { version = "0.8", features = ["ws"] }
-# TLS memakai fitur publik `rustls` (rustls-platform-verifier): memakai kepercayaan
-# sertifikat bawaan sistem, jadi jalan di Android maupun desktop tanpa flag internal.
+# TLS: reqwest membawa rustls, tetapi verifier-nya DIGANTI di `cloud/mod.rs`
+# dengan akar sertifikat webpki-roots (lihat `tls_bawaan`). `rustls-platform-verifier`
+# bawaan fitur `rustls` butuh init JNI/Java di Android; tanpa itu koneksi gagal atau
+# panik di dalam task sehingga jawaban IPC tidak pernah kembali ke WebView.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+# `rustls` dipakai langsung untuk menyusun ClientConfig berakar webpki-roots.
+# Versinya harus sama dengan rustls yang dipakai reqwest agar tipe ClientConfig cocok.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
+webpki-roots = "1"
 tokio-tungstenite = "0.30"
 futures-util = "0.3"
 

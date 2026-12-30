@@ -140,6 +140,28 @@ jobs:
       - name: Prepare Android icons & ProGuard rules
         run: node scripts/prepare-android-assets.mjs
 
+      # Bukti bahwa izin jaringan benar-benar masuk ke APK. Tanpa INTERNET semua
+      # panggilan Rust ke Server Pusat gagal, dan tanpa ACCESS_NETWORK_STATE
+      # `navigator.onLine` di WebView selalu "online". Daftar izin dicetak ke log
+      # supaya bisa diperiksa tanpa membongkar APK.
+      - name: Verify Android internet permission
+        run: |
+          set -euo pipefail
+          MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "::error::AndroidManifest.xml tidak ditemukan di $MANIFEST"
+            exit 1
+          fi
+          echo "== uses-permission pada $MANIFEST =="
+          grep -o '<uses-permission[^>]*>' "$MANIFEST" || true
+          for izin in android.permission.INTERNET android.permission.ACCESS_NETWORK_STATE; do
+            if ! grep -q "android:name=\"$izin\"" "$MANIFEST"; then
+              echo "::error::Izin $izin tidak ada di AndroidManifest.xml"
+              exit 1
+            fi
+            echo "OK: $izin"
+          done
+
       # Template Gradle Tauri v2 tidak punya signingConfigs -> APK keluar unsigned
       # dan Android menolak dengan "Paket tampaknya tidak valid".
       - name: Patch Gradle release signing

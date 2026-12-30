@@ -86,38 +86,6 @@ pub fn valid_cloud_code(raw: &str) -> bool {
             .all(|p| p.len() == 4 && p.chars().all(|x| matches!(x, '0'..='9' | 'A'..='F')))
 }
 
-/// Menerjemahkan kegagalan transport (DNS, TLS, koneksi, batas waktu) menjadi
-/// kalimat yang bisa ditindaklanjuti pengguna. Dipakai "Tes Koneksi" agar pesan
-/// ambigu seperti "tidak ada internet" tidak dipakai saat internetnya justru hidup.
-fn ping_error(e: &reqwest::Error) -> AppError {
-    let detail = e.to_string().to_lowercase();
-    if e.is_timeout() {
-        return biz(format!(
-            "Server Pusat tidak menjawab dalam {} detik. Sinyal internet mungkin lambat.",
-            TIMEOUT_PING.as_secs()
-        ));
-    }
-    if detail.contains("dns") || detail.contains("lookup") || detail.contains("resolve") {
-        return biz(
-            "Nama server Pusat tidak bisa dicari (masalah DNS). Coba matikan lalu nyalakan data/Wi-Fi, \
-             atau ganti ke jaringan lain.",
-        );
-    }
-    if detail.contains("tls") || detail.contains("certificate") || detail.contains("handshake") {
-        return biz(
-            "Koneksi aman ke Server Pusat gagal (sertifikat/jam perangkat). Periksa tanggal & jam HP, \
-             lalu coba lagi.",
-        );
-    }
-    if e.is_connect() {
-        return biz(
-            "Tidak bisa membuka koneksi ke Server Pusat. Internet perangkat lain, tetapi server tidak \
-             terjangkau dari jaringan ini (mungkin diblokir). Coba jaringan lain.",
-        );
-    }
-    AppError::Network(format!("Koneksi ke Server Pusat gagal: {e}"))
-}
-
 /// Pesan seragam (bahasa awam) saat token lolos format tetapi tidak terdaftar di
 /// Server Pusat — dipakai jalur verifikasi maupun saat kode sudah pernah ditolak.
 fn token_tidak_dikenal() -> AppError {
@@ -157,6 +125,37 @@ struct Persisted {
     /// percobaan berulang pada kode yang sama mendaftarkan akun baru di server.
     #[serde(default)]
     rejected_codes: Vec<String>,
+    /// Catatan galat transport terakhir (DNS, TLS, koneksi, batas waktu).
+    /// Di Android tidak ada terminal, jadi pesan ini disimpan ke `cloud.json` dan
+    /// bisa dibaca dari `cloud.status` untuk memastikan penyebab sebenarnya.
+    #[serde(default)]
+    diag: Vec<String>,
+}
+
+/// Menyisakan 20 catatan diagnostik terakhir.
+fn trim_diag(diag: &mut Vec<String>) {
+    let lebih = diag.len().saturating_sub(20);
+    if lebih > 0 {
+        diag.drain(..lebih);
+    }
+}
+
+/// Menyiapkan TLS untuk semua koneksi ke Server Pusat.
+///
+/// Sengaja **tidak** memakai `rustls-platform-verifier` (fitur `rustls` reqwest
+/// bawaan). Di Android verifier itu perlu konteks JNI/Java yang diinisialisasi
+/// khusus; bila tidak tersedia, pencarian CA store gagal atau panik di dalam task
+/// sehingga jawaban IPC tidak pernah terkirim dan WebView menunggu selamanya.
+/// Dengan akar sertifikat webpki-roots, daftar CA ikut di dalam binary: tidak ada
+/// JNI, tidak ada pembacaan trust store sistem, sama di Android maupun desktop.
+fn tls_bawaan() -> rustls::ClientConfig {
+    let akar = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("versi TLS bawaan rustls selalu didukung")
+        .with_root_certificates(akar)
+        .with_no_client_auth()
 }
 
 pub struct Cloud {
@@ -166,8 +165,44 @@ pub struct Cloud {
     refreshing: tokio::sync::Mutex<()>,
 }
 
+/// Menerjemahkan galat transport reqwest menjadi pesan yang menyebut penyebabnya.
+///
+/// Tanpa ini semua kegagalan tampil sebagai "periksa koneksi internet", padahal
+/// penyebabnya bisa DNS, jam perangkat (sertifikat), atau jaringan yang memblokir.
+fn klasifikasi_net(e: &reqwest::Error, batas: Option<&str>) -> AppError {
+    let detail = e.to_string();
+    let kecil = detail.to_lowercase();
+    if e.is_timeout() {
+        return match batas {
+            Some(b) => AppError::Network(format!("Server Pusat tidak menjawab dalam {b}. Coba lagi.")),
+            None => AppError::Network("Server Pusat tidak menjawab (batas waktu habis). Coba lagi.".into()),
+        };
+    }
+    if kecil.contains("dns") || kecil.contains("lookup") || kecil.contains("resolve") {
+        return AppError::Network(format!(
+            "Nama server Pusat tidak bisa dicari (DNS). Ganti jaringan atau nyalakan ulang data/Wi-Fi. Detail: {detail}"
+        ));
+    }
+    if kecil.contains("tls")
+        || kecil.contains("certificate")
+        || kecil.contains("handshake")
+        || kecil.contains("invalid peer")
+        || kecil.contains("webpki")
+    {
+        return AppError::Network(format!(
+            "Koneksi aman (TLS) ke Server Pusat gagal. Periksa tanggal & jam perangkat. Detail: {detail}"
+        ));
+    }
+    if e.is_connect() {
+        return AppError::Network(format!(
+            "Tidak bisa membuka koneksi ke Server Pusat. Jaringan ini mungkin memblokir. Detail: {detail}"
+        ));
+    }
+    AppError::Network(format!("Cloud tidak terjangkau: {detail}"))
+}
+
 fn net(e: reqwest::Error) -> AppError {
-    AppError::Network(format!("Cloud tidak terjangkau: {e}. Periksa koneksi internet."))
+    klasifikasi_net(&e, None)
 }
 
 /// Padanan galat PostgREST: pesan & kode dari server diteruskan apa adanya.
@@ -186,6 +221,31 @@ fn api_error(status: reqwest::StatusCode, body: &Value) -> AppError {
             AppError::Business("Foto melebihi batas 1 MB. Kompres ulang sebelum mengunggah.".into())
         }
         _ => AppError::Business(text),
+    }
+}
+
+/// Apakah galat ini berarti email+password turunan kode tidak cocok, yaitu akun
+/// cloud untuk kode tersebut memang belum pernah dibuat?
+///
+/// Sengaja ketat: hanya galat 400/401 dari Supabase Auth yang dihitung. Timeout,
+/// DNS, TLS, dan galat 5xx **tidak** termasuk, supaya gangguan jaringan tidak
+/// pernah disalahartikan sebagai "token salah" lalu memicu pendaftaran akun baru.
+fn kredensial_tidak_cocok(e: &AppError) -> bool {
+    match e {
+        AppError::Unauthorized(_) => true,
+        AppError::Business(msg) => {
+            let m = msg.to_lowercase();
+            [
+                "invalid login credentials",
+                "invalid_grant",
+                "invalid grant",
+                "user not found",
+                "email not confirmed",
+            ]
+            .iter()
+            .any(|k| m.contains(k))
+        }
+        _ => false,
     }
 }
 
@@ -224,16 +284,48 @@ pub struct CloudVerify<'a> {
 impl Cloud {
     pub fn new(dir: &Path) -> AppResult<Self> {
         let path = dir.join(SESSION_FILE);
-        let state: Persisted = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut state: Persisted =
+            fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         // Batas waktu total dipasang per request (lihat `send_h`), bukan di sini,
         // supaya jalur verifikasi bisa memakai batas yang lebih pendek.
+        let tls = tls_bawaan();
         let http = reqwest::Client::builder()
+            // Catatan: reqwest mengharapkan `ClientConfig` langsung, bukan `Some(...)`;
+            // bentuk `Some` menghasilkan galat "Unknown TLS backend".
+            .tls_backend_preconfigured(tls)
             .connect_timeout(CONNECT_TIMEOUT)
             .pool_idle_timeout(Duration::from_secs(30))
             .user_agent(format!("MedicalPro/{}", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|e| AppError::Internal(e.to_string()))?;
+            .map_err(|e| {
+                let msg = format!(
+                    "Gagal menyiapkan koneksi aman (HTTPS) ke Server Pusat: {e}. \
+                     Kirim pesan ini ke admin bila berulang."
+                );
+                eprintln!("[cloud] ClientBuilder gagal: {e}");
+                state.diag.push(format!("client: {e}"));
+                trim_diag(&mut state.diag);
+                AppError::Internal(msg)
+            })?;
         Ok(Self { http, path, state: Mutex::new(state), refreshing: tokio::sync::Mutex::new(()) })
+    }
+
+    /// Mencatat galat transport agar bisa diperiksa di HP (tanpa terminal).
+    fn note_diag(&self, msg: String) {
+        eprintln!("[cloud] {msg}");
+        let mut st = lock(&self.state);
+        st.diag.push(msg);
+        trim_diag(&mut st.diag);
+        let clone = st.clone();
+        drop(st);
+        let _ = self.save(&clone);
+    }
+
+    /// Versi `send_h` yang mencatat penyebab gagal ke diagnostik.
+    fn net_diag(&self, e: reqwest::Error, batas: Option<&str>) -> AppError {
+        let err = klasifikasi_net(&e, batas);
+        self.note_diag(err.to_string());
+        err
     }
 
     fn save(&self, st: &Persisted) -> AppResult<()> {
@@ -313,9 +405,10 @@ impl Cloud {
         if let Some(b) = body {
             rq = rq.json(b);
         }
-        let rs = rq.send().await.map_err(net)?;
+        let batas = format!("{} detik", timeout.as_secs());
+        let rs = rq.send().await.map_err(|e| self.net_diag(e, Some(&batas)))?;
         let status = rs.status();
-        let text = rs.text().await.map_err(net)?;
+        let text = rs.text().await.map_err(|e| self.net_diag(e, Some(&batas)))?;
         let value: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };
         if status.is_success() {
             Ok(value)
@@ -693,6 +786,25 @@ impl Cloud {
     }
 
     /// Isi `verify_code` tanpa batas waktu: login → klaim kode → status langganan.
+    /// Menanyakan ke Server Pusat (tanpa login) apakah kode ini memang terdaftar.
+    ///
+    /// `Some(true/false)` = server menjawab. `None` = RPC `cloud_cek_kode` belum ada
+    /// di server (migrasi 014 belum dijalankan) atau gagal jaringan; pemanggil lalu
+    /// memakai jalur lama supaya aktivasi lisensi baru tidak ikut mati.
+    async fn code_terdaftar(&self, kode: &str) -> Option<bool> {
+        let body = json!({ "p_code": kode });
+        match self.send_fast(reqwest::Method::POST, "/rest/v1/rpc/cloud_cek_kode", Some(&body), None).await {
+            Ok(v) => Some(v.as_bool().or_else(|| v["ada"].as_bool()).unwrap_or(false)),
+            Err(e) => {
+                let m = e.to_string().to_lowercase();
+                if m.contains("does not exist") || m.contains("could not find") || m.contains("pgrst202") {
+                    eprintln!("[cloud] RPC cloud_cek_kode belum ada di server; pakai jalur lama");
+                }
+                None
+            }
+        }
+    }
+
     async fn verify_code_inner(&self, kode: &str, v: &CloudVerify<'_>) -> AppResult<Value> {
         // Kode yang sudah pernah ditolak server tidak diulang: tidak ada request
         // pendaftaran, dan pengguna langsung mendapat jawaban.
@@ -700,20 +812,42 @@ impl Cloud {
             return Err(token_tidak_dikenal());
         }
         let (email, password) = Self::derived_credentials("host", kode);
-        // Akun cloud baru hanya dibuat bila perangkat belum terhubung ke akun lain,
-        // sehingga salah ketik token tidak menghasilkan akun sampah di server.
-        let boleh_daftar = self.may_create_account(&email);
-        if let Err(galat) = self.sign_in_or_sign_up(&email, &password, boleh_daftar).await {
+        // Langkah 1: masuk sebagai akun turunan kode. Tidak ada pendaftaran di sini,
+        // jadi kode asal-asalan tidak membuat akun apa pun.
+        match self.sign_in(&email, &password).await {
+            Ok(_) => {}
+            Err(e) if kredensial_tidak_cocok(&e) => {
+                // Akun belum ada. Sebelum mendaftar, pastikan kodenya memang terdaftar
+                // di Server Pusat. Kode salah karena itu ditolak lebih awal, tanpa akun
+                // sampah, dan tanpa menunggu klaim yang pasti gagal.
+                match self.code_terdaftar(kode).await {
+                    Some(false) => {
+                        let _ = self.remember_rejected(kode);
+                        let _ = self.forget();
+                        return Err(token_tidak_dikenal());
+                    }
+                    Some(true) | None => {
+                        // `None`: server belum punya pemeriksa kode, jadi pendaftaran
+                        // hanya dibuka bila perangkat belum terikat akun cloud lain.
+                        if !self.may_create_account(&email) {
+                            let _ = self.remember_rejected(kode);
+                            return Err(token_tidak_dikenal());
+                        }
+                        self.sign_up(&email, &password).await?;
+                    }
+                }
+            }
             // Kompatibilitas versi lama: token dulu dipakai apa adanya, jadi akun yang
             // sudah terlanjur terdaftar bisa memakai bentuk aslinya (mis. huruf kecil
-            // atau berspasi). Coba sekali, tanpa mendaftar, supaya pengguna lama tidak
-            // terkunci hanya karena tokennya kini dirapikan.
-            let asli = v.code.trim();
-            let (email_lama, password_lama) = Self::derived_credentials("host", asli);
-            if asli == kode || asli.is_empty() || email_lama == email {
-                return Err(galat);
+            // atau berspasi). Coba sekali, tanpa mendaftar.
+            Err(galat) => {
+                let asli = v.code.trim();
+                let (email_lama, password_lama) = Self::derived_credentials("host", asli);
+                if !kredensial_tidak_cocok(&galat) || asli == kode || asli.is_empty() || email_lama == email {
+                    return Err(galat);
+                }
+                self.sign_in(&email_lama, &password_lama).await?;
             }
-            self.sign_in_or_sign_up(&email_lama, &password_lama, false).await?;
         }
         // `redeem_code` sudah mengembalikan status langganan terbaru (termasuk masa
         // tenggang) dan menyimpannya lokal — tidak ada panggilan `cloud_subscription`
@@ -785,6 +919,7 @@ impl Cloud {
     /// kegagalan transport, dan pesannya dibedakan (DNS, TLS, koneksi, batas waktu).
     pub async fn ping(&self) -> AppResult<Value> {
         let started = std::time::Instant::now();
+        let batas = format!("{} detik", TIMEOUT_PING.as_secs());
         let rs = self
             .http
             .get(format!("{SUPABASE_URL}/rest/v1/"))
@@ -792,7 +927,7 @@ impl Cloud {
             .header("apikey", SUPABASE_KEY)
             .send()
             .await
-            .map_err(|e| ping_error(&e))?;
+            .map_err(|e| self.net_diag(e, Some(&batas)))?;
         Ok(json!({
             "ok": true,
             "status": rs.status().as_u16(),
@@ -844,6 +979,7 @@ impl Cloud {
                 "cloud_active": false,
                 "can_write": true,
                 "in_grace": false,
+                "diag": lock(&self.state).diag.clone(),
             });
         };
         json!({
@@ -859,6 +995,7 @@ impl Cloud {
             "starts_at": sub["starts_at"],
             "expires_at": sub["expires_at"],
             "grace_until": sub["grace_until"],
+            "diag": lock(&self.state).diag.clone(),
             "days_left": sub["days_left"],
             "grace_days_left": sub["grace_days_left"],
         })

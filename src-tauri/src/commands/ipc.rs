@@ -2,6 +2,7 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -20,6 +21,25 @@ use crate::{
 /// Backup sekolah wajar jauh di bawah ini (database + foto ≤1 MB per file).
 const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
 
+/// Jaring pengaman IPC: sebuah perintah tidak boleh menghilang tanpa jawaban.
+///
+/// Kalau future perintah panik, task-nya mati dan kanal jawaban IPC ikut putus:
+/// WebView lalu menunggu selamanya (gejalanya "tidak menjawab dalam 20 detik"
+/// padahal penyebabnya bukan jaringan). Karena itu setiap perintah dijalankan di
+/// task terpisah, lalu hasilnya ditunggu dengan batas waktu. Panic dan perintah
+/// yang menggantung sama-sama berubah menjadi galat terstruktur `{kind, message}`.
+const IPC_GUARD: Duration = Duration::from_secs(45);
+
+fn panic_message(e: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = e.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = e.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "panic tanpa pesan".into()
+    }
+}
+
 #[tauri::command]
 pub async fn core_invoke(
     core: State<'_, Arc<Core>>,
@@ -27,7 +47,29 @@ pub async fn core_invoke(
     args: Value,
     request_id: Option<String>,
 ) -> AppResult<Value> {
-    core.inner().clone().invoke(&cmd, args, request_id).await
+    let name = cmd.clone();
+    let core = core.inner().clone();
+    let task = tokio::spawn(async move { core.invoke(&cmd, args, request_id).await });
+    match tokio::time::timeout(IPC_GUARD, task).await {
+        Ok(Ok(hasil)) => hasil,
+        // Panic di dalam perintah: laporkan sebagai galat, jangan biarkan IPC diam.
+        Ok(Err(e)) if e.is_panic() => {
+            let detail = panic_message(e.into_panic());
+            eprintln!("[ipc] panic pada {name}: {detail}");
+            Err(AppError::Internal(format!(
+                "Perintah {name} gagal diproses di perangkat ({detail}). Coba lagi; \
+                 bila berulang, kirim pesan ini ke admin."
+            )))
+        }
+        Ok(Err(_)) => Err(AppError::Internal(format!("Perintah {name} dihentikan sebelum selesai."))),
+        Err(_) => {
+            eprintln!("[ipc] {name} melewati batas {} detik", IPC_GUARD.as_secs());
+            Err(AppError::Network(format!(
+                "Perintah {name} tidak selesai dalam {} detik. Periksa koneksi lalu coba lagi.",
+                IPC_GUARD.as_secs()
+            )))
+        }
+    }
 }
 
 /// Nama berkas aman untuk dialog simpan: buang pemisah path dan karakter kendali
