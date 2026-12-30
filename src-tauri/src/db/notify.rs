@@ -284,7 +284,6 @@ use crate::utils::{now_str, today_str};
         c.execute(
             "INSERT INTO inventory_items(name, category, unit, min_stock, updated_at) VALUES ('Paracetamol','Obat','tablet',10,?1)",
             [now_str()],
-            [],
         )
         .unwrap();
         c.execute(
