@@ -352,7 +352,6 @@ mod uji {
         c.execute(
             "INSERT INTO inventory_items(name, category, unit, min_stock, updated_at) VALUES ('Paracetamol','Obat','tablet',?1,?2)",
             params![min_stock, crate::utils::now_str()],
-            [min_stock],
         )
         .unwrap();
         c.last_insert_rowid()
