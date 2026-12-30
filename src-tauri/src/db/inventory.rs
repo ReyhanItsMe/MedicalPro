@@ -434,7 +434,7 @@ mod uji {
         let c = db_uji();
         let id = item(&c, 0);
         receive(&c, Incoming { item: id, qty: 5.0, batch_code: None, expired: None, kind: "IN", ref_id: None, note: None }).unwrap();
-        let mut tx = c.unchecked_transaction().unwrap();
+        let tx = c.unchecked_transaction().unwrap();
         consume(&tx, id, 5.0, 0, "uji").unwrap();
         drop(tx); // rollback
         let sisa = db::rows(&c, "SELECT qty_remaining FROM inventory_batches", []).unwrap();

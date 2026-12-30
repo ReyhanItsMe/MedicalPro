@@ -33,7 +33,7 @@ mod uji_lan {
     use crate::core::Core;
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use ed25519_dalek::{Signer, SigningKey};
-    use serde_json::{json, Value};
+    use serde_json::json;
 
     const SEKOLAH: &str = "SMK Uji LAN";
     const PW: &str = "rahasia-8";
@@ -60,8 +60,8 @@ mod uji_lan {
     async fn host_jalan(nama: &str) -> (std::sync::Arc<Core>, server::Handle, u16) {
         let sk = SigningKey::from_bytes(&[7u8; 32]);
         let core = Core::new_with_verifying_key(&dir_uji(nama), sk.verifying_key().to_bytes()).unwrap();
-        core.invoke("license.activate", json!({ "key": kode_lisensi(&sk, SEKOLAH) }), None).await.unwrap();
-        core.invoke(
+        core.clone().invoke("license.activate", json!({ "key": kode_lisensi(&sk, SEKOLAH) }), None).await.unwrap();
+        core.clone().invoke(
             "app.register",
             json!({
                 "school_name": SEKOLAH,
@@ -76,7 +76,8 @@ mod uji_lan {
         .await
         .unwrap();
         let h = server::start(core.clone(), 0).await.unwrap();
-        (core, h, h.port)
+        let port = h.port;
+        (core, h, port)
     }
 
     async fn masuk(client: &client::Client, alamat: &str) -> client::Remote {

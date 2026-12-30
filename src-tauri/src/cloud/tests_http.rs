@@ -137,7 +137,7 @@ async fn verifikasi_token_cloud_berhasil_lengkap() {
     let url = spawn_mock(routes.clone(), log.clone()).await;
     std::env::set_var("MEDPRO_CLOUD_URL", &url);
     let sub = cloud
-        .verify_code(&CloudVerify {
+        .verify_code(CloudVerify {
             code: "cloud-fc39-aebf-85f1",
             offline_license_id: "medpro-uji-000001",
             username: "admin-uks",
@@ -191,13 +191,13 @@ async fn verifikasi_token_tidak_dikenal_ditolak_dan_diingat() {
         username: "admin-uks",
         school_name: "SMK Uji Coba",
     };
-    let err = cloud.verify_code(&v).await.unwrap_err();
+    let err = cloud.verify_code(v).await.unwrap_err();
     assert!(err.to_string().contains("tidak dikenali"), "{err}");
     assert!(!cloud.signed_in(), "sesi sisa dibuang setelah token ditolak");
     let jumlah = log.lock().unwrap().len();
 
     // Panggilan berikutnya cepat gagal TANPA satu pun request (kode diingat).
-    let err2 = cloud.verify_code(&v).await.unwrap_err();
+    let err2 = cloud.verify_code(v).await.unwrap_err();
     assert!(err2.to_string().contains("tidak dikenali"));
     assert_eq!(log.lock().unwrap().len(), jumlah, "token yang sudah ditolak tidak boleh menembak server lagi");
     bersih();

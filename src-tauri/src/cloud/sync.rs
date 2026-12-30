@@ -1112,6 +1112,7 @@ mod tests {
 mod uji_mapping {
     use super::*;
     use crate::db;
+    use serde_json::json;
 
     fn db_uji() -> Connection {
         let mut c = Connection::open_in_memory().unwrap();

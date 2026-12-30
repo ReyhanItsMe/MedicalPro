@@ -215,7 +215,7 @@ impl Core {
         Ok(())
     }
 
-    fn with_db<T>(&self, f: impl FnOnce(&mut Connection) -> AppResult<T>) -> AppResult<T> {
+    pub fn with_db<T>(&self, f: impl FnOnce(&mut Connection) -> AppResult<T>) -> AppResult<T> {
         match lock(&self.db).as_mut() {
             Some(c) => f(c),
             None => biz("Akun Pusat belum dibuat di perangkat ini"),
@@ -2133,28 +2133,6 @@ mod uji {
         format!("MEDPRO.{}.{}", URL_SAFE_NO_PAD.encode(&bytes), URL_SAFE_NO_PAD.encode(sig.to_bytes()))
     }
 
-    /// Core Host lengkap mengikuti alur produksi: lisensi dulu, lalu akun.
-    fn host_lengkap(nama: &str) -> Arc<Core> {
-        let sk = SigningKey::from_bytes(&[7u8; 32]);
-        let core = Core::new_with_verifying_key(&dir_uji(nama), sk.verifying_key().to_bytes()).unwrap();
-        core.invoke("license.activate", json!({ "key": kode_lisensi(&sk, SEKOLAH) }), None).await.unwrap();
-        core.invoke(
-            "app.register",
-            json!({
-                "school_name": SEKOLAH,
-                "school_level": "SMK",
-                "username": "admin-uks",
-                "academic_year": "2026/2027",
-                "password": PW,
-                "classes": ["X IPA 1"],
-            }),
-            None,
-        )
-        .await
-        .unwrap();
-        core
-    }
-
     #[test]
     fn status_sebelum_onboarding_mode_none_dan_network_mode_wifi() {
         let core = Core::new(&dir_uji("none")).unwrap();
@@ -2178,8 +2156,8 @@ mod uji {
         assert!(e.to_string().to_lowercase().contains("lisensi"), "{e}");
 
         // Alur produksi: aktivasi → register → tulis dibuka + audit tercatat.
-        core.invoke("license.activate", json!({ "key": kode_lisensi(&sk, SEKOLAH) }), None).await.unwrap();
-        core.invoke(
+        core.clone().invoke("license.activate", json!({ "key": kode_lisensi(&sk, SEKOLAH) }), None).await.unwrap();
+        core.clone().invoke(
             "app.register",
             json!({
                 "school_name": SEKOLAH,

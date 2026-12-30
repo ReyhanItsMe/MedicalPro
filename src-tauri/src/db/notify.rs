@@ -310,12 +310,12 @@ use crate::utils::{now_str, today_str};
         pasien_istirahat(&c, 0);
         let d = sync(&mut c).unwrap();
         let a = d.value["created"].as_array().unwrap();
-        assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").contains("hampir penuh")), "{d}");
+        assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").contains("hampir penuh")), "{d:?}");
         pasien_istirahat(&c, 0);
         let d = sync(&mut c).unwrap();
         assert!(
             d.value["created"].as_array().unwrap().iter().any(|x| x["title"].as_str().unwrap_or("").contains("terlampaui")),
-            "{d}"
+            "{d:?}"
         );
     }
 
@@ -349,7 +349,7 @@ use crate::utils::{now_str, today_str};
         let d = sync(&mut c).unwrap();
         assert!(
             d.value["created"].as_array().unwrap().iter().any(|x| x["title"].as_str().unwrap_or("").contains("kedaluwarsa")),
-            "{d}"
+            "{d:?}"
         );
         // Batch kedua masih jauh: setelah dedup harian, tidak ada notif baru.
         c.execute(
@@ -385,8 +385,8 @@ use crate::utils::{now_str, today_str};
         .unwrap();
         let d = sync(&mut c).unwrap();
         let a = d.value["created"].as_array().unwrap();
-        assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").to_lowercase().contains("pengingat hari ini")), "{d}");
-        assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").to_lowercase().contains("tindak lanjut dokter")), "{d}");
+        assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").to_lowercase().contains("pengingat hari ini")), "{d:?}");
+        assert!(a.iter().any(|x| x["title"].as_str().unwrap_or("").to_lowercase().contains("tindak lanjut dokter")), "{d:?}");
     }
 
     #[test]
