@@ -39,11 +39,12 @@ if (cfg.version !== pkg.version) {
   failed = true
 }
 
-// Pengaturan > Perangkat menampilkan versi aplikasi; jaga agar tidak melenceng.
-const settings = readFileSync('src/components/pages/SettingsPage/index.tsx', 'utf8')
-const uiVersion = /const APP_VERSION = '([^']+)'/.exec(settings)?.[1]
+// Splash & Pengaturan > Perangkat menampilkan versi aplikasi; jaga agar tidak melenceng.
+// Konstantanya kini bersumber dari src/lib/format.ts (satu sumber untuk semua halaman).
+const formatLib = readFileSync('src/lib/format.ts', 'utf8')
+const uiVersion = /export const APP_VERSION = '([^']+)'/.exec(formatLib)?.[1]
 if (uiVersion !== pkg.version) {
-  console.error(`APP_VERSION di SettingsPage (${uiVersion}) tidak sama dengan package.json (${pkg.version})`)
+  console.error(`APP_VERSION di src/lib/format.ts (${uiVersion}) tidak sama dengan package.json (${pkg.version})`)
   failed = true
 }
 
