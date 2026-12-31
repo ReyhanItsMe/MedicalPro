@@ -547,7 +547,7 @@ impl Cloud {
     }
 
     /// `rpc` dengan batas waktu pendek untuk alur yang ditunggu pengguna.
-    async fn rpc_fast(&self, name: &str, args: Value) -> AppResult<Value> {
+    pub(crate) async fn rpc_fast(&self, name: &str, args: Value) -> AppResult<Value> {
         let token = self.token().await?;
         self.send_fast(reqwest::Method::POST, &format!("/rest/v1/rpc/{name}"), Some(&args), Some(&token)).await
     }
