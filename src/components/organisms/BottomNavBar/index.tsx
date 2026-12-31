@@ -22,13 +22,23 @@ import { cx } from '@/lib/format'
 import { go, openCalendar, openNetwork, useUi, type Page } from '@/stores/ui'
 import { CustomModal } from '../CustomModal'
 
-const TAB_ITEMS: { id: Page; label: string; icon: typeof Activity }[] = [
+/**
+ * Navigasi bawah HP: 3 kiri + QR di tengah + 3 kanan pada layar yang cukup
+ * (≥360dp — hampir semua ponsel modern). Pada layar sangat sempit (<360dp,
+ * mis. 320dp) kembali ke 2+2 seperti dulu: Statistik & Presensi masuk ke
+ * menu "Lainnya", dan Stok kembali ke kanan.
+ */
+type TabItem = { id: Page; label: string; icon: typeof Activity; vis?: 'wide' | 'narrow' }
+const TAB_ITEMS: TabItem[] = [
   { id: 'dashboard', label: 'Beranda', icon: Activity },
   { id: 'patients', label: 'Pasien', icon: HeartPulse },
+  { id: 'inventory', label: 'Stok', icon: Package, vis: 'wide' },
 ]
-const TAB_RIGHT: { id: Page; label: string; icon: typeof Activity }[] = [
-  { id: 'inventory', label: 'Stok', icon: Package },
+const TAB_RIGHT_WIDE: TabItem[] = [
+  { id: 'stats', label: 'Statistik', icon: ChartColumn, vis: 'wide' },
+  { id: 'duty', label: 'Presensi', icon: Users, vis: 'wide' },
 ]
+const TAB_RIGHT_NARROW: TabItem[] = [{ id: 'inventory', label: 'Stok', icon: Package, vis: 'narrow' }]
 
 export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
   const page = useUi((s) => s.page)
@@ -41,7 +51,7 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
     setMore(false)
   }
 
-  const tabBtn = (item: { id: Page; label: string; icon: typeof Activity }) => {
+  const tabBtn = (item: TabItem) => {
     const active = page === item.id
     return (
       <button
@@ -51,6 +61,8 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
         aria-current={active ? 'page' : undefined}
         className={cx(
           'flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-caption transition-colors',
+          item.vis === 'wide' && 'max-[359px]:hidden',
+          item.vis === 'narrow' && 'min-[360px]:hidden',
           active ? 'font-bold text-pmi-600' : 'text-text-secondary',
         )}
       >
@@ -60,7 +72,7 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
     )
   }
 
-  const moreActive = page === 'duty' || page === 'cash' || page === 'stats' || page === 'notify' || page === 'settings'
+  const moreActive = page === 'cash' || page === 'notify' || page === 'settings'
 
   return (
     <>
@@ -85,7 +97,8 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
               <Icon as={QrCode} size={24} />
             </motion.button>
           </div>
-          {TAB_RIGHT.map(tabBtn)}
+          {TAB_RIGHT_WIDE.map(tabBtn)}
+          {TAB_RIGHT_NARROW.map(tabBtn)}
           <button
             type="button"
             onClick={() => {
