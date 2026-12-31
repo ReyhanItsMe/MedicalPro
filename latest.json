@@ -1,6 +1,6 @@
 {
-  "version": "1.20.1",
+  "version": "1.20.2",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
-  "changelog": "Persetujuan Ketentuan & Privasi: ceklis wajib di layar masuk (sekali per instalasi, tautan dokumen terbuka langsung). Perbaikan sinkronisasi Cloud menyeluruh: semua perubahan (stok masuk/opname, presensi, sanksi, RAB & kas realisasi, draf belanja, penangan kunjungan) kini terkirim ke Server Pusat, penghapusan ikut menghapus data cloud, tarikan data berhalaman agar tidak ada baris terlewat. Klien Cloud otomatis keluar saat langganan berakhir/dicabut. Keamanan diperketat di server: kode Cloud wajib + nama sekolah cocok, token dari CSPRNG, Kas & RAB hanya Akun Pusat, perbaikan jenjang MI/MTs/MA.",
+  "changelog": "Fitur baru: tombol Edit Siswa di profil & kartu siswa (HP). Awal masuk Cloud kini MENIRU isi Server Pusat (cloud -> perangkat), bukan mengirim data perangkat ke cloud. Penghapusan data kini menyebar ke semua perangkat (sinkron dua arah utuh). Perbaikan kecil sinkronisasi & kebersihan index.",
   "published_at": "2026-12-31"
 }
