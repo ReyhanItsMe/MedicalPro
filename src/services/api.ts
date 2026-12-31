@@ -55,6 +55,21 @@ const toBase64 = (blob: Blob) =>
   })
 
 /** Mengembalikan false bila pengguna membatalkan dialog simpan. */
+/** Menyimpan berkas base64 dari perintah backend (surat/LPJ/CSV) lewat `saveFile`. */
+export async function saveB64(name: string, b64: string): Promise<boolean> {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  const ext = name.split('.').pop()?.toLowerCase() ?? 'pdf'
+  const mime =
+    ext === 'xlsx'
+      ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      : ext === 'csv'
+        ? 'text/csv'
+        : 'application/pdf'
+  return saveFile(name, new Blob([bytes], { type: mime }))
+}
+
 export async function saveFile(name: string, blob: Blob): Promise<boolean> {
   try {
     if (inTauri) return await invoke<boolean>('save_file', { name, data: await toBase64(blob) })

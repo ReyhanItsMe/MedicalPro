@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 
 use crate::{
-    db::{account, assets, calendar, cash, contacts, duty, flags, inventory, notify, patients, rab, settings, stats},
+    db::{account, assets, calendar, cash, checklist, contacts, duty, flags, inventory, letters, notify, patients, rab, report, settings, shopping, stats},
     error::{biz, AppResult},
     utils::{self, args::Args, now_str},
 };
@@ -43,6 +43,12 @@ const READS: &[&str] = &[
     "treatment.list", "duty.day", "volunteer.list", "volunteer.detail", "contact.list", "flag.list",
     "stats.full", "asset.list", "calendar.list", "notify.list", "sanction.list", "cash.list", "rab.list", "stats.summary", "stats.report",
     "audit.list", "session.list",
+    // Fitur v12 (surat, WA, ceklis, draf belanja, LPJ, rekap relawan).
+    "letters.compose", "letters.list", "letters.pdf",
+    "checklist.today", "checklist.list",
+    "shopping.list",
+    "duty.rekap",
+    "report.lpj", "report.lpj_pdf", "report.lpj_xlsx",
 ];
 
 /// Tindakan yang hanya boleh dijalankan di perangkat Akun Pusat (Host/role supervisor).
@@ -74,6 +80,11 @@ const HOST_ONLY: &[&str] = &[
     "contact.delete",
     "flag.clear",
     "treatment.delete",
+    // Penghapusan data v12: hanya Akun Pusat (konsisten treatment.delete;
+    // RLS Cloud juga hanya mengizinkan admin menghapus).
+    "letters.delete",
+    "shopping.remove",
+    "shopping.clear_done",
 ];
 
 pub fn is_read(cmd: &str) -> bool {
@@ -152,7 +163,16 @@ fn read(c: &Connection, ctx: &Ctx, cmd: &str, a: &Value) -> AppResult<Value> {
         "stats.report" => stats::report(c, a)?,
         "audit.list" => account::audit_list(c, a)?.into(),
         "session.list" => account::sessions(c)?.into(),
-        "bgm.state" => settings::bgm_state(c)?,
+        "letters.compose" => letters::compose(c, a)?,
+        "letters.list" => letters::list(c, a)?.into(),
+        "letters.pdf" => letters::pdf(c, a)?,
+        "checklist.today" => checklist::today(c, a)?,
+        "checklist.list" => checklist::list(c, a)?,
+        "shopping.list" => shopping::list(c, a)?,
+        "duty.rekap" => duty::rekap(c, a)?,
+        "report.lpj" => report::lpj(c, a)?,
+        "report.lpj_pdf" => report::lpj_pdf(c, a)?,
+        "report.lpj_xlsx" => report::lpj_xlsx(c, a)?,
         _ => return biz(format!("Perintah tidak dikenal: {cmd}")),
     })
 }
@@ -202,6 +222,15 @@ fn write(c: &Connection, ctx: &Ctx, cmd: &str, a: &Value) -> AppResult<Done> {
         "rab.status" => rab::set_status(c, a),
         "rab.delete" => rab::delete(c, a),
         "rab.realize" => rab::realize(c, a),
+        "letters.save" => letters::save(c, a),
+        "letters.delete" => letters::delete(c, a),
+        "checklist.save" => checklist::save(c, a),
+        "shopping.generate" => shopping::generate(c, a),
+        "shopping.save" => shopping::save(c, a),
+        "shopping.done" => shopping::done(c, a),
+        "shopping.remove" => shopping::remove(c, a),
+        "shopping.clear_done" => shopping::clear_done(c, a),
+        "shopping.to_rab" => shopping::to_rab(c, a),
         _ => biz(format!("Perintah tidak dikenal: {cmd}")),
     }
 }

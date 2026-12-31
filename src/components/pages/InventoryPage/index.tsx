@@ -24,6 +24,7 @@ import { CustomSelect, type Option } from '@/components/molecules/CustomSelect'
 import { SearchBar } from '@/components/molecules/SearchBar'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { CustomModal } from '@/components/organisms/CustomModal'
+import { ShoppingCard } from '@/components/organisms/ShoppingCard'
 import { InventoryForm } from '@/components/organisms/InventoryForm'
 import { MedicalAssets } from '@/components/organisms/MedicalAssets'
 import { date, dateTime, daysUntil, lookup, MUTATION, number, rupiah } from '@/lib/format'
@@ -578,6 +579,7 @@ export function InventoryPage() {
           <CustomInput label="Catatan" value={adjNote} onChange={setAdjNote} placeholder="Alasan penyesuaian" />
         </div>
       </CustomModal>
+    <ShoppingCard />
     </div>
   )
 }

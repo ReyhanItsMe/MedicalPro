@@ -8,13 +8,13 @@ import { ConfirmDialog } from '@/components/organisms/ConfirmDialog'
 import { CustomToast } from '@/components/organisms/CustomToast'
 import { CalendarSheet } from '@/components/organisms/CalendarSheet'
 import { CloudRestoreGate } from '@/components/organisms/CloudRestoreGate'
+import { KioskScreen } from '@/components/organisms/KioskScreen'
 import { OfflineGate } from '@/components/organisms/OfflineGate'
 import { NetworkPanel } from '@/components/organisms/NetworkPanel'
 import { QrScannerOverlay } from '@/components/organisms/QrScannerOverlay'
 import { TreatmentForm } from '@/components/organisms/TreatmentForm'
 import { CashRabPage } from '@/components/pages/CashRabPage'
 import { DashboardPage } from '@/components/pages/DashboardPage'
-import { MusicPage } from '@/components/pages/MusicPage'
 import { DutyPage } from '@/components/pages/DutyPage'
 import { InventoryPage } from '@/components/pages/InventoryPage'
 import { NotificationsPage } from '@/components/pages/NotificationsPage'
@@ -26,8 +26,6 @@ import { AppShellTemplate } from '@/components/templates/AppShellTemplate'
 import { ease, ReducedMotion } from '@/design-system/motion'
 import { ATTENDANCE, lookup, parsePairing, SITE_URL } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
-import { startBgm } from '@/lib/bgm'
-
 import { closeTopLayer } from '@/lib/hooks'
 import { call } from '@/services/api'
 import { run } from '@/services/query'
@@ -53,8 +51,6 @@ function ActivePage({ page }: { page: Page }) {
       return <CashRabPage />
     case 'settings':
       return <SettingsPage />
-    case 'music':
-      return <MusicPage />
   }
 }
 
@@ -64,10 +60,9 @@ export function App() {
   const fatal = useApp((s) => s.fatal)
   const refresh = useApp((s) => s.refresh)
   const page = useUi((s) => s.page)
+  const kiosk = useUi((s) => s.kiosk)
 
   useEffect(() => startApp(), [])
-  // Musik latar: engine dibangunkan sekali; pemutaran pertama menunggu sentuhan.
-  useEffect(() => startBgm(), [])
 
   // Kelas `scanning` menyembunyikan `#root` (theme.css). Kalau tertinggal setelah
   // pemindaian, seluruh aplikasi tampak putih. Lepaskan setiap kali layar berganti
@@ -146,7 +141,9 @@ export function App() {
 
       {status && !fatal && status.mode === 'none' && <OnboardingPage />}
 
-      {status && !fatal && status.mode !== 'none' && boot && (
+      {kiosk && status && !fatal && <KioskScreen />}
+
+      {status && !fatal && status.mode !== 'none' && boot && !kiosk && (
         <AppShellTemplate onQuickScan={() => void onQuickScan()}>
           {licenseLocked && (
             <div className="mb-4 flex flex-col gap-3 rounded-lg border border-warning/40 bg-warning-soft p-3 text-body sm:flex-row sm:items-center sm:justify-between">

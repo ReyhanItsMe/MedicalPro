@@ -19,6 +19,7 @@ import {
   UserX,
   Volume2,
   Wifi,
+  Monitor,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
@@ -54,12 +55,11 @@ import { dateTime, NETWORK_MODES, SITE_URL } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
 
 import { call, restoreBackup, saveBackup, saveCloudBackup } from '@/services/api'
-import { MusicCard } from '@/components/organisms/MusicCard'
 import { openExternal } from '@/services/links'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { usePrefs } from '@/stores/prefs'
-import { ask, toast, useUi } from '@/stores/ui'
+import { ask, openKiosk, toast, useUi } from '@/stores/ui'
 import type { PermissionState } from '@tauri-apps/api/core'
 import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, SettingsMap } from '@/types'
 
@@ -157,6 +157,8 @@ export function SettingsPage() {
   // Classes state
   const [newClass, setNewClass] = useState('')
   const [importText, setImportText] = useState('')
+  // Wali kelas & nomor WA per kelas (fitur Kabar Cepat WhatsApp).
+  const [homeroom, setHomeroom] = useState<Record<number, { name: string; phone: string }>>({})
 
   // Operational rules state
   const [rules, setRules] = useState<SettingsMap | null>(boot?.settings ?? null)
@@ -747,6 +749,47 @@ export function SettingsPage() {
           </section>
 
           <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <h3 className="text-h3">Wali Kelas &amp; WhatsApp (untuk Kabar Cepat)</h3>
+            <p className="text-caption text-text-secondary">
+              Nomor ini otomatis terisi saat fitur "Kabar Cepat WhatsApp" dipilih penerima "Wali Kelas".
+            </p>
+            <div className="grid gap-2">
+              {boot?.classes.map((c) => {
+                const nilai = homeroom[c.id] ?? { name: c.homeroom_name ?? '', phone: c.homeroom_phone ?? '' }
+                return (
+                  <div key={c.id} className="grid gap-2 rounded-md border border-border-subtle bg-bg-subtle p-3 sm:grid-cols-[10rem_1fr_1fr_auto] sm:items-end">
+                    <p className="text-caption font-semibold text-text-primary sm:pb-3">{c.name}</p>
+                    <CustomInput
+                      label="Nama Wali Kelas"
+                      value={nilai.name}
+                      onChange={(v) => setHomeroom({ ...homeroom, [c.id]: { ...nilai, name: v } })}
+                    />
+                    <CustomInput
+                      label="Nomor WhatsApp"
+                      inputMode="tel"
+                      value={nilai.phone}
+                      onChange={(v) => setHomeroom({ ...homeroom, [c.id]: { ...nilai, phone: v } })}
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        void run(
+                          'class.save',
+                          { id: c.id, name: c.name, homeroom_name: nilai.name, homeroom_phone: nilai.phone },
+                          `Wali kelas ${c.name} disimpan`,
+                        )
+                      }
+                    >
+                      Simpan
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+
+          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
             <h3 className="text-h3">Impor Cepat Banyak Kelas</h3>
             <CustomTextarea
               placeholder="Pisahkan dengan baris baru atau koma, contoh:&#10;X TKJ 1&#10;X TKJ 2&#10;XI TKJ 1"
@@ -1043,7 +1086,6 @@ export function SettingsPage() {
           </div>
         </section>
 
-        <MusicCard />
         </>
       )}
 
@@ -1112,6 +1154,21 @@ export function SettingsPage() {
 
       {sec === 'device' && (
         <div className="grid gap-5">
+          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-h2">Mode Layar Meja UKS</h2>
+                <p className="text-caption text-text-secondary">
+                  Tampilan read-only untuk PC/tablet di meja UKS: hanya siswa yang sedang dirawat &amp; petugas yang
+                  jaga. Tanpa menu kas, pengaturan, atau data sensitif.
+                </p>
+              </div>
+              <Button variant="primary" icon={Monitor} onClick={() => openKiosk(true)}>
+                Buka Layar Meja UKS
+              </Button>
+            </div>
+          </section>
+
           <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>

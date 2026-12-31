@@ -116,7 +116,56 @@ export interface SettingsMap {
   host_port: number
   last_backup_at: string
 }
-export interface SchoolClass { id: Id; name: string; grade: string | null; patient_count: number }
+export interface SchoolClass { id: Id; name: string; grade: string | null; patient_count: number; homeroom_name?: string; homeroom_phone?: string }
+/** Draf surat dari data kunjungan (letters.compose). */
+export interface LetterDraft {
+  treatment_id: number
+  kind: string
+  student_name: string
+  class_name: string
+  complaint: string
+  action_note: string
+  entered_at: string
+  exited_at: string
+  destination: string
+  officer_name: string
+  advisor_name: string
+  notes: string
+  school_name?: string
+  academic_year?: string
+}
+export interface ChecklistToday {
+  date: string
+  items: Record<string, boolean>
+  notes: string
+  checked_by: string
+  created_at: string | null
+}
+export interface ShoppingItem {
+  id: Id
+  inventory_item_id: Id | null
+  source: 'low_stock' | 'expiry' | 'manual'
+  name: string
+  qty: number
+  unit: string
+  est_price: number
+  note: string
+  done: 0 | 1
+}
+export interface ShoppingList { items: ShoppingItem[]; est_total: number }
+export interface RekapRow {
+  id: Id
+  full_name: string
+  grade_level: string | null
+  hadir: number
+  pengganti: number
+  digantikan: number
+  telat: number
+  ijin: number
+  alfa: number
+  jam: number
+  poin: number
+}
 export interface Bootstrap {
   /** `null` bila perangkat ini belum punya akun sekolah (mis. Client Cloud yang baru terhubung). */
   account: Account | null
@@ -156,6 +205,8 @@ export interface Patient {
   class_name: string
   allergies: string | null
   emergency_contact: string | null
+  /** Nomor WhatsApp orang tua/wali untuk fitur kabar cepat. */
+  wali_phone: string | null
   blood_type: string | null
   medical_notes: string | null
   volunteer_id: Id | null
@@ -167,6 +218,7 @@ export interface Treatment {
   class_name: string
   allergies: string | null
   emergency_contact: string | null
+  wali_phone?: string | null
   complaint: string
   action_note: string | null
   check_in_at: string

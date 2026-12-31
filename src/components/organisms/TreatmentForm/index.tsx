@@ -42,6 +42,7 @@ export function TreatmentForm() {
   const [qrCode, setQrCode] = useState('')
   const [allergies, setAllergies] = useState('')
   const [emergency, setEmergency] = useState('')
+  const [waliWa, setWaliWa] = useState('')
 
   const [complaint, setComplaint] = useState('')
   const [actionNote, setActionNote] = useState('')
@@ -240,6 +241,7 @@ export function TreatmentForm() {
         qr_code: qrCode.trim() || null,
         allergies: allergies.trim() || null,
         emergency_contact: emergency.trim() || null,
+        wali_phone: waliWa.trim() || null,
       }
     }
     if (rest && live.data?.capacity && live.data.capacity.occupied + 1 > live.data.capacity.limit) {
@@ -367,6 +369,13 @@ export function TreatmentForm() {
                 onChange={setEmergency}
               />
             </div>
+            <CustomInput
+              label="WhatsApp Orang Tua / Wali (opsional)"
+              placeholder="Dipakai fitur Kabar Cepat & surat izin pulang"
+              value={waliWa}
+              onChange={setWaliWa}
+              inputMode="tel"
+            />
           </div>
         )}
 

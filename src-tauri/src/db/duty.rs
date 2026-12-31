@@ -429,6 +429,109 @@ pub fn reset(c: &Connection, a: &Value) -> AppResult<Done> {
     Done::ok(json!(null), "sanction_logs", vol, format!("Mereset hitungan pelanggaran per {}", today_str()))
 }
 
+/// Rekap keaktifan relawan untuk bahan sertifikat PMR & LPJ (duty.rekap).
+///
+/// Aturan tetap: hadir penuh = 2 poin, menggantikan shift teman = 2 poin,
+/// telat = 1 poin; digantikan/ijin/alfa tidak mendapat poin. Jam jaga dihitung
+/// dari durasi jadwal shift yang benar-benar dijaga (termasuk shift yang
+/// digantikan). Semua relawan aktif ikut tampil walau nol, supaya rekap
+/// sertifikat tidak melewatkan siapa pun.
+pub fn rekap_rows(c: &Connection, from: &str, to: &str) -> AppResult<Vec<Value>> {
+    let upper = super::upper_bound(to);
+    let p = params![from, upper];
+
+    // Durasi jadwal (menit) per (relawan, hari 1-7).
+    let mut durasi: std::collections::HashMap<(i64, u32), i64> = std::collections::HashMap::new();
+    for s in rows(c, "SELECT volunteer_id, day_of_week, start_time, end_time FROM duty_schedules", [])? {
+        let kunci = (s["volunteer_id"].as_i64().unwrap_or(0), s["day_of_week"].as_i64().unwrap_or(0) as u32);
+        let menit = jadwal_menit(s["start_time"].as_str().unwrap_or("07:00"), s["end_time"].as_str().unwrap_or("07:00"));
+        *durasi.entry(kunci).or_default() += menit;
+    }
+
+    let mut rekap: std::collections::HashMap<i64, Value> = std::collections::HashMap::new();
+    for v in rows(c, "SELECT id, full_name, grade_level FROM volunteers WHERE is_active = 1", [])? {
+        let id = v["id"].as_i64().unwrap_or(0);
+        rekap.insert(
+            id,
+            json!({
+                "id": id,
+                "full_name": v["full_name"],
+                "grade_level": v["grade_level"],
+                "hadir": 0, "pengganti": 0, "telat": 0, "digantikan": 0, "ijin": 0, "alfa": 0,
+                "menit": 0, "jam": 0.0, "poin": 0,
+            }),
+        );
+    }
+    let nilai = |r: &mut Value, k: &str, n: i64| {
+        r[k] = json!(r[k].as_i64().unwrap_or(0) + n);
+    };
+    for a in rows(
+        c,
+        "SELECT volunteer_id, swap_with_id, status, date FROM duty_attendances WHERE date >= ?1 AND date < ?2",
+        p,
+    )? {
+        let dow = parse_date(a["date"].as_str().unwrap_or(""))
+            .map(|d| d.weekday().number_from_monday())
+            .unwrap_or(0);
+        let menit_shift = |shift_owner: i64| durasi.get(&(shift_owner, dow)).copied().unwrap_or(0);
+        let vid = a["volunteer_id"].as_i64().unwrap_or(0);
+        if let Some(r) = rekap.get_mut(&vid) {
+            match a["status"].as_str().unwrap_or("") {
+                "PRESENT" => {
+                    nilai(r, "hadir", 1);
+                    r["menit"] = json!(r["menit"].as_i64().unwrap_or(0) + menit_shift(vid));
+                }
+                "LATE" => {
+                    nilai(r, "telat", 1);
+                    r["menit"] = json!(r["menit"].as_i64().unwrap_or(0) + menit_shift(vid));
+                }
+                "SWAPPED" => {
+                    nilai(r, "digantikan", 1);
+                    // Pengganti menempati shift milik relawan asal (vid).
+                    if let Some(w) = a["swap_with_id"].as_i64() {
+                        if let Some(g) = rekap.get_mut(&w) {
+                            nilai(g, "pengganti", 1);
+                            g["menit"] = json!(g["menit"].as_i64().unwrap_or(0) + menit_shift(vid));
+                        }
+                    }
+                }
+                "EXCUSED" => nilai(r, "ijin", 1),
+                "ABSENT" => nilai(r, "alfa", 1),
+                _ => {}
+            }
+        }
+    }
+    let mut out: Vec<Value> = rekap.into_values().collect();
+    for r in &mut out {
+        let poin = r["hadir"].as_i64().unwrap_or(0) * 2 + r["pengganti"].as_i64().unwrap_or(0) * 2 + r["telat"].as_i64().unwrap_or(0);
+        r["poin"] = json!(poin);
+        r["jam"] = json!((r["menit"].as_i64().unwrap_or(0) as f64 / 60.0 * 10.0).round() / 10.0);
+        r.remove("menit");
+    }
+    // Poin tertinggi dulu, lalu nama — urutan siap cetak sertifikat.
+    out.sort_by(|a, b| {
+        b["poin"].as_i64().unwrap_or(0).cmp(&a["poin"].as_i64().unwrap_or(0)).then_with(|| {
+            a["full_name"].as_str().unwrap_or("").cmp(b["full_name"].as_str().unwrap_or(""))
+        })
+    });
+    Ok(out)
+}
+
+/// Durasi shift dalam menit dari dua jam "HH:MM"; salah format dianggap 0.
+fn jadwal_menit(start: &str, end: &str) -> i64 {
+    match (time(start), time(end)) {
+        (Ok(s), Ok(e)) => (e - s).num_minutes().max(0),
+        _ => 0,
+    }
+}
+
+/// Pintu perintah `duty.rekap`.
+pub fn rekap(c: &Connection, a: &Value) -> AppResult<Value> {
+    let from = a.text("from").unwrap_or_else(today_str);
+    let to = a.text("to").unwrap_or_else(|| from.clone());
+    Ok(Value::Array(rekap_rows(c, &from, &to)?))
+}
+
 #[cfg(test)]
 mod uji {
     use super::*;
@@ -628,5 +731,29 @@ mod uji {
             .map(|x| x.to_string())
             .unwrap();
         assert!(e.contains("tidak dijadwalkan"), "{e}");
+    }
+
+    #[test]
+    fn rekap_keaktifan_menghitung_jam_dan_poin() {
+        let c = db_uji();
+        let d = utils::now().date();
+        let vol = relawan_terjadwal(&c, d, "Rina", "QR-001");
+        let vol2 = relawan_terjadwal(&c, d, "Sari", "QR-002");
+        let tanggal = d.to_string();
+        // Rina hadir tepat waktu (jadwal 07:00-13:00 = 6 jam).
+        scan(&c, &json!({ "qr": "QR-001", "at": utils::fmt(d.and_hms_opt(7, 0, 0).unwrap()) })).unwrap();
+        // Sari tukar shift, digantikan Rina: Rina dapat "pengganti".
+        mark(&c, &json!({ "volunteer_id": vol2, "date": tanggal, "status": "SWAPPED", "swap_with_id": vol })).unwrap();
+        let r = rekap(&c, &json!({ "from": tanggal, "to": tanggal })).unwrap();
+        let baris = |nama: &str| r.iter().find(|x| x["full_name"] == json!(nama)).unwrap().clone();
+        let rina = baris("Rina");
+        assert_eq!(rina["hadir"], json!(1));
+        assert_eq!(rina["pengganti"], json!(1), "menggantikan Sari");
+        assert_eq!(rina["jam"], json!(12.0), "6 jam shift sendiri + 6 jam menggantikan");
+        assert_eq!(rina["poin"], json!(4), "hadir 2 + pengganti 2");
+        let sari = baris("Sari");
+        assert_eq!(sari["digantikan"], json!(1));
+        assert_eq!(sari["poin"], json!(0), "digantikan tidak dapat poin");
+        let _ = (vol, vol2);
     }
 }

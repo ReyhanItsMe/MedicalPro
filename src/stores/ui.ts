@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { sound } from '@/design-system/sound/SoundEngine'
 import type { Patient, Treatment } from '@/types'
 
-export type Page = 'dashboard' | 'patients' | 'inventory' | 'duty' | 'cash' | 'stats' | 'notify' | 'settings' | 'music'
+export type Page = 'dashboard' | 'patients' | 'inventory' | 'duty' | 'cash' | 'stats' | 'notify' | 'settings'
 export type ToastKind = 'success' | 'warning' | 'error' | 'info'
 export interface Toast { id: number; kind: ToastKind; title: string; text?: string }
 export interface ConfirmOptions { title: string; text: string; action: string; danger?: boolean }
@@ -21,12 +21,17 @@ interface Ui {
   treatment: TreatmentDraft | null
   network: boolean
   calendar: boolean
+  /** Mode layar meja UKS (read-only). */
+  kiosk: boolean
 }
 
 export const useUi = create<Ui>()(() => ({
-  page: 'dashboard', toasts: [], confirm: null, scan: null, treatment: null, network: false, calendar: false,
+  page: 'dashboard', toasts: [], confirm: null, scan: null, treatment: null, network: false, calendar: false, kiosk: false,
 }))
 const set = useUi.setState
+
+/** Buka/tutup Mode Layar Meja UKS (read-only). */
+export const openKiosk = (v: boolean) => set({ kiosk: v })
 
 export const go = (page: Page, section?: string) => {
   if (useUi.getState().page !== page) history.pushState({ page }, '')

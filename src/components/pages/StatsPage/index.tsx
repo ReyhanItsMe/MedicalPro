@@ -28,6 +28,7 @@ import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
 import { StatCard } from '@/components/molecules/StatCard'
+import { LpjSection } from '@/components/organisms/LpjSection'
 import { VitalsChips } from '@/components/molecules/VitalsChips'
 import { DataTable } from '@/components/organisms/DataTable'
 import { ATTENDANCE, addDays, date, dateTime, duration, lookup, number, shortDate, today } from '@/lib/format'
@@ -611,6 +612,7 @@ export function StatsPage() {
           />
         </section>
       )}
+    <LpjSection />
     </div>
   )
 }

@@ -18,6 +18,7 @@ import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
 import { StatCard } from '@/components/molecules/StatCard'
+import { ChecklistCard } from '@/components/organisms/ChecklistCard'
 import { addDays, ATTENDANCE, date, daysUntil, lookup, number, rupiah, shortDate, today } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
 
@@ -348,6 +349,7 @@ function RankCard({ title, rows }: { title: string; rows: [string, string][] }) 
       ) : (
         <p className="text-caption font-normal text-text-muted">Belum ada data pada periode ini.</p>
       )}
+    <ChecklistCard />
     </div>
   )
 }

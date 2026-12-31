@@ -1,6 +1,8 @@
 pub mod args;
 pub mod image;
 pub mod ip;
+pub mod pdf;
+pub mod xlsx;
 
 use argon2::{
     password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
@@ -101,6 +103,18 @@ pub fn random_token() -> String {
     let mut b = [0u8; 32];
     rand::rng().fill_bytes(&mut b);
     hex(&b)
+}
+
+/// Enkode base64 standar (mis. PDF/XLSX yang dikirim ke frontend).
+pub fn b64_encode(b: &[u8]) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    STANDARD.encode(b)
+}
+
+/// Kebalikan [`b64_encode`] (uji modul report & konsumen lain).
+pub fn b64_decode(s: &str) -> Vec<u8> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    STANDARD.decode(s).unwrap_or_default()
 }
 
 pub fn sha256(s: &str) -> String {

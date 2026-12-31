@@ -2,6 +2,8 @@ import {
   AlertTriangle,
   Clock,
   Edit3,
+  FileText,
+  MessageCircle,
   HeartPulse,
   LogOut,
   Plus,
@@ -33,6 +35,8 @@ import { call } from '@/services/api'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
 import { ask, openTreatment, scanQr, toast } from '@/stores/ui'
+import { KabarWaModal } from '@/components/organisms/KabarWaModal'
+import { LetterModal } from '@/components/organisms/LetterModal'
 import type { Patient, PatientDetail, SchoolClass, Treatment, VolunteerLink } from '@/types'
 
 type Tab = 'resting' | 'history' | 'patients'
@@ -51,6 +55,8 @@ export function PatientsPage() {
 
   // Modals
   const [checkoutTarget, setCheckoutTarget] = useState<Treatment | null>(null)
+  const [letterTarget, setLetterTarget] = useState<Treatment | null>(null)
+  const [waTarget, setWaTarget] = useState<Treatment | null>(null)
   const [coMode, setCoMode] = useState<'now' | 'time' | 'duration'>('now')
   const [coTime, setCoTime] = useState(() => isoTime(new Date()))
   const [coDuration, setCoDuration] = useState<number | null>(30)
@@ -137,6 +143,7 @@ export function PatientsPage() {
         qr_code: patientModal.qr_code?.trim() || null,
         allergies: patientModal.allergies?.trim() || null,
         emergency_contact: patientModal.emergency_contact?.trim() || null,
+        wali_phone: patientModal.wali_phone?.trim() || null,
         blood_type: patientModal.blood_type?.trim() || null,
         medical_notes: patientModal.medical_notes?.trim() || null,
       },
@@ -296,6 +303,12 @@ export function PatientsPage() {
                       <Button size="sm" variant="secondary" icon={Edit3} onClick={() => openTreatment({ edit: t })}>
                         Edit
                       </Button>
+                      <Button size="sm" variant="secondary" icon={FileText} label="Buat Surat" onClick={() => setLetterTarget(t)}>
+                        Surat
+                      </Button>
+                      <Button size="sm" variant="secondary" icon={MessageCircle} label="Kabar WA" onClick={() => setWaTarget(t)}>
+                        Kabar WA
+                      </Button>
                       <Button
                         size="sm"
                         variant="ghost"
@@ -388,6 +401,8 @@ export function PatientsPage() {
               align: 'right',
               render: (t) => (
                 <div className="flex justify-end gap-1">
+                  <Button size="sm" variant="ghost" icon={FileText} label="Buat Surat" onClick={() => setLetterTarget(t)} />
+                  <Button size="sm" variant="ghost" icon={MessageCircle} label="Kabar WA" onClick={() => setWaTarget(t)} />
                   <Button size="sm" variant="ghost" icon={Edit3} label="Edit" onClick={() => openTreatment({ edit: t })} />
                   <Button size="sm" variant="ghost" icon={Trash2} label="Hapus" onClick={() => void removeTreatment(t)} />
                 </div>
@@ -605,6 +620,14 @@ export function PatientsPage() {
                 value={patientModal.emergency_contact ?? ''}
                 onChange={(v) => setPatientModal((p) => ({ ...p, emergency_contact: v }))}
               />
+
+            <CustomInput
+              label="WhatsApp Orang Tua / Wali (opsional)"
+              placeholder="Contoh: 0812xxxx — dipakai fitur Kabar Cepat"
+              value={patientModal.wali_phone ?? ''}
+              onChange={(v) => setPatientModal((d) => ({ ...d, wali_phone: v }))}
+              inputMode="tel"
+            />
             </div>
             <CustomTextarea
               label="Catatan Medis"
@@ -706,6 +729,23 @@ export function PatientsPage() {
           </div>
         )}
       </CustomModal>
+      {letterTarget && (
+        <LetterModal
+          treatmentId={letterTarget.id}
+          onClose={() => {
+            setLetterTarget(null)
+          }}
+        />
+      )}
+
+      {waTarget && (
+        <KabarWaModal
+          treatment={waTarget}
+          onClose={() => {
+            setWaTarget(null)
+          }}
+        />
+      )}
     </div>
   )
 }

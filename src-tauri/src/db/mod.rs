@@ -3,13 +3,17 @@ pub mod account;
 pub mod assets;
 pub mod calendar;
 pub mod cash;
+pub mod checklist;
 pub mod contacts;
 pub mod duty;
 pub mod flags;
 pub mod inventory;
+pub mod letters;
 pub mod notify;
 pub mod patients;
 pub mod rab;
+pub mod report;
+pub mod shopping;
 pub mod settings;
 pub mod stats;
 
@@ -34,6 +38,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_v9.sql"),
     include_str!("schema_v10.sql"),
     include_str!("schema_v11.sql"),
+    include_str!("schema_v12.sql"),
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

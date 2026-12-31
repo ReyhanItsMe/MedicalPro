@@ -26,6 +26,7 @@ import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
 import { CustomTimePicker } from '@/components/molecules/CustomTimePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
+import { RekapRelawan } from '@/components/organisms/RekapRelawan'
 import { ItemPhoto } from '@/components/molecules/ItemPhoto'
 import { PhotoUpload } from '@/components/molecules/PhotoUpload'
 import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
@@ -809,6 +810,7 @@ export function DutyPage() {
           <SkeletonList rows={3} />
         )}
       </CustomModal>
+    <RekapRelawan />
     </div>
   )
 }

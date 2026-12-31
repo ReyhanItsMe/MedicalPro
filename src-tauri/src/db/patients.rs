@@ -8,11 +8,11 @@ use crate::{
     utils::{args::Args, fmt, now, now_str, parse_dt},
 };
 
-const PATIENT: &str = "SELECT p.id, p.qr_code, p.full_name, p.class_id, c.name AS class_name, p.allergies, p.emergency_contact, p.blood_type, p.medical_notes, p.created_at,
+const PATIENT: &str = "SELECT p.id, p.qr_code, p.full_name, p.class_id, c.name AS class_name, p.allergies, p.emergency_contact, p.wali_phone, p.blood_type, p.medical_notes, p.created_at,
   (SELECT id FROM volunteers v WHERE v.patient_id = p.id AND v.is_active = 1) AS volunteer_id
   FROM patients p JOIN classes c ON c.id = p.class_id WHERE p.is_deleted = 0";
 
-const TREATMENT: &str = "SELECT t.*, p.full_name, p.allergies, p.emergency_contact, p.blood_type, c.name AS class_name,
+const TREATMENT: &str = "SELECT t.*, p.full_name, p.allergies, p.emergency_contact, p.wali_phone, p.blood_type, c.name AS class_name,
   (SELECT GROUP_CONCAT(i.name || ' ×' || ti.qty_used, ', ') FROM treatment_items ti
    JOIN inventory_items i ON i.id = ti.item_id WHERE ti.treatment_id = t.id) AS items_text,
   (SELECT GROUP_CONCAT(v.full_name, ', ') FROM treatment_handlers th
@@ -63,14 +63,14 @@ fn upsert(c: &Connection, a: &Value) -> AppResult<(i64, String)> {
             return biz(format!("Kode QR sudah terdaftar atas nama {}", o["full_name"].as_str().unwrap_or("pasien lain")));
         }
     }
-    let (al, em) = (a.text("allergies"), a.text("emergency_contact"));
+    let (al, em, wa) = (a.text("allergies"), a.text("emergency_contact"), a.text("wali_phone").unwrap_or_default());
     let (bt, mn) = (a.text("blood_type"), a.text("medical_notes"));
     let id = match id {
         Some(id) => {
             need_row(c, "SELECT id FROM patients WHERE id = ?1 AND is_deleted = 0", [id], "Pasien")?;
             c.execute(
-                "UPDATE patients SET full_name=?1, class_id=?2, qr_code=?3, allergies=?4, emergency_contact=?5, blood_type=?6, medical_notes=?7 WHERE id=?8",
-                params![name, class, qr, al, em, bt, mn, id],
+                "UPDATE patients SET full_name=?1, class_id=?2, qr_code=?3, allergies=?4, emergency_contact=?5, wali_phone=?6, blood_type=?7, medical_notes=?8 WHERE id=?9",
+                params![name, class, qr, al, em, wa, bt, mn, id],
             )?;
             // Relawan tertaut memakai QR & nama yang sama dengan profil siswa.
             c.execute("UPDATE volunteers SET full_name = ?1, qr_code = ?2 WHERE patient_id = ?3", params![name, qr, id])?;
@@ -78,8 +78,8 @@ fn upsert(c: &Connection, a: &Value) -> AppResult<(i64, String)> {
         }
         None => {
             c.execute(
-                "INSERT INTO patients(full_name, class_id, qr_code, allergies, emergency_contact, blood_type, medical_notes, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![name, class, qr, al, em, bt, mn, now_str()],
+                "INSERT INTO patients(full_name, class_id, qr_code, allergies, emergency_contact, wali_phone, blood_type, medical_notes, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![name, class, qr, al, em, wa, bt, mn, now_str()],
             )?;
             c.last_insert_rowid()
         }

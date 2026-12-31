@@ -60,6 +60,8 @@ pub const RELASI: &[(&str, &str, &str)] = &[
     ("cash_transactions", "ref_rab_id", "rab_plans"),
     ("rab_items", "rab_id", "rab_plans"),
     ("rab_items", "item_id", "inventory_items"),
+    ("letters", "treatment_id", "treatments"),
+    ("shopping_items", "inventory_item_id", "inventory_items"),
 ];
 
 /// Tabel induk untuk satu kolom relasi lokal (mis. ("patients","class_id") -> "classes").
@@ -130,7 +132,7 @@ pub fn ensure_cloud_id(c: &Connection, table: &str, local_id: i64, school_id: &s
     if let Some(id) = cloud_id_of(c, table, local_id) {
         return Ok(Some(id));
     }
-    let id = if table == "duty_holidays" || table == "duty_active_days" {
+    let id = if table == "duty_holidays" || table == "duty_active_days" || table == "daily_checklists" {
         let tanggal: Option<String> = db::row(c, &format!("SELECT date FROM {table} WHERE id = ?1"), [local_id])
             .ok()
             .flatten()
@@ -185,6 +187,10 @@ pub const TABLES: &[&str] = &[
     // `ensure_cloud_id`); keduanya punya kolom `cloud_id` sejak migrasi v9.
     "duty_holidays",
     "duty_active_days",
+    // Fitur v12: surat, ceklis harian, draf belanja.
+    "letters",
+    "daily_checklists",
+    "shopping_items",
 ];
 
 pub fn mirrored(table: &str) -> bool {
