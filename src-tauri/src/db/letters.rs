@@ -12,7 +12,7 @@ use super::{account, need_row, rows};
 use crate::{
     commands::Done,
     error::{biz, AppResult},
-    utils::{args::Args, b64_encode, now_str, pdf::{A4_H, A4_W, Font, Pdf}, parse_dt},
+    utils::{args::Args, now_str, pdf::{A4_H, A4_W, Font, Pdf}, parse_dt},
 };
 
 pub const KIND: &[(&str, &str)] = &[("IZIN_PULANG", "Surat Izin Pulang"), ("RUJUKAN", "Surat Rujukan")];

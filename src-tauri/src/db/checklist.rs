@@ -47,7 +47,7 @@ pub fn list(c: &Connection, a: &Value) -> AppResult<Value> {
 pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
     let date = a.text("date").unwrap_or_else(today_str);
     if crate::utils::parse_date(&date).is_err() {
-        return Err(crate::error::biz("Format tanggal tidak valid"));
+        return crate::error::biz("Format tanggal tidak valid");
     }
     // Normalisasi: hanya kunci dikenal yang disimpan, nilai boolean.
     let mut items: Map<String, Value> = Map::new();
@@ -115,7 +115,7 @@ mod uji {
     fn simpan_dan_perbarui_satu_baris_per_tanggal() {
         let c = db();
         save(&c, &json!({ "checked_by": "Rina", "sprei": true, "tandu": true })).unwrap();
-        let t = today(&c).unwrap();
+        let t = today(&c, &json!({})).unwrap();
         assert_eq!(t["checked_by"], json!("Rina"));
         assert_eq!(t["items"]["sprei"], json!(true));
         assert_eq!(t["items"]["termometer"], json!(false));
@@ -123,7 +123,7 @@ mod uji {
         save(&c, &json!({ "termometer": true, "sprei": false })).unwrap();
         let n: i64 = c.query_row("SELECT COUNT(*) FROM daily_checklists", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
-        let t = today(&c).unwrap();
+        let t = today(&c, &json!({})).unwrap();
         assert_eq!(t["items"]["termometer"], json!(true));
         assert_eq!(t["items"]["sprei"], json!(false));
         // Butir tak dikenal diabaikan.

@@ -506,7 +506,9 @@ pub fn rekap_rows(c: &Connection, from: &str, to: &str) -> AppResult<Vec<Value>>
         let poin = r["hadir"].as_i64().unwrap_or(0) * 2 + r["pengganti"].as_i64().unwrap_or(0) * 2 + r["telat"].as_i64().unwrap_or(0);
         r["poin"] = json!(poin);
         r["jam"] = json!((r["menit"].as_i64().unwrap_or(0) as f64 / 60.0 * 10.0).round() / 10.0);
-        r.remove("menit");
+        if let Some(obj) = r.as_object_mut() {
+            obj.remove("menit");
+        }
     }
     // Poin tertinggi dulu, lalu nama — urutan siap cetak sertifikat.
     out.sort_by(|a, b| {

@@ -144,8 +144,13 @@ pub fn to_rab(c: &Connection, a: &Value) -> AppResult<Done> {
     for i in &items {
         let qty = i["qty"].as_f64().unwrap_or(1.0).ceil() as i64;
         let price = i["est_price"].as_i64().unwrap_or(0);
-        let sub = qty.checked_mul(price).ok_or_else(|| biz("Total belanja terlalu besar"))?;
-        total = total.checked_add(sub).ok_or_else(|| biz("Total belanja terlalu besar"))?;
+        let Some(sub) = qty.checked_mul(price) else {
+            return biz("Total belanja terlalu besar");
+        };
+        let Some(jumlah) = total.checked_add(sub) else {
+            return biz("Total belanja terlalu besar");
+        };
+        total = jumlah;
         payload.push(json!({
             "item_id": i["inventory_item_id"],
             "item_name": i["name"],

@@ -48,7 +48,7 @@ pub fn lpj(c: &Connection, a: &Value) -> AppResult<Value> {
         "transaksi": rows(c, "SELECT date, type, amount, description FROM cash_transactions
             WHERE date >= ?1 AND date < ?2 ORDER BY date, id", p)?,
     });
-    o["relawan"] = duty::rekap_rows(c, &from, &to)?;
+    o["relawan"] = Value::Array(duty::rekap_rows(c, &from, &to)?);
     let hari_aktif = int(c, "SELECT COUNT(*) FROM duty_active_days WHERE date >= ?1 AND date < ?2", p)?;
     let ceklis = int(c, "SELECT COUNT(*) FROM daily_checklists WHERE date >= ?1 AND date < ?2", p)?;
     o["ceklis"] = json!({ "hari_aktif": hari_aktif, "terisi": ceklis });
