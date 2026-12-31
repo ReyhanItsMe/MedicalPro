@@ -131,7 +131,9 @@ pub fn realize(c: &Connection, a: &Value) -> AppResult<Done> {
             nid
         };
         c.execute("UPDATE rab_items SET item_id=?1 WHERE id=?2", params![item, rid])?;
-        let _ = crate::cloud::sync::enqueue(c, "rab_items", rid, &crate::cloud::sync::new_request_id());
+        if let Some(ridv) = rid {
+            let _ = crate::cloud::sync::enqueue(c, "rab_items", ridv, &crate::cloud::sync::new_request_id());
+        }
         let b = batches.iter().find(|b| b["rab_item_id"].as_i64() == rid).cloned().unwrap_or(Value::Null);
         inventory::receive(c, inventory::Incoming {
             item,
