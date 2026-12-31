@@ -172,34 +172,44 @@ pub async fn save_cloud_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> Ap
 }
 
 /// Dialog pilih **folder**: seluruh berkas audio di dalamnya menjadi playlist
-/// (diurutkan berdasarkan nama). Di Android dialog folder tidak tersedia —
-/// pemanggil (UI) mundur ke `music_pick_files`.
+/// (diurutkan berdasarkan nama). Plugin dialog hanya menyediakan pemilih folder
+/// di desktop (`#[cfg(desktop)]`) — di Android command ini mengembalikan kosong
+/// dan UI mundur ke `music_pick_files`.
 #[tauri::command]
 pub async fn music_pick_folder(app: AppHandle) -> AppResult<Vec<String>> {
-    tauri::async_runtime::spawn_blocking(move || -> AppResult<Vec<String>> {
-        const AUDIO: [&str; 6] = ["mp3", "wav", "ogg", "oga", "m4a", "flac"];
-        let picked = app.dialog().file().blocking_pick_folder();
-        let Some(FilePath::Path(dir)) = picked else {
-            // Batal, atau URI `content://` (Android) yang tidak bisa dibaca sebagai folder.
-            return Ok(Vec::new());
-        };
-        let mut out: Vec<String> = Vec::new();
-        for ent in std::fs::read_dir(&dir)? {
-            let ent = ent?;
-            if !ent.file_type()?.is_file() {
-                continue;
+    #[cfg(desktop)]
+    {
+        return tauri::async_runtime::spawn_blocking(move || -> AppResult<Vec<String>> {
+            const AUDIO: [&str; 6] = ["mp3", "wav", "ogg", "oga", "m4a", "flac"];
+            let picked = app.dialog().file().blocking_pick_folder();
+            let Some(FilePath::Path(dir)) = picked else {
+                // Batal, atau URI `content://` yang tidak bisa dibaca sebagai folder.
+                return Ok(Vec::new());
+            };
+            let mut out: Vec<String> = Vec::new();
+            for ent in std::fs::read_dir(&dir)? {
+                let ent = ent?;
+                if !ent.file_type()?.is_file() {
+                    continue;
+                }
+                let nama = ent.file_name().to_string_lossy().into_owned();
+                let ext = nama.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                if AUDIO.contains(&ext.as_str()) {
+                    out.push(ent.path().to_string_lossy().into_owned());
+                }
             }
-            let nama = ent.file_name().to_string_lossy().into_owned();
-            let ext = nama.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-            if AUDIO.contains(&ext.as_str()) {
-                out.push(ent.path().to_string_lossy().into_owned());
-            }
-        }
-        out.sort();
-        Ok(out)
-    })
-    .await
-    .map_err(|e| AppError::Internal(e.to_string()))?
+            out.sort();
+            Ok(out)
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    }
+
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Ok(Vec::new())
+    }
 }
 
 /// Dialog pilih **beberapa** berkas musik (.mp3/.wav/.ogg/.m4a) untuk playlist
