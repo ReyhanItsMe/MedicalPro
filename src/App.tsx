@@ -116,8 +116,8 @@ export function App() {
 
   return (
     <ReducedMotion>
-      // Langkah splash = panggilan backend yang benar-benar berjalan (app.status
-      // lalu bootstrap); butir bercentang hanya ketika panggilannya selesai.
+      {/* Langkah splash = panggilan backend yang benar-benar berjalan (app.status
+          lalu bootstrap); butir bercentang hanya ketika panggilannya selesai. */}
       {!status && !fatal && (
         <SplashScreen
           title="Memuat MedicalPro…"

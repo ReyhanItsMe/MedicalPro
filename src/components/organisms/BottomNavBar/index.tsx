@@ -14,7 +14,7 @@ import {
   Wallet,
   Wifi,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { Icon } from '@/components/atoms/Icon'
 import { spring } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
@@ -29,6 +29,17 @@ import { CustomModal } from '../CustomModal'
  * menu "Lainnya", dan Stok kembali ke kanan.
  */
 type TabItem = { id: Page; label: string; icon: typeof Activity; vis?: 'wide' | 'narrow' }
+
+/** True bila layar cukup lebar (>=360dp) untuk navigasi 3+3 — sama ambangnya dengan kelas vis di tab. */
+const useWide = () =>
+  useSyncExternalStore(
+    (f) => {
+      const mq = window.matchMedia('(min-width: 360px)')
+      mq.addEventListener('change', f)
+      return () => mq.removeEventListener('change', f)
+    },
+    () => window.matchMedia('(min-width: 360px)').matches,
+  )
 const TAB_ITEMS: TabItem[] = [
   { id: 'dashboard', label: 'Beranda', icon: Activity },
   { id: 'patients', label: 'Pasien', icon: HeartPulse },
@@ -43,6 +54,7 @@ const TAB_RIGHT_NARROW: TabItem[] = [{ id: 'inventory', label: 'Stok', icon: Pac
 export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
   const page = useUi((s) => s.page)
   const [more, setMore] = useState(false)
+  const wide = useWide()
   const play = useSfx()
 
   const pick = (p: Page, section?: string) => {
@@ -72,7 +84,8 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
     )
   }
 
-  const moreActive = page === 'cash' || page === 'notify' || page === 'settings'
+  const moreActive =
+    page === 'cash' || page === 'notify' || page === 'settings' || (!wide && (page === 'stats' || page === 'duty'))
 
   return (
     <>
@@ -126,8 +139,14 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
               text: 'Peringatan kapasitas, stok, kedaluwarsa & pengingat',
               onClick: () => pick('notify'),
             },
-            { icon: ChartColumn, title: 'Statistik Lengkap', text: 'Semua kunjungan, tanda vital, relawan & rujukan', onClick: () => pick('stats') },
-            { icon: Users, title: 'Jaga & Presensi', text: 'Jadwal relawan, scan hadir & sanksi', onClick: () => pick('duty') },
+            // Di layar >=360dp keduanya sudah jadi tab utama (3+3); masuk daftar
+            // ini hanya pada layar sempit yang navigasinya kembali ke 2+2.
+            ...(wide
+              ? []
+              : [
+                  { icon: ChartColumn, title: 'Statistik Lengkap', text: 'Semua kunjungan, tanda vital, relawan & rujukan', onClick: () => pick('stats') },
+                  { icon: Users, title: 'Jaga & Presensi', text: 'Jadwal relawan, scan hadir & sanksi', onClick: () => pick('duty') },
+                ]),
             { icon: Wallet, title: 'Kas & RAB', text: 'Buku kas UKS, rencana belanja & realisasi', onClick: () => pick('cash') },
             {
               icon: Wifi,
