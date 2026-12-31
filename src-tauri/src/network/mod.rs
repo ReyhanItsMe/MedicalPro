@@ -60,6 +60,7 @@ mod uji_lan {
     async fn host_jalan(nama: &str) -> (std::sync::Arc<Core>, server::Handle, u16) {
         let sk = SigningKey::from_bytes(&[7u8; 32]);
         let core = Core::new_with_verifying_key(&dir_uji(nama), sk.verifying_key().to_bytes()).unwrap();
+        core.save_device(|d| d.terms_ok = true).unwrap();
         core.clone().invoke("license.activate", json!({ "key": kode_lisensi(&sk, SEKOLAH) }), None).await.unwrap();
         core.clone().invoke(
             "app.register",

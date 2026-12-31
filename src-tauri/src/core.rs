@@ -195,7 +195,7 @@ impl Core {
         d.mode == Mode::Client && d.cloud && d.remote.is_none() && self.cloud.signed_in()
     }
 
-    fn save_device(&self, f: impl FnOnce(&mut Device)) -> AppResult<()> {
+    pub(crate) fn save_device(&self, f: impl FnOnce(&mut Device)) -> AppResult<()> {
         let mut d = lock(&self.device);
         f(&mut d);
         let tmp = self.dir.join("device.json.tmp");
@@ -2337,7 +2337,8 @@ mod uji {
             .unwrap_err();
         assert!(e.to_string().to_lowercase().contains("lisensi"), "{e}");
 
-        // Alur produksi: aktivasi → register → tulis dibuka + audit tercatat.
+        // Alur produksi: setuju legal → aktivasi → register → tulis dibuka + audit.
+        core.save_device(|d| d.terms_ok = true).unwrap();
         core.clone().invoke("license.activate", json!({ "key": kode_lisensi(&sk, SEKOLAH) }), None).await.unwrap();
         core.clone().invoke(
             "app.register",
@@ -2369,6 +2370,7 @@ mod uji {
     #[tokio::test]
     async fn lisensi_dari_kunci_lain_ditolak() {
         let core = Core::new(&dir_uji("kunci")).unwrap();
+        core.save_device(|d| d.terms_ok = true).unwrap();
         // Kode ditandatangani kunci ASING → verifikasi terhadap kunci yang
         // disuntikkan ke core menolaknya.
         let asing = SigningKey::from_bytes(&[42u8; 32]);
