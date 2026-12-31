@@ -62,7 +62,7 @@ struct Device {
     /// Persetujuan Ketentuan Layanan & Kebijakan Privasi. Sekali per instalasi:
     /// logout tidak menghapusnya karena tersimpan di state perangkat (bukan DB);
     /// kembali ditanyakan hanya bila data aplikasi dihapus/install ulang.
-    terms_ok: bool,
+    pub(crate) terms_ok: bool,
 }
 
 /// Keadaan unduhan foto dari Server Pusat, ditampilkan di halaman Setelan.
