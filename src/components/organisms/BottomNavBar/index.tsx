@@ -15,6 +15,7 @@ import {
   Wifi,
 } from 'lucide-react'
 import { useState, useSyncExternalStore } from 'react'
+import { CardTexture } from '@/components/atoms/CardTexture'
 import { Icon } from '@/components/atoms/Icon'
 import { spring } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
@@ -168,17 +169,18 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
             },
             { icon: DatabaseBackup, title: 'Cadangan & Pemulihan', text: 'Arsip cadangan data & foto di perangkat ini', onClick: () => pick('settings', 'backup') },
             { icon: Settings, title: 'Pengaturan', text: 'Profil sekolah, kelas, sanksi & efek suara', onClick: () => pick('settings') },
-          ].map((m) => (
+          ].map((m, idx) => (
             <button
               key={m.title}
               type="button"
               onClick={m.onClick}
-              className="flex min-h-14 items-center gap-3 rounded-md border border-border-subtle bg-bg-elevated px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-bg-subtle"
+              className="relative flex min-h-14 items-center gap-3 overflow-hidden rounded-md border border-border-subtle bg-bg-elevated px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-bg-subtle"
             >
-              <span className="grid size-10 shrink-0 place-items-center rounded-sm bg-pmi-50 text-pmi-700">
+              <CardTexture i={idx} opacity="opacity-20" />
+              <span className="relative grid size-10 shrink-0 place-items-center rounded-sm bg-pmi-50 text-pmi-700">
                 <Icon as={m.icon} size={20} />
               </span>
-              <span className="min-w-0 flex-1">
+              <span className="relative min-w-0 flex-1">
                 <span className="block font-semibold text-text-primary">{m.title}</span>
                 <span className="block text-caption font-normal text-text-secondary">{m.text}</span>
               </span>

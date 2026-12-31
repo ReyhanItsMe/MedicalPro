@@ -212,6 +212,7 @@ export function DashboardPage() {
         <div className="mp-rise grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           <StatCard
             label="Kunjungan Hari Ini"
+            texture={0}
             value={angka(visits.today)}
             note={`${visits.resting} sedang istirahat · ${visits.month} bulan ini`}
             icon={HeartPulse}
@@ -221,6 +222,7 @@ export function DashboardPage() {
           />
           <StatCard
             label="Total Inventaris"
+            texture={1}
             value={angka(inv.total)}
             note={`Nilai aset ${rupiah(inv.asset_value)}`}
             icon={Package}
@@ -230,6 +232,7 @@ export function DashboardPage() {
           />
           <StatCard
             label="Saldo Kas UKS"
+            texture={2}
             value={angka(cash.balance, true)}
             note={`+${rupiah(cash.income)} / -${rupiah(cash.expense)}`}
             icon={Wallet}
@@ -239,6 +242,7 @@ export function DashboardPage() {
           />
           <StatCard
             label="Sanksi Jaga Aktif"
+            texture={3}
             value={angka(duty.active_sanctions)}
             note={`${expiring.length} mendekati kedaluwarsa`}
             icon={ShieldAlert}
