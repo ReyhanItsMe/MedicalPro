@@ -5,6 +5,13 @@ export const SITE_URL = 'https://medicalpro.prixmastudio.web.id'
 /** Nomor WhatsApp dukungan resmi (sama dengan yang tertera di situs MedicalPro). */
 export const SUPPORT_WA = '6283177694170'
 
+/** Versi aplikasi (sinkron dengan tauri.conf.json & package.json). */
+export const APP_VERSION = '1.20.0'
+
+/** Repo & profil GitHub resmi proyek ini (dipakai di Tentang Aplikasi). */
+export const GITHUB_REPO = 'https://github.com/ReyhanItsMe/MedicalPro'
+export const GITHUB_PROFILE = 'https://github.com/ReyhanItsMe'
+
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
 /**

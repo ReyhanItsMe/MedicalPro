@@ -1,6 +1,6 @@
 {
-  "version": "1.18.0",
+  "version": "1.20.0",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
-  "changelog": "Pemulihan data yang lebih aman di mode Cloud (konfirmasi unggah ke Server Pusat, layar kunci selama proses, perangkat Client menunggu lalu mengunduh ulang data terbaru); pemberitahuan otomatis saat sambungan internet terputus dengan tombol Coba Lagi dan Keluar; pengaturan berjalan di latar belakang dan baterai untuk HP Android; kotak isian tidak lagi terpotong di sisi kanan dan kiri; geseran di area foto tidak lagi ikut menggulir halaman; keyboard tidak lagi terbuka sendiri saat form atau pencarian muncul; unduhan foto lebih hemat kuota dan tahan jeda.",
-  "published_at": "2026-12-28"
+  "changelog": "Navigasi bawah HP baru: 3 kiri (Beranda, Pasien, Stok) + 3 kanan (Statistik, Presensi, Lainnya) dengan fallback otomatis di layar sempit; tabel Antrean Cloud di Pengaturan (rincian per data, coba-ulang & hapus per baris, pesan galat terlihat); kartu Ceklis Kesiapan Harian tidak lagi muncul empat kali di Beranda; splash awal kini bertahap dan bercentang sesuai pemuatan nyata; tautan repo & profil GitHub di Tentang Aplikasi.",
+  "published_at": "2026-12-31"
 }

@@ -24,7 +24,7 @@ import { SettingsPage } from '@/components/pages/SettingsPage'
 import { StatsPage } from '@/components/pages/StatsPage'
 import { AppShellTemplate } from '@/components/templates/AppShellTemplate'
 import { ease, ReducedMotion } from '@/design-system/motion'
-import { ATTENDANCE, lookup, parsePairing, SITE_URL } from '@/lib/format'
+import { APP_VERSION, ATTENDANCE, lookup, parsePairing, SITE_URL } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
 import { closeTopLayer } from '@/lib/hooks'
 import { call } from '@/services/api'
@@ -116,13 +116,27 @@ export function App() {
 
   return (
     <ReducedMotion>
-      {!status && !fatal && <SplashScreen title="Memuat MedicalPro…" note="Menyiapkan data perangkat" />}
+      // Langkah splash = panggilan backend yang benar-benar berjalan (app.status
+      // lalu bootstrap); butir bercentang hanya ketika panggilannya selesai.
+      {!status && !fatal && (
+        <SplashScreen
+          title="Memuat MedicalPro…"
+          note="Menyiapkan data perangkat"
+          steps={[{ label: 'Menyiapkan basis data & perangkat', done: false }, { label: 'Memuat profil sekolah & data awal', done: false }]}
+          version={APP_VERSION}
+        />
+      )}
 
       {/* Status sudah ada tetapi data awal belum siap: dulu layar kosong putih. */}
       {status && !fatal && status.mode !== 'none' && !boot && (
         <SplashScreen
           title="Menyiapkan data sekolah…"
           note={status.mode === 'client' && status.cloud_enabled && !status.remote ? 'Menarik data dari Server Pusat' : 'Memuat data lokal'}
+          steps={[
+            { label: 'Menyiapkan basis data & perangkat', done: true },
+            { label: 'Memuat profil sekolah & data awal', done: false },
+          ]}
+          version={APP_VERSION}
         />
       )}
 

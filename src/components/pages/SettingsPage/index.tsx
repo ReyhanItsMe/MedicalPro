@@ -6,6 +6,7 @@ import {
   DatabaseBackup,
   Download,
   ExternalLink,
+  GitBranch,
   Info,
   KeyRound,
   LogOut,
@@ -52,7 +53,7 @@ import {
 import { notifyPermission, requestNotify } from '@/services/notify'
 import { isAndroid } from '@/services/platform'
 import { useSfx } from '@/design-system/sound/useSfx'
-import { dateTime, NETWORK_MODES, SITE_URL } from '@/lib/format'
+import { APP_VERSION, dateTime, GITHUB_PROFILE, GITHUB_REPO, NETWORK_MODES, SITE_URL } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
 
 import { call, restoreBackup, saveBackup, saveCloudBackup } from '@/services/api'
@@ -67,7 +68,6 @@ import type { AppStatus, AuditLog, LicenseStatus, SchoolLevel, Session, Settings
 type Section = 'profile' | 'classes' | 'rules' | 'contacts' | 'network' | 'audio' | 'backup' | 'device'
 
 const APP_ID = 'com.prixmastudio.medicalpro'
-const APP_VERSION = '1.19.0'
 
 const LEVELS: SchoolLevel[] = ['SD', 'MI', 'SMP', 'MTS', 'SMA', 'SMK', 'MA', 'KULIAH']
 /** Kelompok sederajat tampil sebagai hint di pilihan tingkat. */
@@ -1309,8 +1309,21 @@ export function SettingsPage() {
                 Harga &amp; Lisensi Resmi
               </Button>
             </div>
+            <div className="grid gap-1 border-t border-border-subtle pt-3">
+              <p className="text-body text-text-secondary">Sumber Kode</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="ghost" icon={GitBranch} onClick={() => void openExternal(GITHUB_REPO)}>
+                  Repo GitHub
+                </Button>
+                <Button variant="ghost" icon={ExternalLink} onClick={() => void openExternal(GITHUB_PROFILE)}>
+                  Profil @ReyhanItsMe
+                </Button>
+              </div>
+            </div>
             <p className="text-caption text-text-secondary">
-              Pembaruan diperiksa dari halaman rilis resmi MedicalPro (GitHub Releases), bukan dari server lain.
+              Kode sumber &amp; rilis:{' '}
+              <span className="font-mono select-text">github.com/ReyhanItsMe/MedicalPro</span>. Pembaruan diperiksa dari
+              halaman rilis resmi di sana (GitHub Releases), bukan dari server lain.
             </p>
           </section>
         </div>
