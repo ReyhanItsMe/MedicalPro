@@ -1001,6 +1001,12 @@ impl Cloud {
                 }),
             )
             .await?;
+        // Pesan kegagalan resmi dari server (kode salah/nama sekolah tidak cocok/
+        // Akun Pusat sudah ada) ditampilkan apa adanya; jalur gagal ini sudah
+        // tercatat di server sebagai percobaan (anti-brute-force).
+        if let Some(pesan) = v["error"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return Err(AppError::Business(pesan.to_string()));
+        }
         if !v["claimed"].as_bool().unwrap_or(false) {
             return Ok(None);
         }
