@@ -1197,6 +1197,50 @@ impl Core {
         self.cloud.upsert_on("school_settings", "school_id,key", &rows).await
     }
 
+    /// Pulihkan baris induk yang hilang di Cloud untuk batch anak yang gagal FK.
+    /// Setiap relasi `RELASI` milik tabel ini dicek: UUID induk pada payload
+    /// dicari baris lokalnya (lewat `cloud_id`), lalu baris induk didorong ke
+    /// Cloud. Mengembalikan true bila ada induk yang berhasil didorong.
+    async fn pulihkan_induk(&self, table: &str, rows: &[Value], school: &str) -> bool {
+        let mut berubah = false;
+        for &(_anak, kolom, induk) in sync::RELASI.iter().filter(|f| f.0 == table) {
+            let mut uuids: Vec<String> = rows
+                .iter()
+                .filter_map(|r| r[*kolom].as_str().map(String::from))
+                .collect();
+            uuids.sort();
+            uuids.dedup();
+            let mut dorong: Vec<Value> = Vec::new();
+            for uid in uuids {
+                // Induk dicari lewat UUID Cloud-nya di kolom cloud_id lokal.
+                // Tidak ada di lokal (sudah dihapus / beda perangkat): biarkan —
+                // batch tetap ditandai gagal agar terlihat, bukan hilang diam-diam.
+                let payload = self
+                    .with_db(|c| {
+                        let lid: Option<i64> = c
+                            .query_row(&format!("SELECT id FROM {induk} WHERE cloud_id = ?1"), [uid.as_str()], |r| r.get(0))
+                            .optional()?;
+                        match lid {
+                            None => Ok(None),
+                            Some(l) => {
+                                let row = db::row(c, &format!("SELECT * FROM {induk} WHERE id = ?1"), [l])?;
+                                Ok(row.and_then(|p| sync::cloud_row(c, induk, &p, school, &uid)))
+                            }
+                        }
+                    })
+                    .ok()
+                    .flatten();
+                if let Some(p) = payload {
+                    dorong.push(p);
+                }
+            }
+            if !dorong.is_empty() && self.cloud.upsert(induk, &dorong).await.is_ok() {
+                berubah = true;
+            }
+        }
+        berubah
+    }
+
     /// Tarik pengaturan operasional sekolah dari Cloud lalu terapkan ke
     /// `app_settings` lokal. Host di-skip: dialah sumber kebenarannya.
     async fn pull_school_settings(&self) -> AppResult<usize> {
@@ -1668,8 +1712,40 @@ impl Core {
                         return Ok(sent);
                     }
                     Err(e) => {
-                        for (id, _) in &siap {
-                            self.with_db(|c| sync::mark_failed(c, *id, &e.to_string()))?;
+                        // FK 23503 (mis. "violates foreign key constraint
+                        // patients_class_id_fkey"): baris induk (kelas pasien)
+                        // belum ada di Cloud walau UUID-nya sudah dirujuk —
+                        // biasanya karena baris induk dulu gagal terkirim atau
+                        // dibuat sebelum Cloud aktif. Pulihkan otomatis: dorong
+                        // baris induk dari lokal, lalu coba sekali lagi sebelum
+                        // menyerah. Tanpa ini suntingan pasien gagal permanen
+                        // dan tombol Coba Lagi tak pernah berhasil.
+                        let teks = e.to_string();
+                        let pulih = if !galat_sementara(&e)
+                            && (teks.contains("foreign key") || teks.contains("23503"))
+                        {
+                            self.pulihkan_induk(&table, &rows, &school).await
+                        } else {
+                            false
+                        };
+                        if pulih {
+                            match self.cloud.upsert(&table, &rows).await {
+                                Ok(()) => {
+                                    for (id, _) in &siap {
+                                        self.with_db(|c| sync::mark_sent(c, *id))?;
+                                        sent += 1;
+                                    }
+                                }
+                                Err(e2) => {
+                                    for (id, _) in &siap {
+                                        self.with_db(|c| sync::mark_failed(c, *id, &e2.to_string()))?;
+                                    }
+                                }
+                            }
+                        } else {
+                            for (id, _) in &siap {
+                                self.with_db(|c| sync::mark_failed(c, *id, &e.to_string()))?;
+                            }
                         }
                     }
                 }

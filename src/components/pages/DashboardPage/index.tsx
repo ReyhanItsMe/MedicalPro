@@ -19,6 +19,7 @@ import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
 import { StatCard } from '@/components/molecules/StatCard'
 import CountUp from '@/components/bits/CountUp'
+import Particles from '@/components/bits/Particles'
 import { ChecklistCard } from '@/components/organisms/ChecklistCard'
 import { addDays, ATTENDANCE, date, daysUntil, lookup, number, rupiah, shortDate, today } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
@@ -122,6 +123,20 @@ export function DashboardPage() {
       <div className="mp-rise relative overflow-hidden rounded-lg border border-border-subtle shadow-xs">
         <img src="/assets/banner-merah.webp" alt="" aria-hidden className="h-16 w-full object-cover sm:h-20" />
         <div className="absolute inset-0 bg-gradient-to-r from-pmi-700/85 via-pmi-600/45 to-transparent" />
+        {anim && (
+          <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-2/3">
+            <Particles
+              className="absolute inset-0"
+              particleCount={40}
+              speed={0.35}
+              particleColors={['rgb(255 255 255)', 'rgb(255 210 210)']}
+              opacity={0.5}
+              alphaParticles
+              shape="circle"
+              particleBaseSize={1.6}
+            />
+          </div>
+        )}
         <div className="absolute inset-0 flex items-center justify-between px-4">
           <div>
             <p className="text-h2 leading-tight text-white">Ringkasan UKS</p>

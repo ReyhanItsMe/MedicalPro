@@ -102,7 +102,7 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
             <span
               className={cx(
                 'size-2.5 rounded-full',
-                conn.tone === 'success' ? 'bg-success' : conn.tone === 'danger' ? 'bg-danger' : 'bg-text-muted',
+                conn.tone === 'success' ? 'mp-beat bg-success' : conn.tone === 'danger' ? 'bg-danger' : 'bg-text-muted',
               )}
             />
             <span className={cx('text-caption font-semibold', conn.on ? 'text-success' : 'text-text-muted')}>

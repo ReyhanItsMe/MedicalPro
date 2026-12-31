@@ -20,6 +20,8 @@ export function AppShellTemplate({ onQuickScan, children }: Props) {
 
   return (
     <div className="flex min-h-dvh bg-bg-canvas">
+      {/* Aurora sangat samar di latar semua halaman (mati via toggle Animasi & Efek) */}
+      <div aria-hidden className="mp-page-aurora pointer-events-none fixed inset-0 -z-10" />
       <AdaptiveSidebar onQuickScan={onQuickScan} />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopHeader onQuickScan={onQuickScan} />

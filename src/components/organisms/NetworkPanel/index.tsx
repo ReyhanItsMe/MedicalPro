@@ -54,7 +54,7 @@ export function NetworkPanel() {
   const discardQueue = async (id: number) => {
     const ok = await ask({
       title: 'Buang antrean ini?',
-      text: 'Perubahan yang belum terkirim akan dihapus dari perangkat ini.',
+      text: 'Baris gagal dibuang dari antrean. Data yang sudah pernah terkirim tetap aman; hanya data yang belum pernah terkirim sama sekali yang ikut dihapus dari perangkat.',
       action: 'Buang',
       danger: true,
     })

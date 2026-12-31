@@ -373,7 +373,7 @@ a img,
 /* Entri halus saat konten siap (setelah skeleton) */
 @keyframes mp-rise {
   from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
 }
 .mp-rise { animation: mp-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
@@ -385,3 +385,41 @@ html.mp-no-anim .mp-hover-lift:hover,
 html.mp-no-anim .mp-hover-lift:active { transform: none; box-shadow: none; }
 html.mp-no-anim .mp-sheen::after { display: none; }
 html.mp-no-anim .mp-rise { animation: none; }
+
+/* Aurora halus: bercak warna PMI & merah PMI yang mengambang sangat lambat.
+   Versi kartu (mp-aurora) dan versi seluruh halaman (mp-page-aurora, fixed). */
+@keyframes mp-aurora-drift {
+  0% { transform: rotate(0deg) scale(1) translate(0, 0); }
+  50% { transform: rotate(9deg) scale(1.12) translate(-2.5%, 1.5%); }
+  100% { transform: rotate(-6deg) scale(1.06) translate(2%, -1.5%); }
+}
+.mp-aurora::before {
+  content: '';
+  position: absolute;
+  inset: -45%;
+  background:
+    radial-gradient(42% 48% at 28% 30%, rgb(2 96 148 / 0.09), transparent 62%),
+    radial-gradient(36% 42% at 74% 66%, rgb(198 40 40 / 0.07), transparent 60%),
+    radial-gradient(30% 36% at 56% 12%, rgb(2 111 172 / 0.08), transparent 64%);
+  animation: mp-aurora-drift 16s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+.mp-page-aurora {
+  background:
+    radial-gradient(46% 52% at 22% 24%, rgb(2 96 148 / 0.05), transparent 64%),
+    radial-gradient(40% 44% at 78% 70%, rgb(198 40 40 / 0.04), transparent 62%),
+    radial-gradient(34% 40% at 58% 10%, rgb(2 111 172 / 0.045), transparent 66%);
+  animation: mp-aurora-drift 22s ease-in-out infinite alternate;
+}
+
+/* Titik status koneksi berdetak pelan saat online */
+@keyframes mp-beat {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.75; }
+}
+.mp-beat { animation: mp-beat 2s ease-in-out infinite; }
+
+/* Toggle animasi OFF: aurora & detak ikut mati */
+html.mp-no-anim .mp-aurora::before,
+html.mp-no-anim .mp-page-aurora { animation: none; }
+html.mp-no-anim .mp-beat { animation: none; }

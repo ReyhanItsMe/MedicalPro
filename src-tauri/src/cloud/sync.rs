@@ -561,14 +561,16 @@ fn kumpulkan_pohon(c: &Connection, table: &str, rid: i64, out: &mut Vec<(String,
     Ok(())
 }
 
-/// Tombol "Hapus" per baris antrean: buang entri antrean **beserta data
-/// lokalnya** supaya perangkat tetap sinkron dengan Cloud.
+/// Tombol "Hapus" per baris antrean.
 ///
-/// * Data lokal dihapus bersama seluruh turunannya (pasien → kunjungan → obat
-///   dipakai) secara atomik: bila satu pun gagal karena dirujuk data lain,
-///   seluruh penghapusan dibatalkan.
-/// * Baris yang sempat terkirim (sudah ber-UUID Cloud) diantrekan penghapusannya
-///   di Cloud; baris yang belum pernah terkirim cukup hilang dari lokal.
+/// * Baris yang **sudah pernah terkirim** (punya UUID Cloud): hanya entri
+///   antreannya yang dibuang. Data lokal TIDAK dihapus — laporan pengguna:
+///   menyunting pasien gagal sinkron lalu menekan Hapus malah menghilangkan
+///   seluruh datanya. Suntingan yang gagal kirim tetap tersimpan lokal dan
+///   otomatis dicoba lagi (`requeue_failed`), jadi membuang antrean aman.
+/// * Baris yang **belum pernah terkirim** (tanpa UUID, bawaan fitur lama):
+///   dihapus bersama seluruh turunannya (pasien → kunjungan → obat dipakai)
+///   secara atomik — membuang data yang memang tidak pernah sampai ke Cloud.
 /// * Entri antrean lain yang menunjuk baris yang sama ikut dibuang.
 pub fn discard_one(c: &Connection, id: i64) -> AppResult<Value> {
     let Some(e) = db::row(c, "SELECT table_name, local_id, op FROM sync_queue WHERE id=?1", [id])? else {
@@ -586,6 +588,14 @@ pub fn discard_one(c: &Connection, id: i64) -> AppResult<Value> {
         return Ok(serde_json::json!({ "removed": 0, "cloud": 0, "label": label_tabel }));
     }
     let lid = lid.unwrap_or_default();
+
+    // Sudah pernah terkirim (ada di Cloud & perangkat lain): buang ANTRIAN-nya
+    // saja. Menghapus data lokalnya justru memicu tombstone → data hilang di
+    // semua perangkat, padahal yang diminta pengguna hanya membuang baris gagal.
+    if cloud_id_of(c, &table, lid).is_some() {
+        c.execute("DELETE FROM sync_queue WHERE id=?1", [id])?;
+        return Ok(serde_json::json!({ "removed": 0, "cloud": 0, "label": label_tabel }));
+    }
 
     let mut pohon: Vec<(String, i64, Option<String>)> = Vec::new();
     kumpulkan_pohon(c, &table, lid, &mut pohon)?;
@@ -1509,7 +1519,7 @@ mod uji_mapping {
     }
 
     #[test]
-    fn ulang_satu_dan_buang_satu_beserta_anaknya() {
+    fn ulang_satu_dan_buang_antrean_tanpa_hilangkan_data_terkirim() {
         let c = db_uji();
         c.execute("INSERT INTO classes(id, name) VALUES (1, '7A')", []).unwrap();
         c.execute(
@@ -1536,25 +1546,31 @@ mod uji_mapping {
         assert_eq!((st.as_str(), err.is_none()), ("PENDING", true));
         assert!(retry_one(&c, 99).is_err());
 
-        // Buang entri pasien: data lokal pasien + flag (kaskade) ikut hilang,
-        // dan hanya pasien yang diantrekan hapusnya di Cloud (ber-cloud_id).
+        // Buang entri pasien yang SUDAH terkirim: hanya antreannya dibuang.
+        // Data lokal pasien + flag TETAP ADA — perbaikan laporan pengguna:
+        // suntingan gagal sinkron + Hapus tidak boleh menghilangkan data.
         let ringkas = discard_one(&c, 1).unwrap();
-        assert_eq!(ringkas["removed"], serde_json::json!(2));
-        assert_eq!(ringkas["cloud"], serde_json::json!(1));
+        assert_eq!(ringkas["removed"], serde_json::json!(0));
+        assert_eq!(ringkas["cloud"], serde_json::json!(0));
         let n: i64 = c.query_row("SELECT COUNT(*) FROM patients", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM patient_flags", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM sync_queue WHERE table_name = 'patients'", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(n, 0);
+        // Entri pasien sudah hilang → galat jelas, bukan diam-diam.
+        assert!(discard_one(&c, 1).is_err());
+
+        // Baris yang BELUM pernah terkirim (flag tanpa cloud_id): antrean
+        // beserta datanya ikut dibuang — perilaku lama untuk data yang tak
+        // pernah sampai ke Cloud tetap dipertahankan.
+        let ringkas = discard_one(&c, 2).unwrap();
+        assert_eq!(ringkas["removed"], serde_json::json!(1));
         let n: i64 = c.query_row("SELECT COUNT(*) FROM patient_flags", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
-        // Semua entri lama tersapu; tersisa satu entri DELETE untuk Cloud.
-        let (n, op, payload): (i64, String, String) = c
-            .query_row("SELECT COUNT(*), MIN(op), MIN(payload) FROM sync_queue", [], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
-            .unwrap();
-        assert_eq!((n, op.as_str()), (1, "DELETE"));
-        assert!(payload.contains("p-1"));
-
-        // Entri sudah tersapu di langkah sebelumnya → galat jelas, bukan diam-diam.
-        assert!(discard_one(&c, 1).is_err());
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM patients", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
     }
 }
