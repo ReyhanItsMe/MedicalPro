@@ -69,6 +69,7 @@ async fn sync_offline_queue_and_kick() {
     let (hd, cd, port) = (dir(), dir(), free_port());
     let h = host(&hd, port).await;
     let c = Core::new(&cd.0).unwrap();
+    c.set_terms_ok().unwrap();
     let addr = format!("127.0.0.1:{port}@ukssekolahA");
 
     let bad = c.clone().invoke("app.connect", json!({ "address": addr, "password": "salah123", "device_name": "HP Ani" }), None).await;
@@ -199,6 +200,7 @@ async fn license_guards_host_but_allows_unlicensed_client() {
     assert_eq!(call(&h, "license.status", json!({})).await["school"], "SMK Contoh A");
 
     let c = Core::new(&cd.0).unwrap();
+    c.set_terms_ok().unwrap();
     assert_eq!(c.status()["license"]["active"], false);
     let addr = format!("127.0.0.1:{port}@ukssekolahA");
     call(&c, "app.connect", json!({ "address": addr, "password": "rahasia1", "device_name": "HP Relawan" })).await;
