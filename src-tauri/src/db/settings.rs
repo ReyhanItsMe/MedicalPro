@@ -250,11 +250,10 @@ mod uji {
         crate::db::migrate(&mut baru).unwrap();
         assert_eq!(get_int(&baru, "late_after_minutes").unwrap(), 20);
 
-        // Perangkat lama (versi 10, nilai masih bawaan 15) → naik ke 20 sekali.
+        // Perangkat lama (berhenti di versi 10, nilai masih bawaan 15) → naik ke 20.
         let mut lama = Connection::open_in_memory().unwrap();
-        crate::db::migrate(&mut lama).unwrap();
+        crate::db::migrate_hingga(&mut lama, 10).unwrap();
         put(&lama, "late_after_minutes", "15").unwrap();
-        lama.pragma_update(None, "user_version", 10i64).unwrap();
         crate::db::migrate(&mut lama).unwrap();
         assert_eq!(get_int(&lama, "late_after_minutes").unwrap(), 20, "bawaan lama dinaikkan");
 

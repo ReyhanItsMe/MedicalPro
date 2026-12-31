@@ -196,7 +196,7 @@ mod uji {
         assert_eq!(g.value["added"], json!(0));
         // Item stok rendah.
         super::super::inventory::save(&c, std::path::Path::new("/tmp"), &json!({
-            "name": "Paracetamol", "category": "Obat", "unit": "tablet", "min_stock": 10
+            "name": "Paracetamol", "category": "Obat", "unit": "tablet", "unit_price": 500, "min_stock": 10
         })).unwrap();
         let g = generate(&c, &json!({})).unwrap();
         assert_eq!(g.value["added"], json!(1), "stok 0 < min 10 → masuk draf");

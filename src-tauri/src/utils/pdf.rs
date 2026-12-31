@@ -112,9 +112,12 @@ impl Pdf {
     }
 
     /// Gabungkan semua halaman menjadi bytes PDF.
-    pub fn finish(self) -> Vec<u8> {
+    pub fn finish(mut self) -> Vec<u8> {
+        // Halaman yang sedang dibuka (belum new_page) tetap ikut tercetak.
+        self.pages.push(std::mem::take(&mut self.current));
         let mut pages = self.pages;
-        if pages.iter().all(|p| p.trim().is_empty()) || pages.is_empty() {
+        pages.retain(|p| !p.trim().is_empty());
+        if pages.is_empty() {
             pages = vec![String::new()];
         }
         let count = pages.len();

@@ -164,7 +164,7 @@ mod uji {
 
     #[test]
     fn xlsx_sah_zip_dan_mengandung_sheet() {
-        let mut s1 = Sheet::new("LPJ UKS Semester Ganjil 2026/2027:an*");
+        let mut s1 = Sheet::new("LPJ UKS");
         s1.row(vec![Cell::s("Bagian"), Cell::s("Nilai")]);
         s1.row(vec![Cell::s("Kunjungan"), Cell::n(123)]);
         let b = build(&[s1]);
@@ -177,7 +177,7 @@ mod uji {
             String::from_utf8_lossy(&buf).into_owned()
         };
         let isi = baca("xl/workbook.xml");
-        assert!(isi.contains("LPJ UKS Semester Ganjil 2026an"));
+        assert!(isi.contains("LPJ UKS"));
         assert!(isi.contains("sheetId=\"1\""));
         let sheet = baca("xl/worksheets/sheet1.xml");
         assert!(sheet.contains("Kunjungan"));

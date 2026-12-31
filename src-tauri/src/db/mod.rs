@@ -70,6 +70,19 @@ pub fn migrate(c: &mut Connection) -> AppResult<()> {
     Ok(())
 }
 
+/// (khusus uji) Menjalankan migrasi hanya sampai versi tertentu — mensimulasikan
+/// database perangkat lama tanpa menjalankan ALTER dua kali.
+#[cfg(test)]
+pub(crate) fn migrate_hingga(c: &mut Connection, hingga: usize) -> AppResult<()> {
+    for (i, sql) in MIGRATIONS.iter().enumerate().take(hingga) {
+        let tx = c.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
 /// Batas atas eksklusif untuk filter tanggal: `to` + 1 hari.
 /// Dipakai agar query memakai index (`kolom >= ?1 AND kolom < ?2`) alih-alih
 /// membungkus kolom dengan `date()`, yang membuat index tidak terpakai.

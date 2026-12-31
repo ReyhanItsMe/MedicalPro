@@ -389,7 +389,7 @@ mod uji {
             |r| r.get(0),
         ).unwrap();
         c.execute("INSERT INTO treatment_items(treatment_id, item_id, qty_used) VALUES (?1, ?2, 2)", params![t, item]).unwrap();
-        c.execute("INSERT INTO cash_transactions(type, amount, description, date, created_at) VALUES ('INCOME', 100000, 'Kas masuk', '2026-12-28', '2026-12-28T08:00:00')", []).unwrap();
+        c.execute("INSERT INTO cash_transactions(type, category, amount, description, date) VALUES ('INCOME', 'Kas', 100000, 'Kas masuk', '2026-12-28')", []).unwrap();
 
         let l = lpj(&c, &json!({ "from": "2026-12-01", "to": "2026-12-31" })).unwrap();
         assert_eq!(l["kunjungan"]["total"], json!(1));
