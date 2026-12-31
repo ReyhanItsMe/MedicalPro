@@ -243,6 +243,20 @@ pub fn new_request_id() -> String {
     random_token()
 }
 
+/// Bersihkan seluruh cermin lokal + antrean kirim + kursor tarik.
+/// Dipakai saat perangkat bergabung ke Cloud: isinya akan diisi PENUH dari
+/// Server Pusat (Cloud sumber kebenaran), bukan dikirim dari perangkat.
+pub fn wipe_local(c: &Connection) -> AppResult<()> {
+    for t in TABLES {
+        c.execute(&format!("DELETE FROM {t}"), [])?;
+    }
+    c.execute("DELETE FROM sync_queue", [])?;
+    c.execute("DELETE FROM cloud_conflicts", [])?;
+    c.execute("DELETE FROM app_settings WHERE key LIKE 'cloud_last_pull%'", [])?;
+    c.execute("DELETE FROM app_settings WHERE key = 'cloud_catch_up_done'", [])?;
+    Ok(())
+}
+
 /// Membaca satu baris lokal sebagai JSON (hanya untuk tabel pada daftar putih).
 pub fn row_payload(c: &Connection, table: &str, id: i64) -> Option<Value> {
     if !mirrored(table) {

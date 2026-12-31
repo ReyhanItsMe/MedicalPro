@@ -965,7 +965,11 @@ impl Core {
             d.remote = None;
             d.terms_ok = true;
         })?;
-        let _ = self.catch_up_cloud();
+        // Awal masuk Cloud = SAMAKAN dengan Server Pusat: cermin lokal dibersihkan
+        // lalu diisi penuh dari Cloud (tarik di bawah). Tidak ada pengiriman data
+        // perangkat ke Cloud pada langkah ini — perubahan baru SETELAH masuk yang
+        // ikut tersinkronkan.
+        let _ = self.with_db(|c| sync::wipe_local(c));
         // Tarik seluruh data sekolah supaya aplikasi langsung berisi. Gagal jaringan
         // tidak membatalkan klaim: data menyusul pada tarikan berkala. Galatnya tetap
         // dilaporkan (`pull_error`) supaya UI bisa memberi tahu, bukan diam saja
@@ -1095,6 +1099,12 @@ impl Core {
     /// kode Cloud tidak pernah terkirim. Ditandai `cloud_catch_up_done` supaya
     /// berjalan sekali (antrean yang sudah PENDING tetap dilewati `enqueue_all`).
     fn catch_up_cloud(&self) -> AppResult<usize> {
+        // HANYA Host yang boleh mengunggah seluruh data lokalnya (Host sumber
+        // kebenaran sekolah). Client Cloud tidak pernah: saat bergabung ia
+        // MENIRU isi Cloud (tarik penuh), bukan mengirim datanya ke atas.
+        if lock(&self.device).mode != Mode::Host {
+            return Ok(0);
+        }
         let (state, _) = self.cloud.local_state();
         if state != "ACTIVE" {
             return Ok(0);

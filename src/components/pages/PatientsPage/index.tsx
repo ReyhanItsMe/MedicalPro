@@ -488,16 +488,28 @@ export function PatientsPage() {
                     <p className="text-caption font-normal text-text-secondary">{p.class_name}</p>
                   </div>
                 </div>
-                <Button
-                  size="sm"
-                  variant="soft"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    openTreatment({ patient: p })
-                  }}
-                >
-                  Berobat
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={Edit3}
+                    label="Edit"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setPatientModal(p)
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openTreatment({ patient: p })
+                    }}
+                  >
+                    Berobat
+                  </Button>
+                </div>
               </div>
               {p.allergies && <Badge tone="danger">Alergi: {p.allergies}</Badge>}
             </div>
@@ -656,6 +668,16 @@ export function PatientsPage() {
                   Jadi Relawan
                 </Button>
               )}
+              <Button
+                variant="secondary"
+                icon={Edit3}
+                onClick={() => {
+                  setPatientModal(detail.data!.patient)
+                  setDetailId(null)
+                }}
+              >
+                Edit Siswa
+              </Button>
               <Button variant="secondary" icon={QrCode} onClick={() => setQrView(detail.data!.patient)}>
                 QR Sementara
               </Button>
