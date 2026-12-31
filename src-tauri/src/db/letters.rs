@@ -164,7 +164,7 @@ pub fn pdf(c: &Connection, a: &Value) -> AppResult<Value> {
 
     // Dua kolom tanda tangan: petugas UKS & pembina / kepala sekolah.
     let tgl = l["created_at"].as_str().unwrap_or("");
-    p.text(A4_W - 250.0, y + 30.0, 11.0, Font::Normal, &format!("{}, {}", kota(&nama_sekolah), tampil_tanggal(tgl)));
+    p.text(A4_W - 250.0, y + 30.0, 11.0, Font::Normal, format!("{}, {}", kota(&nama_sekolah), tampil_tanggal(tgl)));
     let kol = |p: &mut Pdf, x: f64, peran: &str, nama: &str| {
         p.text(x, y + 48.0, 11.0, Font::Normal, peran);
         p.line(x, y + 108.0, x + 150.0, y + 108.0);
@@ -177,7 +177,7 @@ pub fn pdf(c: &Connection, a: &Value) -> AppResult<Value> {
 
     let data = crate::utils::b64_encode(&p.finish());
     Ok(json!({
-        "name": format!("{}-{}-{}.pdf", kind.to_lowercase(), slug(&l["student_name"].as_str().unwrap_or("siswa")), slug(tgl)),
+        "name": format!("{}-{}-{}.pdf", kind.to_lowercase(), slug(l["student_name"].as_str().unwrap_or("siswa")), slug(tgl)),
         "data": data,
     }))
 }

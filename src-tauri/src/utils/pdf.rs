@@ -126,9 +126,7 @@ impl Pdf {
         // lalu per halaman: (page obj, content stream obj).
         let page_ids: Vec<usize> = (0..count).map(|i| 5 + i * 2).collect();
         let kids: Vec<String> = page_ids.iter().map(|id| format!("{id} 0 R")).collect();
-        objs.push(format!(
-            "<< /Type /Catalog /Pages 2 0 R >>\n"
-        ));
+        objs.push("<< /Type /Catalog /Pages 2 0 R >>\n".into());
         objs.push(format!(
             "<< /Type /Pages /Kids [{}] /Count {} >>\n",
             kids.join(" "),

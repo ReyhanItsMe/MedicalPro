@@ -131,7 +131,7 @@ pub fn clear_done(c: &Connection, _a: &Value) -> AppResult<Done> {
 
 /// Jadikan draf (yang belum selesai) RAB baru berstatus DRAFT.
 pub fn to_rab(c: &Connection, a: &Value) -> AppResult<Done> {
-    let title = a.text("title").unwrap_or_else(|| format!("Belanja UKS {}", now_str()[..10].to_string()));
+    let title = a.text("title").unwrap_or_else(|| format!("Belanja UKS {}", &now_str()[..10]));
     let items: Vec<Value> = rows_(c)?
         .into_iter()
         .filter(|i| i["done"].as_i64() != Some(1))

@@ -251,7 +251,7 @@ pub fn lpj_pdf(c: &Connection, a: &Value) -> AppResult<Value> {
 
     let data = b64_encode(&p.finish());
     Ok(json!({
-        "name": format!("lpj-uks-{}-{}.pdf", slug(&l["from"].as_str().unwrap_or("awal")), slug(&l["to"].as_str().unwrap_or("akhir"))),
+        "name": format!("lpj-uks-{}-{}.pdf", slug(l["from"].as_str().unwrap_or("awal")), slug(l["to"].as_str().unwrap_or("akhir"))),
         "data": data,
     }))
 }
@@ -348,7 +348,7 @@ pub fn lpj_xlsx(c: &Connection, a: &Value) -> AppResult<Value> {
     ]);
     let data = b64_encode(&crate::utils::xlsx::build(&[s]));
     Ok(json!({
-        "name": format!("lpj-uks-{}-{}.xlsx", slug(&l["from"].as_str().unwrap_or("awal")), slug(&l["to"].as_str().unwrap_or("akhir"))),
+        "name": format!("lpj-uks-{}-{}.xlsx", slug(l["from"].as_str().unwrap_or("awal")), slug(l["to"].as_str().unwrap_or("akhir"))),
         "data": data,
     }))
 }
