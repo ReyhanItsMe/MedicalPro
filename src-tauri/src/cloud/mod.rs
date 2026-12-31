@@ -614,6 +614,12 @@ impl Cloud {
     /// * percobaan ulang memakai UUID sama → tidak pernah membuat baris ganda;
     /// * dua perangkat tidak mungkin berebut nomor, karena `local_id` bukan kunci.
     pub async fn upsert(&self, table: &str, rows: &[Value]) -> AppResult<()> {
+        self.upsert_on(table, "id", rows).await
+    }
+
+    /// Upsert dengan kolom konflik khusus (mis. `school_settings` memakai
+    /// `school_id,key`, bukan `id`) — perilaku merge-duplicates sama.
+    pub async fn upsert_on(&self, table: &str, conflict: &str, rows: &[Value]) -> AppResult<()> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -621,7 +627,7 @@ impl Cloud {
         let body = Value::Array(rows.to_vec());
         self.send_h(
             reqwest::Method::POST,
-            &format!("/rest/v1/{table}?on_conflict=id"),
+            &format!("/rest/v1/{table}?on_conflict={conflict}"),
             Some(&body),
             Some(&token),
             &[("prefer", "resolution=merge-duplicates,return=minimal")],

@@ -42,7 +42,7 @@ export const StatCard = ({ label, value, note, icon, tone = 'neutral', onClick, 
     </>
   )
 
-  const base = 'min-w-0 rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs'
+  const base = 'mp-hover-lift mp-sheen min-w-0 rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs'
 
   if (!onClick) return <div className={base}>{body}</div>
 

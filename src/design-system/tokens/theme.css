@@ -325,3 +325,63 @@ a img,
     animation: none;
   }
 }
+
+/* ===== Efek visual halus (gaya React Bits) — bisa dimatikan di Pengaturan ===== */
+
+/* Teks gradasi berjalan pelan (murni CSS, tanpa JS) */
+@keyframes mp-shine {
+  0% { background-position: 200% center; }
+  100% { background-position: -200% center; }
+}
+.mp-gradient-text {
+  background-size: 200% auto;
+  animation: mp-shine 8s linear infinite;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+/* Kartu terangkat tipis saat kursor/sentuhan */
+.mp-hover-lift {
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mp-hover-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -12px rgb(2 96 148 / 0.28);
+}
+.mp-hover-lift:active { transform: translateY(0) scale(0.995); }
+
+/* Kilau tipis menyapu kartu saat hover (sheen) */
+.mp-sheen { position: relative; overflow: hidden; }
+.mp-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgb(255 255 255 / 0.16) 48%, transparent 62%);
+  transform: translateX(-120%);
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+.mp-sheen:hover::after { transform: translateX(120%); }
+
+/* Pola titik halus untuk latar panel */
+.mp-dot-grid {
+  background-image: radial-gradient(rgb(2 96 148 / 0.1) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+}
+
+/* Entri halus saat konten siap (setelah skeleton) */
+@keyframes mp-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.mp-rise { animation: mp-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+/* Toggle animasi OFF: semua efek di atas mati total */
+html.mp-no-anim .mp-gradient-text { animation: none; background: none; color: inherit; }
+html.mp-no-anim .mp-hover-lift,
+html.mp-no-anim .mp-sheen::after { transition: none; }
+html.mp-no-anim .mp-hover-lift:hover,
+html.mp-no-anim .mp-hover-lift:active { transform: none; box-shadow: none; }
+html.mp-no-anim .mp-sheen::after { display: none; }
+html.mp-no-anim .mp-rise { animation: none; }

@@ -541,6 +541,9 @@ impl Core {
                  (atau buka https://medicalpro.prixmastudio.web.id) sebelum menambah data.",
             );
         }
+        // Simpan nilai `settings.set` SEKARANG: `args` ikut berpindah ke
+        // spawn_blocking di bawah, jadi tidak bisa dibaca lagi setelahnya.
+        let nilai_settings = if cmd == "settings.set" { args.get("values").cloned() } else { None };
         let me = self.clone();
         let out: AppResult<(Value, Option<&'static str>)> = tokio::task::spawn_blocking(move || {
             let ctx = Ctx {
@@ -574,6 +577,17 @@ impl Core {
         }
         if table.is_some() {
             self.schedule_sync();
+        }
+        if let Some(vals) = nilai_settings {
+            // Pengaturan operasional sekolah berubah: dorong ke tabel
+            // `school_settings` Cloud agar perangkat Client Cloud sekolah ini
+            // memakai aturan yang sama (kunci perangkat tidak ikut).
+            let me = self.clone();
+            tokio::spawn(async move {
+                if let Err(e) = me.push_school_settings(&vals).await {
+                    eprintln!("[cloud] push pengaturan sekolah gagal: {e}");
+                }
+            });
         }
         Ok(v)
     }
@@ -1143,6 +1157,71 @@ impl Core {
         Ok(())
     }
 
+    /// Kunci `app_settings` yang ikut disinkronkan lewat Cloud (`school_settings`).
+    /// Kunci khas perangkat (host_port, network_mode, last_backup_at) sengaja
+    /// dikeluarkan karena bisa berbeda antar perangkat.
+    const SYNC_SETTING_KEYS: &'static [&'static str] = &[
+        "sanction_light_text",
+        "sanction_medium_text",
+        "sanction_heavy_text",
+        "sanction_reset_period",
+        "expiry_warning_days",
+        "rest_limit_minutes",
+        "uks_capacity",
+        "late_after_minutes",
+        "absent_after_minutes",
+        "backup_interval_days",
+    ];
+
+    /// Dorong pengaturan operasional sekolah ke tabel `school_settings` Cloud.
+    /// Host maupun Client Cloud boleh menulis (upsert per kunci, penulis
+    /// terakhir menang); perangkat LAN murni tak punya koneksi Cloud sehingga
+    /// otomatis dilewati (signed_in = false).
+    async fn push_school_settings(&self, values: &Value) -> AppResult<()> {
+        if !self.cloud.signed_in() {
+            return Ok(());
+        }
+        let Some(school) = self.cloud.school_id() else { return Ok(()) };
+        let Some(map) = values.as_object() else { return Ok(()) };
+        let rows: Vec<Value> = map
+            .iter()
+            .filter(|(k, _)| Self::SYNC_SETTING_KEYS.contains(&k.as_str()))
+            .map(|(k, v)| {
+                let text = v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
+                json!({ "school_id": school, "key": k, "value": text })
+            })
+            .collect();
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.cloud.upsert_on("school_settings", "school_id,key", &rows).await
+    }
+
+    /// Tarik pengaturan operasional sekolah dari Cloud lalu terapkan ke
+    /// `app_settings` lokal. Host di-skip: dialah sumber kebenarannya.
+    async fn pull_school_settings(&self) -> AppResult<usize> {
+        let Some(school) = self.cloud.school_id() else { return Ok(0) };
+        let q = format!("/rest/v1/school_settings?school_id=eq.{school}&select=key,value");
+        let v = self.cloud.rest_get(&q).await?;
+        let rows = v.as_array().cloned().unwrap_or_default();
+        let mut n = 0usize;
+        for r in &rows {
+            let (Some(k), Some(val)) = (r["key"].as_str(), r["value"].as_str()) else { continue };
+            if !Self::SYNC_SETTING_KEYS.contains(&k) {
+                continue;
+            }
+            let k = k.to_string();
+            let val = val.to_string();
+            self.with_db(|c| settings::put(c, &k, &val))?;
+            n += 1;
+        }
+        if n > 0 {
+            // Beri tahu UI bahwa pengaturan berubah (teks sanksi, batas waktu, dst.).
+            self.emit(json!({ "type": "changed", "table": "app_settings" }));
+        }
+        Ok(n)
+    }
+
     /// Client Cloud mengisi `school_account` lokal dari profil `schools` Cloud:
     /// nama sekolah, tingkat, tahun ajaran, dan pembina tampil tanpa onboarding
     /// (Client tidak punya form registrasi). Host di-skip: dialah sumber kebenaran.
@@ -1379,6 +1458,20 @@ impl Core {
             Err(e) => {
                 if gagal.is_none() {
                     gagal = Some(e);
+                }
+            }
+        }
+        // Pengaturan operasional sekolah (school_settings Cloud → app_settings
+        // lokal): hanya untuk perangkat Client — Host adalah sumber kebenarannya.
+        // Klaim Cloud memanggil pull_cloud(full) sehingga perangkat baru langsung
+        // mewarisi aturan sekolah.
+        if lock(&self.device).mode != Mode::Host {
+            match self.pull_school_settings().await {
+                Ok(n) => total += n,
+                Err(e) => {
+                    if gagal.is_none() {
+                        gagal = Some(e);
+                    }
                 }
             }
         }

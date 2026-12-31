@@ -34,7 +34,11 @@ type Step = 'choice' | 'login' | 'register' | 'connect'
 const LEVELS: SchoolLevel[] = ['SD', 'SMP', 'SMA', 'SMK', 'KULIAH']
 const DEFAULT_CLASSES = 'X RPL 1\nX RPL 2\nXI RPL 1\nXI RPL 2\nXII RPL 1\nXII RPL 2'
 
+import GradientText from '@/components/bits/GradientText'
+import { usePrefs } from '@/stores/prefs'
+
 export function OnboardingPage() {
+  const animations = usePrefs((s) => s.animations)
   const status = useApp((s) => s.status)
   const setStatus = useApp((s) => s.setStatus)
   const refresh = useApp((s) => s.refresh)
@@ -311,8 +315,22 @@ export function OnboardingPage() {
       <Shake trigger={shake}>
         {step === 'choice' && (
           <div className="grid gap-4">
+            <img
+              src="/assets/banner-medis.webp"
+              alt="Banner medis MedicalPro"
+              className="mp-rise h-28 w-full rounded-lg border border-border-subtle object-cover"
+            />
             <div>
-              <h2 className="text-h1">Selamat datang di MedicalPro</h2>
+              <h2 className="text-h1">
+                Selamat datang di{' '}
+                {animations ? (
+                  <GradientText colors={['#c62828', '#ef5350', '#026fac']} animationSpeed={9}>
+                    MedicalPro
+                  </GradientText>
+                ) : (
+                  'MedicalPro'
+                )}
+              </h2>
               <p className="mt-1 text-text-secondary">
                 Pilih mode perangkat ini untuk mulai mengelola UKS sekolah secara lokal.
               </p>

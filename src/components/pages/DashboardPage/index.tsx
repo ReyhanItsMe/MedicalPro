@@ -18,6 +18,7 @@ import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { EmptyState } from '@/components/molecules/EmptyState'
 import { StatCard } from '@/components/molecules/StatCard'
+import CountUp from '@/components/bits/CountUp'
 import { ChecklistCard } from '@/components/organisms/ChecklistCard'
 import { addDays, ATTENDANCE, date, daysUntil, lookup, number, rupiah, shortDate, today } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
@@ -27,6 +28,7 @@ import { call } from '@/services/api'
 import { exportCsv, exportExcel, exportJson, exportPdf } from '@/services/export'
 import { useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
+import { usePrefs } from '@/stores/prefs'
 import { go, toast } from '@/stores/ui'
 import type { Report, Stats } from '@/types'
 
@@ -38,6 +40,17 @@ export function DashboardPage() {
   const [exporting, setExporting] = useState<string | null>(null)
 
   const q = useQuery<Stats>('stats.summary', { from: from ?? undefined, to: to ?? undefined })
+  // Toggle animasi per perangkat (Pengaturan > Tampilan & Efek): angka KPI
+  // bergerak naik bila aktif; HP lemah langsung mendapat angka statis.
+  const anim = usePrefs((s) => s.animations)
+  const angka = (n: number, denganRp = false) =>
+    anim ? (
+      <CountUp to={n} duration={1.1} separator="." {...(denganRp ? { prefix: 'Rp' } : {})} />
+    ) : denganRp ? (
+      rupiah(n)
+    ) : (
+      number(n)
+    )
   const stats = q.data
 
   // Normalisasi: Server Pusat bisa menjawab sebagian (mis. Client Cloud yang baru
@@ -105,6 +118,19 @@ export function DashboardPage() {
 
   return (
     <div className="grid gap-5">
+      {/* Pita header memakai aset banner sekolah (WebP terkompresi) */}
+      <div className="mp-rise relative overflow-hidden rounded-lg border border-border-subtle shadow-xs">
+        <img src="/assets/banner-merah.webp" alt="" aria-hidden className="h-16 w-full object-cover sm:h-20" />
+        <div className="absolute inset-0 bg-gradient-to-r from-pmi-700/85 via-pmi-600/45 to-transparent" />
+        <div className="absolute inset-0 flex items-center justify-between px-4">
+          <div>
+            <p className="text-h2 leading-tight text-white">Ringkasan UKS</p>
+            <p className="text-caption font-normal text-white/85">{date(today())}</p>
+          </div>
+          <HeartPulse className="hidden text-white/90 sm:block" size={30} aria-hidden />
+        </div>
+      </div>
+
       {/* Backup & Alerts */}
       {backupDue && (
         <AlertBanner
@@ -183,10 +209,10 @@ export function DashboardPage() {
 
       {/* KPI 2x2 mobile / 4 col desktop */}
       {stats && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <div className="mp-rise grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           <StatCard
             label="Kunjungan Hari Ini"
-            value={number(visits.today)}
+            value={angka(visits.today)}
             note={`${visits.resting} sedang istirahat · ${visits.month} bulan ini`}
             icon={HeartPulse}
             tone="pmi"
@@ -195,7 +221,7 @@ export function DashboardPage() {
           />
           <StatCard
             label="Total Inventaris"
-            value={number(inv.total)}
+            value={angka(inv.total)}
             note={`Nilai aset ${rupiah(inv.asset_value)}`}
             icon={Package}
             tone="info"
@@ -204,7 +230,7 @@ export function DashboardPage() {
           />
           <StatCard
             label="Saldo Kas UKS"
-            value={rupiah(cash.balance)}
+            value={angka(cash.balance, true)}
             note={`+${rupiah(cash.income)} / -${rupiah(cash.expense)}`}
             icon={Wallet}
             tone="success"
@@ -213,7 +239,7 @@ export function DashboardPage() {
           />
           <StatCard
             label="Sanksi Jaga Aktif"
-            value={number(duty.active_sanctions)}
+            value={angka(duty.active_sanctions)}
             note={`${expiring.length} mendekati kedaluwarsa`}
             icon={ShieldAlert}
             tone={duty.active_sanctions > 0 ? 'warning' : 'neutral'}

@@ -10,17 +10,18 @@ import {
   Info,
   KeyRound,
   LogOut,
+  Monitor,
   Plus,
   School,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
   UserX,
   Volume2,
   Wifi,
-  Monitor,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
@@ -529,7 +530,7 @@ export function SettingsPage() {
           { value: 'rules', label: 'Operasional & Sanksi' },
           { value: 'contacts', label: 'Kontak Darurat' },
           { value: 'network', label: 'Jaringan & Audit' },
-          { value: 'audio', label: 'Efek Suara' },
+          { value: 'audio', label: 'Tampilan & Efek' },
           { value: 'backup', label: 'Cadangan & Pemulihan' },
           { value: 'device', label: 'Perangkat' },
         ]}
@@ -1055,6 +1056,25 @@ export function SettingsPage() {
 
       {sec === 'audio' && (
         <>
+        <section className="mp-rise grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <div className="flex items-center gap-3">
+            <Sparkles size={22} className="text-pmi-600" />
+            <div>
+              <h2 className="text-h2">Animasi & Efek Visual</h2>
+              <p className="text-caption text-text-secondary">
+                Efek halus: teks gradasi, kartu terangkat, kilau kartu, partikel latar, dan angka bergerak di Dashboard.
+              </p>
+            </div>
+          </div>
+
+          <CustomToggle
+            checked={prefs.animations}
+            onChange={(animations) => prefs.set({ animations })}
+            label="Aktifkan Animasi & Efek"
+            hint="Matikan bila perangkat terasa berat — semua efek visual langsung diam tanpa mengubah data apa pun."
+          />
+        </section>
+
         <section className="grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
           <div className="flex items-center gap-3">
             <Volume2 size={22} className="text-pmi-600" />

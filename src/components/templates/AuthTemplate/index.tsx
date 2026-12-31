@@ -2,8 +2,12 @@ import { HeartHandshake, ShieldCheck, Wifi } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Icon } from '@/components/atoms/Icon'
 import { Logo } from '@/components/atoms/Logo'
+import Particles from '@/components/bits/Particles'
+import ShinyText from '@/components/bits/ShinyText'
+import { usePrefs } from '@/stores/prefs'
 
 export function AuthTemplate({ children }: { children: ReactNode }) {
+  const animations = usePrefs((s) => s.animations)
   return (
     <div className="grid min-h-dvh bg-bg-canvas lg:grid-cols-[1.05fr_1fr]">
       {/* Brand Panel (Desktop) */}
@@ -16,6 +20,25 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
           aria-hidden
           className="pointer-events-none absolute top-24 -left-20 size-64 rounded-full bg-pmi-700/60"
         />
+        {/* Tekstur kertas + partikel halus (aset terkompresi; bisa mati di Pengaturan) */}
+        <img
+          src="/assets/bg-paper.webp"
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-0 size-full object-cover opacity-10 mix-blend-overlay"
+        />
+        {animations && (
+          <Particles
+            className="absolute inset-0"
+            particleCount={70}
+            speed={0.3}
+            particleColors={['#ffffff', '#ffd7d7']}
+            opacity={0.5}
+            alphaParticles
+            shape="circle"
+            particleBaseSize={1.5}
+          />
+        )}
 
         <div className="relative flex items-center gap-3">
           <Logo inverse className="size-11" />
@@ -29,6 +52,13 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
           <h1 className="text-display text-white">
             Pelayanan UKS cepat dan rapi. Data tetap di perangkat sekolah, cloud hanya bila dibutuhkan.
           </h1>
+          <ShinyText
+            text="Data tetap lokal · Sinkron tanpa kuota"
+            color="#ffffff"
+            shineColor="#ffd7d7"
+            speed={4}
+            className="text-sm font-semibold"
+          />
           <div className="grid gap-4 text-white/90">
             <div className="flex items-start gap-3">
               <span className="grid size-9 shrink-0 place-items-center rounded-md bg-white/15">
@@ -66,10 +96,22 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
       </div>
 
       {/* Form Panel */}
-      <div className="flex flex-col items-center justify-center px-4 py-8 pt-safe pb-safe sm:px-8">
-        <div className="mb-6 flex items-center gap-3 lg:hidden">
-          <Logo className="size-10" />
-          <div>
+      <div className="relative flex flex-col items-center justify-center px-4 py-8 pt-safe pb-safe sm:px-8">
+        <img
+          src="/assets/bg-stripes.webp"
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 h-24 w-full object-cover opacity-[0.16]"
+        />
+        <div className="relative mb-6 flex items-center gap-3 overflow-hidden rounded-lg border border-border-subtle bg-bg-elevated p-3 shadow-xs lg:hidden">
+          <img
+            src="/assets/bg-waves.webp"
+            alt=""
+            aria-hidden
+            className="pointer-events-none absolute inset-0 size-full object-cover opacity-30"
+          />
+          <Logo className="relative size-10" />
+          <div className="relative">
             <p className="text-h2 leading-tight">MedicalPro</p>
             <p className="text-caption font-normal text-text-secondary">Manajemen UKS Mandiri</p>
           </div>

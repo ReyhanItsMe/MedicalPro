@@ -355,7 +355,8 @@ export function PatientsPage() {
         </div>
       )}
 
-      {tab === 'history' && (
+      {tab === 'history' && history.loading && <SkeletonList rows={6} />}
+      {tab === 'history' && !history.loading && (
         <DataTable<Treatment>
           rows={history.data ?? []}
           rowKey={(t) => t.id}
@@ -430,7 +431,8 @@ export function PatientsPage() {
         />
       )}
 
-      {tab === 'patients' && (
+      {tab === 'patients' && patients.loading && <SkeletonList rows={6} />}
+      {tab === 'patients' && !patients.loading && (
         <DataTable<Patient>
           rows={patients.data ?? []}
           rowKey={(p) => p.id}
