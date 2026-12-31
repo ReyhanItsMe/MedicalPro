@@ -1,5 +1,5 @@
 {
-  "version": "1.20.3",
+  "version": "1.20.4",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
   "changelog": "Fitur baru: tombol Edit Siswa di profil & kartu siswa (HP). Awal masuk Cloud kini MENIRU isi Server Pusat (cloud -> perangkat), bukan mengirim data perangkat ke cloud. Penghapusan data kini menyebar ke semua perangkat (sinkron dua arah utuh). Perbaikan kecil sinkronisasi & kebersihan index.",
   "published_at": "2026-12-31"
