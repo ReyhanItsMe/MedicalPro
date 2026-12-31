@@ -13,6 +13,7 @@ import {
 import { useEffect, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
+import { CustomCheckbox } from '@/components/atoms/CustomCheckbox'
 import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
 import { LoadingBar } from '@/components/atoms/LoadingBar'
 import { CustomSelect } from '@/components/molecules/CustomSelect'
@@ -21,6 +22,7 @@ import { Shake } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
 import { parseCloudPairing, parsePairing, SITE_URL } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
+import { openExternal } from '@/services/links'
 
 import { call, restoreBackup } from '@/services/api'
 import { useApp } from '@/stores/app'
@@ -43,6 +45,39 @@ export function OnboardingPage() {
   const [busy, setBusy] = useState(false)
   const [shake, setShake] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  // Gerbang legal (sekali per instalasi): backend menyimpan persetujuan di state
+  // perangkat saat masuk mode berhasil, sehingga logout tidak menanyakan ulang —
+  // hanya install ulang/pembersihan data yang mengulanginya.
+  const [setuju, setSetuju] = useState(false)
+  const perluCeklis = status?.terms_ok !== true && !setuju
+  const renderPersetujuan = () => (
+    <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-subtle p-3">
+      <CustomCheckbox
+        checked={setuju}
+        onChange={setSetuju}
+        label="Saya telah membaca dan menyetujui Ketentuan Layanan & Kebijakan Privasi MedicalPro"
+      />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <button
+          type="button"
+          className="text-caption font-semibold text-pmi-600 underline underline-offset-2"
+          onClick={() => void openExternal(`${SITE_URL}/terms`)}
+        >
+          Ketentuan Layanan
+        </button>
+        <button
+          type="button"
+          className="text-caption font-semibold text-pmi-600 underline underline-offset-2"
+          onClick={() => void openExternal(`${SITE_URL}/privacy`)}
+        >
+          Kebijakan Privasi
+        </button>
+      </div>
+      <p className="text-caption font-normal text-text-muted">
+        Dokumen terbuka di browser. Persetujuan cukup sekali per instalasi — logout tidak mengulanginya.
+      </p>
+    </div>
+  )
 
   // License
   const [licenseKey, setLicenseKey] = useState('')
@@ -84,6 +119,7 @@ export function OnboardingPage() {
   }
 
   const doActivateLicense = async () => {
+    if (perluCeklis) return fail('Centang persetujuan Ketentuan & Kebijakan Privasi dulu')
     if (!licenseKey.trim()) return fail('Kode lisensi MEDPRO.... wajib diisi')
     setError(null)
     setLicenseBusy(true)
@@ -152,6 +188,7 @@ export function OnboardingPage() {
   }
 
   const doConnect = async () => {
+    if (perluCeklis) return fail('Centang persetujuan Ketentuan & Kebijakan Privasi dulu')
     if (!deviceName.trim()) return fail('Nama perangkat wajib diisi')
     if (!address.trim()) return fail('Alamat Akun Pusat wajib diisi')
     if (!connPw) return fail('Password akun wajib diisi')
@@ -194,6 +231,7 @@ export function OnboardingPage() {
   }
 
   const doCloudJoin = async () => {
+    if (perluCeklis) return fail('Centang persetujuan Ketentuan & Kebijakan Privasi dulu')
     if (!cloudToken) return
     setError(null)
     setBusy(true)
@@ -418,6 +456,7 @@ export function OnboardingPage() {
                   >
                     Belum punya lisensi? Buka situs resmi
                   </Button>
+                  {renderPersetujuan()}
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <CustomInput
                       placeholder="MEDPRO.eyJzY2hvb2wi..."
@@ -431,6 +470,7 @@ export function OnboardingPage() {
                         type="button"
                         variant="primary"
                         loading={licenseBusy}
+                        disabled={perluCeklis}
                         onClick={() => void doActivateLicense()}
                       >
                         Aktivasi
@@ -540,9 +580,19 @@ export function OnboardingPage() {
                     </p>
                   </div>
                 ) : (
-                  <Button variant="primary" icon={Cloud} loading={busy} onClick={() => void doCloudJoin()} className="w-full">
-                    Gabung lewat Cloud
-                  </Button>
+                  <>
+                    {renderPersetujuan()}
+                    <Button
+                      variant="primary"
+                      icon={Cloud}
+                      loading={busy}
+                      disabled={perluCeklis}
+                      onClick={() => void doCloudJoin()}
+                      className="w-full"
+                    >
+                      Gabung lewat Cloud
+                    </Button>
+                  </>
                 )}
               </div>
             )}
@@ -570,8 +620,9 @@ export function OnboardingPage() {
               onChange={setConnPw}
               required
             />
+            {renderPersetujuan()}
             {error && <p className="rounded-md bg-danger-soft px-3 py-2 text-caption font-semibold text-danger">{error}</p>}
-            <Button type="submit" variant="primary" loading={busy} className="w-full">
+            <Button type="submit" variant="primary" loading={busy} disabled={perluCeklis} className="w-full">
               Hubungkan Sekarang
             </Button>
           </form>

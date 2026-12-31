@@ -80,6 +80,8 @@ export interface AppStatus {
   /** Akun Pusat sedang memulihkan data (perangkat ini menunggu). */
   restore_running?: boolean
   device_name: string
+  /** Persetujuan legal sudah tersimpan di perangkat ini (sekali per instalasi). */
+  terms_ok?: boolean
   local_account: { school_name: string; username: string } | null
   /** Jumlah sesi LAN yang masih hidup (membedakan Host Tunggal vs LAN aktif). */
   lan_clients?: number

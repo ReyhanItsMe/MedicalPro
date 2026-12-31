@@ -59,6 +59,10 @@ struct Device {
     remote: Option<Remote>,
     /// True bila perangkat ini memakai transport Cloud (langganan sekolah aktif).
     cloud: bool,
+    /// Persetujuan Ketentuan Layanan & Kebijakan Privasi. Sekali per instalasi:
+    /// logout tidak menghapusnya karena tersimpan di state perangkat (bukan DB);
+    /// kembali ditanyakan hanya bila data aplikasi dihapus/install ulang.
+    terms_ok: bool,
 }
 
 /// Keadaan unduhan foto dari Server Pusat, ditampilkan di halaman Setelan.
@@ -759,6 +763,7 @@ impl Core {
             "cloud_days_left": cloud_days,
             "cloud": self.cloud.status(),
             "device_name": d.device_name,
+            "terms_ok": d.terms_ok,
             "local_account": account.map(|a| json!({ "school_name": a["school_name"], "username": a["username"] })),
             "server": { "running": port.is_some(), "port": port, "ips": if port.is_some() { local_ips() } else { vec![] } },
             "remote": d.remote.map(|r| json!({ "ip": r.ip, "port": r.port, "username": r.username, "school_name": r.school_name })),
@@ -916,6 +921,7 @@ impl Core {
 
     /// Client menukar token QR cloud menjadi keanggotaan + perangkat di sekolah.
     async fn cloud_claim(self: Arc<Self>, a: Value) -> AppResult<Value> {
+        self.wajib_setuju()?;
         let token = a.need_text("token", "Token QR cloud")?;
         let name = a.text("device_name").unwrap_or_else(|| "Perangkat Client".into());
         let platform = if cfg!(target_os = "android") { "ANDROID" } else { "WINDOWS" };
@@ -930,6 +936,7 @@ impl Core {
             d.mode = Mode::Client;
             d.cloud = true;
             d.remote = None;
+            d.terms_ok = true;
         })?;
         let _ = self.catch_up_cloud();
         // Tarik seluruh data sekolah supaya aplikasi langsung berisi. Gagal jaringan
@@ -1967,7 +1974,19 @@ impl Core {
 
     // ---- Lisensi, akun & sesi ----
 
+    /// Gerbang legal: Ketentuan Layanan & Kebijakan Privasi wajib disetujui
+    /// sekali per instalasi sebelum perangkat masuk ke sebuah mode.
+    fn wajib_setuju(&self) -> AppResult<()> {
+        if !lock(&self.device).terms_ok {
+            return biz(
+                "Baca lalu centang persetujuan Ketentuan Layanan & Kebijakan Privasi di layar masuk (tautan dokumennya tersedia di sana).",
+            );
+        }
+        Ok(())
+    }
+
     async fn activate_license(self: Arc<Self>, a: Value) -> AppResult<Value> {
+        self.wajib_setuju()?;
         if lock(&self.device).mode == Mode::Client {
             return biz("Aktivasi lisensi hanya dilakukan di perangkat Akun Pusat (Host)");
         }
@@ -1994,6 +2013,7 @@ impl Core {
             Ok(st)
         })
         .await??;
+        self.save_device(|d| d.terms_ok = true)?;
         self.emit(json!({ "type": "status" }));
         self.emit(json!({ "type": "changed", "table": "app_settings" }));
         Ok(serde_json::to_value(st)?)
@@ -2062,6 +2082,7 @@ impl Core {
     }
 
     async fn connect(self: Arc<Self>, a: Value) -> AppResult<Value> {
+        self.wajib_setuju()?;
         let device = a.need_text("device_name", "Nama perangkat")?;
         let addr = a.need_text("address", "Alamat Akun Pusat")?;
         let pw = a.get("password").and_then(Value::as_str).unwrap_or("");
@@ -2073,6 +2094,7 @@ impl Core {
             d.device_name = device;
             d.host_enabled = false;
             d.remote = Some(r);
+            d.terms_ok = true;
         })?;
         self.spawn_client();
         Ok(self.status())
