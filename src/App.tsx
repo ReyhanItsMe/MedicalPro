@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Cloud, RefreshCw, ShieldAlert } from 'lucide-react'
+import { AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useEffect } from 'react'
 import { Button } from '@/components/atoms/Button'
 import { ErrorBoundary } from '@/components/organisms/ErrorBoundary'
@@ -14,6 +14,7 @@ import { QrScannerOverlay } from '@/components/organisms/QrScannerOverlay'
 import { TreatmentForm } from '@/components/organisms/TreatmentForm'
 import { CashRabPage } from '@/components/pages/CashRabPage'
 import { DashboardPage } from '@/components/pages/DashboardPage'
+import { MusicPage } from '@/components/pages/MusicPage'
 import { DutyPage } from '@/components/pages/DutyPage'
 import { InventoryPage } from '@/components/pages/InventoryPage'
 import { NotificationsPage } from '@/components/pages/NotificationsPage'
@@ -52,6 +53,8 @@ function ActivePage({ page }: { page: Page }) {
       return <CashRabPage />
     case 'settings':
       return <SettingsPage />
+    case 'music':
+      return <MusicPage />
   }
 }
 
@@ -86,8 +89,6 @@ export function App() {
 
   // Host/lokal wajib berlisensi; Client (QR Pairing) tetap bebas.
   const licenseLocked = Boolean(status && status.mode === 'host' && !status.license?.active)
-  // Client Cloud: masuk lewat QR cloud, tanpa alamat LAN. Tahap ini baca-saja.
-  const cloudClient = Boolean(status && status.mode === 'client' && status.cloud_enabled && !status.remote)
 
   const onQuickScan = async () => {
     const picked = await scanQr(
@@ -124,7 +125,10 @@ export function App() {
 
       {/* Status sudah ada tetapi data awal belum siap: dulu layar kosong putih. */}
       {status && !fatal && status.mode !== 'none' && !boot && (
-        <SplashScreen title="Menyiapkan data sekolah…" note={cloudClient ? 'Menarik data dari Server Pusat' : 'Memuat data lokal'} />
+        <SplashScreen
+          title="Menyiapkan data sekolah…"
+          note={status.mode === 'client' && status.cloud_enabled && !status.remote ? 'Menarik data dari Server Pusat' : 'Memuat data lokal'}
+        />
       )}
 
       {fatal && (
@@ -144,19 +148,6 @@ export function App() {
 
       {status && !fatal && status.mode !== 'none' && boot && (
         <AppShellTemplate onQuickScan={() => void onQuickScan()}>
-          {cloudClient && (
-            <div className="mb-4 flex items-start gap-2 rounded-lg border border-border-subtle bg-bg-subtle p-3 text-body">
-              <Cloud size={20} className="mt-0.5 shrink-0 text-pmi-600" />
-              <div className="min-w-0">
-                <p className="font-semibold text-text-primary">Perangkat Client Cloud</p>
-                <p className="text-caption text-text-secondary">
-                  Data sekolah ditarik dari Server Pusat. Perangkat ini boleh mencatat data baru; hasilnya dikirim ke
-                  Cloud otomatis dan digabung dengan data Akun Pusat.
-                </p>
-              </div>
-            </div>
-          )}
-
           {licenseLocked && (
             <div className="mb-4 flex flex-col gap-3 rounded-lg border border-warning/40 bg-warning-soft p-3 text-body sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2">

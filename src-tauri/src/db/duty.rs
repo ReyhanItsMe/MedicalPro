@@ -323,7 +323,19 @@ pub fn scan(c: &Connection, a: &Value) -> AppResult<Done> {
         _ => {}
     }
     let start = d.and_time(time(slot["start_time"].as_str().unwrap_or(""))?);
-    let late = at > start + Duration::minutes(settings::get_int(c, "late_after_minutes")?);
+    let window = settings::get_int(c, "late_after_minutes")?;
+    // Jendela presensi: `window` menit SEBELUM dan SESUDAH jam masuk tetap
+    // dihitung tepat waktu (mis. jadwal 07:00 -> 06:40-07:20 aman). Sebelum
+    // jendela dibuka scan ditolak supaya tidak ada presensi dari shift lama.
+    let buka = start - Duration::minutes(window);
+    if at < buka {
+        return biz(format!(
+            "Presensi dibuka {} menit sebelum jam masuk (pukul {}). Coba lagi mendekati jadwal.",
+            window,
+            buka.format("%H:%M")
+        ));
+    }
+    let late = at > start + Duration::minutes(window);
     let status = if late { "LATE" } else { "PRESENT" };
     put_status(c, id, &d.to_string(), status, Some(&fmt(at)), None, None)?;
     recompute(c, id, d)?;
@@ -502,6 +514,30 @@ mod uji {
             .map(|x| x.to_string())
             .unwrap();
         assert!(e.contains("sudah presensi"), "{e}");
+    }
+
+    #[test]
+    fn scan_jendela_tepat_waktu_awal_dan_telat() {
+        let c = db_uji();
+        let d = utils::now().date();
+        let v1 = relawan_terjadwal(&c, d, "Rina", "QR-001");
+        let v2 = relawan_terjadwal(&c, d, "Sari", "QR-002");
+        let v3 = relawan_terjadwal(&c, d, "Tono", "QR-003");
+        // 19 menit sebelum jadwal 07:00 (batas bawaan 20) -> PRESENT.
+        scan(&c, &json!({ "qr": "QR-001", "at": utils::fmt(d.and_hms_opt(6, 41, 0).unwrap()) })).unwrap();
+        let s1: String = c.query_row("SELECT status FROM duty_attendances WHERE volunteer_id=?1", [v1], |r| r.get(0)).unwrap();
+        assert_eq!(s1, "PRESENT", "lebih awal <= window tetap tepat waktu");
+        // 21 menit sebelum jadwal -> ditolak (jendela belum dibuka).
+        let e = scan(&c, &json!({ "qr": "QR-002", "at": utils::fmt(d.and_hms_opt(6, 39, 0).unwrap()) }))
+            .err()
+            .map(|x| x.to_string())
+            .unwrap();
+        assert!(e.contains("dibuka"), "{e}");
+        // 21 menit setelah jadwal -> LATE.
+        scan(&c, &json!({ "qr": "QR-003", "at": utils::fmt(d.and_hms_opt(7, 21, 0).unwrap()) })).unwrap();
+        let s3: String = c.query_row("SELECT status FROM duty_attendances WHERE volunteer_id=?1", [v3], |r| r.get(0)).unwrap();
+        assert_eq!(s3, "LATE");
+        let _ = v2;
     }
 
     #[test]

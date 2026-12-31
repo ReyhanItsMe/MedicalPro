@@ -1,19 +1,14 @@
 import {
   BatteryCharging,
   Camera,
-  ChevronDown,
-  ChevronUp,
   Cloud,
   CloudDownload,
   DatabaseBackup,
   Download,
   ExternalLink,
-  FolderOpen,
   Info,
   KeyRound,
   LogOut,
-  Music,
-  Play,
   Plus,
   School,
   ShieldAlert,
@@ -26,7 +21,6 @@ import {
   Wifi,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea, NumberInput } from '@/components/atoms/CustomInput'
@@ -60,7 +54,7 @@ import { dateTime, NETWORK_MODES, SITE_URL } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
 
 import { call, restoreBackup, saveBackup, saveCloudBackup } from '@/services/api'
-import { loadBgm, previewBgm } from '@/lib/bgm'
+import { MusicCard } from '@/components/organisms/MusicCard'
 import { openExternal } from '@/services/links'
 import { run, useQuery } from '@/services/query'
 import { useApp } from '@/stores/app'
@@ -169,41 +163,6 @@ export function SettingsPage() {
   const [deviceName, setDeviceName] = useState(status?.device_name ?? '')
   const [busy, setBusy] = useState(false)
   // Layar kunci selama pemulihan + unggah ulang ke Server Pusat (mode Cloud).
-  // Musik latar: playlist (.mp3) + on/off + volume, tersimpan di app_settings.
-  const [bgm, setBgm] = useState<{ paths: string[]; enabled: boolean; volume: number }>({ paths: [], enabled: false, volume: 60 })
-  const [busyPick, setBusyPick] = useState(false)
-
-  const saveBgm = async (patch: Partial<{ paths: string[]; enabled: boolean; volume: number }>) => {
-    const next = { ...bgm, ...patch }
-    setBgm(next)
-    try {
-      await call('settings.set', {
-        values: {
-          bgm_paths: JSON.stringify(next.paths),
-          bgm_enabled: next.enabled ? 1 : 0,
-          bgm_volume: next.volume,
-        },
-      })
-      await loadBgm()
-    } catch (e) {
-      toast('error', errorMessage(e))
-    }
-  }
-
-  const pickMusic = async () => {
-    setBusyPick(true)
-    try {
-      const picked = await invoke<string[]>('music_pick_files')
-      if (picked?.length) {
-        const baru = picked.filter((p) => !bgm.paths.includes(p))
-        if (baru.length) await saveBgm({ paths: [...bgm.paths, ...baru] })
-      }
-    } catch (e) {
-      toast('error', errorMessage(e))
-    } finally {
-      setBusyPick(false)
-    }
-  }
 
   const [restore, setRestore] = useState<{ open: boolean; tahap: string; catatan?: string }>({
     open: false,
@@ -624,7 +583,9 @@ export function SettingsPage() {
                       ? 'Edisi Komunitas — MedicalPro (Tarif Mandiri / Kas PMR)'
                       : license?.tier === 'SCHOOL'
                         ? 'Lisensi Resmi Sekolah / Instansi (Ekspor laporan bersih tanpa label komunitas)'
-                        : 'Belum ada lisensi aktif di perangkat Host ini.'}
+                        : isHost
+                          ? 'Belum ada lisensi aktif di perangkat Host ini.'
+                          : 'Perangkat Client Cloud — lisensi diatur di perangkat Akun Pusat (Host).'}
                   </p>
                 </div>
               </div>
@@ -632,12 +593,16 @@ export function SettingsPage() {
                 <Badge tone="success" icon={ShieldCheck}>
                   Aktif · {license.tier}
                 </Badge>
-              ) : (
+              ) : isHost ? (
                 <Badge tone="warning">Tidak Aktif</Badge>
+              ) : (
+                <Badge tone="neutral" icon={Cloud}>
+                  Client Cloud
+                </Badge>
               )}
             </div>
 
-            {!license?.active && license?.reason && (
+            {isHost && !license?.active && license?.reason && (
               <AlertBanner tone="warning" icon={ShieldAlert} title="Lisensi tidak berlaku di perangkat ini">
                 {license.reason}
               </AlertBanner>
@@ -1078,98 +1043,7 @@ export function SettingsPage() {
           </div>
         </section>
 
-        <section className="grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
-          <div className="flex items-center gap-3">
-            <Music size={22} className="text-pmi-600" />
-            <div>
-              <h2 className="text-h2">Musik Latar</h2>
-              <p className="text-caption text-text-secondary">
-                Playlist lagu pilihanmu (.mp3/.wav/.ogg/.m4a), diputar berurutan lalu berulang selama aplikasi terbuka.
-              </p>
-            </div>
-          </div>
-
-          <CustomToggle
-            checked={bgm.enabled}
-            onChange={(v) => void saveBgm({ enabled: v })}
-            label="Aktifkan Musik Latar"
-            hint="Mulai mengalun setelah sentuhan pertama di aplikasi (batas WebView Android), termasuk saat dibuka lagi nanti."
-          />
-
-          <div className="grid gap-2">
-            <div className="flex items-center justify-between text-caption">
-              <span className="font-semibold text-text-secondary">Volume Musik</span>
-              <span className="tnum font-semibold text-text-primary">{bgm.volume}%</span>
-            </div>
-            <CustomSlider
-              label="Volume Musik"
-              value={bgm.volume}
-              onChange={(volume) => setBgm({ ...bgm, volume })}
-              onCommit={() => void saveBgm({ volume: bgm.volume })}
-            />
-          </div>
-
-          {bgm.paths.length > 0 && (
-            <ul className="grid gap-2">
-              {bgm.paths.map((p, i) => (
-                <li
-                  key={`${p}-${i}`}
-                  className="flex items-center gap-2 rounded-md border border-border-subtle bg-bg-subtle p-2"
-                >
-                  <span className="tnum w-6 text-center text-caption font-semibold text-text-secondary">{i + 1}</span>
-                  <span className="min-w-0 flex-1 truncate text-caption" title={p}>
-                    {p.split('/').pop()?.split('\\').pop() ?? p}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label="Naikkan urutan"
-                    disabled={i === 0}
-                    onClick={() => {
-                      const next = [...bgm.paths]
-                      ;[next[i - 1], next[i]] = [next[i], next[i - 1]]
-                      void saveBgm({ paths: next })
-                    }}
-                  >
-                    <ChevronUp size={16} />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label="Turunkan urutan"
-                    disabled={i === bgm.paths.length - 1}
-                    onClick={() => {
-                      const next = [...bgm.paths]
-                      ;[next[i + 1], next[i]] = [next[i], next[i + 1]]
-                      void saveBgm({ paths: next })
-                    }}
-                  >
-                    <ChevronDown size={16} />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    aria-label="Hapus dari playlist"
-                    onClick={() => void saveBgm({ paths: bgm.paths.filter((_, j) => j !== i) })}
-                  >
-                    <Trash2 size={16} />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" icon={FolderOpen} loading={busyPick} onClick={() => void pickMusic()}>
-              Pilih Lagu
-            </Button>
-            {bgm.paths.length > 0 && (
-              <Button size="sm" variant="ghost" icon={Play} onClick={previewBgm} disabled={!bgm.enabled}>
-                Putar Pratinjau
-              </Button>
-            )}
-          </div>
-        </section>
+        <MusicCard />
         </>
       )}
 

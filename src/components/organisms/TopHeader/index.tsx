@@ -1,4 +1,4 @@
-import { Bell, CalendarDays, DatabaseBackup, QrCode } from 'lucide-react'
+import { Bell, CalendarDays, DatabaseBackup, Music, QrCode } from 'lucide-react'
 import { Avatar } from '@/components/atoms/Avatar'
 import { Button } from '@/components/atoms/Button'
 import { Icon } from '@/components/atoms/Icon'
@@ -18,6 +18,7 @@ const TITLES: Record<Page, [string, string]> = {
   duty: ['Jaga & Presensi', 'Jadwal relawan, absensi QR & sanksi'],
   cash: ['Kas & RAB', 'Buku kas dan rencana anggaran biaya'],
   settings: ['Pengaturan', 'Profil sekolah, kelas, jaringan & backup'],
+  music: ['Musik', 'Musik latar ruang UKS — playlist pilihanmu'],
 }
 
 export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
@@ -75,6 +76,16 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
             className="grid size-11 place-items-center rounded-md border border-border-subtle text-text-secondary transition-colors hover:bg-bg-subtle"
           >
             <Icon as={CalendarDays} size={18} />
+          </button>
+
+          {/* Musik: satu-satunya pintu ke halaman Musik (bukan item menu) */}
+          <button
+            type="button"
+            onClick={() => go('music')}
+            aria-label="Buka halaman musik"
+            className="grid size-11 place-items-center rounded-md border border-border-subtle text-text-secondary transition-colors hover:bg-bg-subtle"
+          >
+            <Icon as={Music} size={18} />
           </button>
 
           {/* Notifikasi */}

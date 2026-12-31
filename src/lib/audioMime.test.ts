@@ -17,5 +17,11 @@ describe('extOf/mimeOf', () => {
     expect(mimeOf('a.mp3')).toBe('mp3')
     expect(mimeOf('b.ogg')).toBe('ogg')
     expect(mimeOf('c.wav')).toBe('wav')
+    expect(mimeOf('d.flac')).toBe('flac')
+  })
+
+  it('kontainer non-MIME dipetakan ke yang sah', () => {
+    expect(mimeOf('e.oga')).toBe('ogg')
+    expect(mimeOf('f.opus')).toBe('ogg')
   })
 })

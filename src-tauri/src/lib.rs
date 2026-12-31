@@ -47,6 +47,7 @@ pub fn run() {
             commands::ipc::save_backup,
             commands::ipc::save_cloud_backup,
             commands::ipc::restore_backup,
+            commands::ipc::music_pick_folder,
             commands::ipc::music_pick_files,
             commands::ipc::music_read
         ])

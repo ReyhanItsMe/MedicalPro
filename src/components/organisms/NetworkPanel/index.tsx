@@ -1,4 +1,4 @@
-import { RefreshCw, Server, Trash2, Wifi, WifiOff } from 'lucide-react'
+import { Cloud, RefreshCw, Server, Trash2, Wifi, WifiOff } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
@@ -121,6 +121,22 @@ export function NetworkPanel() {
               </AlertBanner>
             )}
           </>
+        )}
+
+        {isClient && status.cloud_enabled && (
+          <AlertBanner
+            tone={status.cloud_state === 'ACTIVE' ? 'success' : status.cloud_state === 'GRACE' ? 'warning' : 'info'}
+            icon={Cloud}
+            title="Perangkat Client Cloud"
+          >
+            Data sekolah ditarik dari Server Pusat. Perangkat ini boleh mencatat data baru; hasilnya dikirim ke Cloud
+            otomatis dan digabung dengan data Akun Pusat.{' '}
+            {status.cloud_state === 'ACTIVE'
+              ? 'Semua perubahan sudah tersinkron.'
+              : status.cloud_state === 'GRACE'
+                ? 'Server Pusat sementara tak terjangkau — masa tenggang berjalan, data aman di perangkat.'
+                : 'Menunggu koneksi internet untuk menyinkronkan.'}
+          </AlertBanner>
         )}
 
         {isClient && status?.remote && (

@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { sound } from '@/design-system/sound/SoundEngine'
 import type { Patient, Treatment } from '@/types'
 
-export type Page = 'dashboard' | 'patients' | 'inventory' | 'duty' | 'cash' | 'stats' | 'notify' | 'settings'
+export type Page = 'dashboard' | 'patients' | 'inventory' | 'duty' | 'cash' | 'stats' | 'notify' | 'settings' | 'music'
 export type ToastKind = 'success' | 'warning' | 'error' | 'info'
 export interface Toast { id: number; kind: ToastKind; title: string; text?: string }
 export interface ConfirmOptions { title: string; text: string; action: string; danger?: boolean }

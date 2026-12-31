@@ -19,7 +19,7 @@ const DEFAULTS: &[Setting] = &[
     ("expiry_warning_days", "30", Some((1, 365))),
     ("rest_limit_minutes", "120", Some((5, 1440))),
     ("uks_capacity", "8", Some((1, 200))),
-    ("late_after_minutes", "15", Some((0, 720))),
+    ("late_after_minutes", "20", Some((0, 720))),
     ("absent_after_minutes", "60", Some((1, 1440))),
     ("backup_interval_days", "7", Some((1, 365))),
     ("network_mode", "WIFI", None),
@@ -270,6 +270,27 @@ mod uji {
         assert_eq!(s["paths"], json!(["a.mp3", "b.ogg"]));
         assert_eq!(s["enabled"], json!(true));
         assert_eq!(s["volume"], json!(80));
+    }
+
+    #[test]
+    fn migrasi_v11_menaikkan_toleransi_15_ke_20() {
+        // Instalasi baru: bawaan langsung 20.
+        let mut baru = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut baru).unwrap();
+        assert_eq!(get_int(&baru, "late_after_minutes").unwrap(), 20);
+
+        // Perangkat lama (versi 10, nilai masih bawaan 15) → naik ke 20 sekali.
+        let mut lama = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut lama).unwrap();
+        put(&lama, "late_after_minutes", "15").unwrap();
+        lama.pragma_update(None, "user_version", 10i64).unwrap();
+        crate::db::migrate(&mut lama).unwrap();
+        assert_eq!(get_int(&lama, "late_after_minutes").unwrap(), 20, "bawaan lama dinaikkan");
+
+        // Kustomisasi pengguna tidak disentuh, dan migrasi tidak berulang.
+        put(&lama, "late_after_minutes", "15").unwrap();
+        crate::db::migrate(&mut lama).unwrap();
+        assert_eq!(get_int(&lama, "late_after_minutes").unwrap(), 15, "kustomisasi aman");
     }
 
     #[test]

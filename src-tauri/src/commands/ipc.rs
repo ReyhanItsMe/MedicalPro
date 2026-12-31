@@ -171,6 +171,37 @@ pub async fn save_cloud_backup(app: AppHandle, core: State<'_, Arc<Core>>) -> Ap
     .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
+/// Dialog pilih **folder**: seluruh berkas audio di dalamnya menjadi playlist
+/// (diurutkan berdasarkan nama). Di Android dialog folder tidak tersedia —
+/// pemanggil (UI) mundur ke `music_pick_files`.
+#[tauri::command]
+pub async fn music_pick_folder(app: AppHandle) -> AppResult<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || -> AppResult<Vec<String>> {
+        const AUDIO: [&str; 6] = ["mp3", "wav", "ogg", "oga", "m4a", "flac"];
+        let picked = app.dialog().file().blocking_pick_folder();
+        let Some(FilePath::Path(dir)) = picked else {
+            // Batal, atau URI `content://` (Android) yang tidak bisa dibaca sebagai folder.
+            return Ok(Vec::new());
+        };
+        let mut out: Vec<String> = Vec::new();
+        for ent in std::fs::read_dir(&dir)? {
+            let ent = ent?;
+            if !ent.file_type()?.is_file() {
+                continue;
+            }
+            let nama = ent.file_name().to_string_lossy().into_owned();
+            let ext = nama.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            if AUDIO.contains(&ext.as_str()) {
+                out.push(ent.path().to_string_lossy().into_owned());
+            }
+        }
+        out.sort();
+        Ok(out)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
 /// Dialog pilih **beberapa** berkas musik (.mp3/.wav/.ogg/.m4a) untuk playlist
 /// musik latar. Mengembalikan daftar path/URI (false/daftar kosong bila batal).
 #[tauri::command]
@@ -200,10 +231,10 @@ pub async fn music_pick_files(app: AppHandle) -> AppResult<Vec<String>> {
 /// Berkas dibatasi 20 MB per lagu; ekstensi dibatasi format audio umum.
 #[tauri::command]
 pub async fn music_read(app: AppHandle, path: String) -> AppResult<String> {
-    let ok_ext = ["mp3", "wav", "ogg", "m4a"];
+    let ok_ext = ["mp3", "wav", "ogg", "oga", "m4a", "flac"];
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     if !ok_ext.contains(&ext.as_str()) {
-        return Err(AppError::Business("Format audio tidak didukung (gunakan mp3/wav/ogg/m4a)".into()));
+        return Err(AppError::Business("Format audio tidak didukung (gunakan mp3/wav/ogg/m4a/flac)".into()));
     }
     // Dialog OS memang hanya menitipkan path berkas yang dipilih pengguna; tetap
     // tolak bentuk path mencurigakan sebagai pengaman tambahan.
