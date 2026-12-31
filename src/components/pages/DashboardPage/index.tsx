@@ -329,6 +329,7 @@ export function DashboardPage() {
           />
         </div>
       )}
+      <ChecklistCard />
     </div>
   )
 }
@@ -349,7 +350,6 @@ function RankCard({ title, rows }: { title: string; rows: [string, string][] }) 
       ) : (
         <p className="text-caption font-normal text-text-muted">Belum ada data pada periode ini.</p>
       )}
-    <ChecklistCard />
     </div>
   )
 }
