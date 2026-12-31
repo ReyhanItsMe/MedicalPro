@@ -22,7 +22,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     db,
-    error::AppResult,
+    error::{biz, AppError, AppResult},
     utils::{fmt, now, now_str, random_token},
 };
 
@@ -401,6 +401,184 @@ pub fn requeue_failed(c: &Connection) -> AppResult<usize> {
         n += 1;
     }
     Ok(n)
+}
+
+// ---- Tabel Antrean Cloud di UI (rincian per baris + retry + buang) ------
+
+/// Nama tabel dalam bahasa Indonesia untuk ditampilkan ke pengguna.
+pub fn table_label(table: &str) -> &'static str {
+    match table {
+        "classes" => "Kelas",
+        "patients" => "Pasien",
+        "volunteers" => "Relawan",
+        "patient_flags" => "Riwayat Penyakit",
+        "emergency_contacts" => "Kontak Darurat",
+        "inventory_items" => "Obat / Alat",
+        "inventory_batches" => "Batch Stok",
+        "stock_mutations" => "Mutasi Stok",
+        "treatments" => "Kunjungan",
+        "treatment_items" => "Obat Dipakai",
+        "duty_schedules" => "Jadwal Jaga",
+        "duty_attendances" => "Presensi Jaga",
+        "sanction_logs" => "Sanksi Jaga",
+        "cash_transactions" => "Kas",
+        "rab_plans" => "RAB",
+        "rab_items" => "Item RAB",
+        "medical_assets" => "Aset UKS",
+        "calendar_events" => "Agenda",
+        "notifications" => "Notifikasi",
+        "audit_logs" => "Log Aktivitas",
+        "duty_holidays" => "Libur Jaga",
+        "duty_active_days" => "Hari Aktif Jaga",
+        "letters" => "Surat",
+        "daily_checklists" => "Ceklis Harian",
+        "shopping_items" => "Draf Belanja",
+        _ => "Data",
+    }
+}
+
+/// Potongan identitas baris dari payload (bidang "nama" yang paling wajar).
+fn label_payload(payload: Option<&Value>) -> String {
+    let Some(Value::Object(m)) = payload else { return String::new() };
+    for k in ["full_name", "name", "title", "item_name", "action", "summary", "complaint", "category", "kind", "note"] {
+        if let Some(v) = m.get(k).and_then(Value::as_str) {
+            if !v.trim().is_empty() {
+                return v.chars().take(60).collect();
+            }
+        }
+    }
+    String::new()
+}
+
+/// Isi antrean sinkron untuk tabel "Antrean Cloud" di UI: FAILED dulu, lalu
+/// PENDING, lalu sisanya. Maksimal `limit` baris.
+pub fn list_queue(c: &Connection, limit: i64) -> AppResult<Vec<Value>> {
+    let rs = db::rows(
+        c,
+        "SELECT id, table_name, local_id, op, status, attempts, error, next_retry_at, created_at, payload \
+         FROM sync_queue \
+         ORDER BY CASE status WHEN 'FAILED' THEN 0 WHEN 'PENDING' THEN 1 ELSE 2 END, id DESC LIMIT ?1",
+        [limit],
+    )?;
+    let mut out = Vec::with_capacity(rs.len());
+    for r in rs {
+        let table = r["table_name"].as_str().unwrap_or("").to_string();
+        let payload: Option<Value> = r["payload"].as_str().and_then(|s| serde_json::from_str(s).ok());
+        let sudah = payload
+            .as_ref()
+            .and_then(|p| p.get("cloud_id"))
+            .and_then(Value::as_str)
+            .is_some()
+            || r["local_id"].as_i64().and_then(|lid| cloud_id_of(c, &table, lid)).is_some();
+        out.push(serde_json::json!({
+            "id": r["id"].clone(),
+            "table": table,
+            "table_label": table_label(r["table_name"].as_str().unwrap_or("")),
+            "local_id": r["local_id"].clone(),
+            "op": r["op"].clone(),
+            "status": r["status"].clone(),
+            "attempts": r["attempts"].clone(),
+            "error": r["error"].clone(),
+            "next_retry_at": r["next_retry_at"].clone(),
+            "created_at": r["created_at"].clone(),
+            "label": label_payload(payload.as_ref()),
+            "in_cloud": sudah,
+        }));
+    }
+    Ok(out)
+}
+
+/// Tombol "Coba lagi" per baris: kembalikan antrean ke PENDING dan reset
+/// percobaan supaya backoff tidak menahannya.
+pub fn retry_one(c: &Connection, id: i64) -> AppResult<()> {
+    let n = c.execute(
+        "UPDATE sync_queue SET status='PENDING', attempts=0, next_retry_at=NULL, error=NULL \
+         WHERE id=?1 AND status IN ('PENDING','FAILED')",
+        [id],
+    )?;
+    if n == 0 {
+        return biz("Baris antrean sudah terkirim atau tidak ada");
+    }
+    Ok(())
+}
+
+/// Kumpulkan baris `rid` di `table` beserta seluruh turunannya (kaskade via
+/// `RELASI`, rekursif) untuk dihapus mulai dari anak terdalam. Tiap entri
+/// menyimpan UUID Cloud bila barisnya sempat terkirim, agar penghapusannya
+/// juga diteruskan ke Cloud.
+fn kumpulkan_pohon(c: &Connection, table: &str, rid: i64, out: &mut Vec<(String, i64, Option<String>)>) -> AppResult<()> {
+    out.push((table.to_string(), rid, cloud_id_of(c, table, rid)));
+    for (child, kolom, _) in RELASI.iter().filter(|(_, _, p)| *p == table) {
+        let anak = db::rows(c, &format!("SELECT id FROM {child} WHERE {kolom}=?1"), [rid])?;
+        for a in anak {
+            kumpulkan_pohon(c, child, a["id"].as_i64().unwrap_or(0), out)?;
+        }
+    }
+    Ok(())
+}
+
+/// Tombol "Hapus" per baris antrean: buang entri antrean **beserta data
+/// lokalnya** supaya perangkat tetap sinkron dengan Cloud.
+///
+/// * Data lokal dihapus bersama seluruh turunannya (pasien → kunjungan → obat
+///   dipakai) secara atomik: bila satu pun gagal karena dirujuk data lain,
+///   seluruh penghapusan dibatalkan.
+/// * Baris yang sempat terkirim (sudah ber-UUID Cloud) diantrekan penghapusannya
+///   di Cloud; baris yang belum pernah terkirim cukup hilang dari lokal.
+/// * Entri antrean lain yang menunjuk baris yang sama ikut dibuang.
+pub fn discard_one(c: &Connection, id: i64) -> AppResult<Value> {
+    let Some(e) = db::row(c, "SELECT table_name, local_id, op FROM sync_queue WHERE id=?1", [id])? else {
+        return biz("Baris antrean tidak ada (mungkin sudah terkirim)");
+    };
+    let table = e["table_name"].as_str().unwrap_or("").to_string();
+    let op = e["op"].as_str().unwrap_or("").to_string();
+    let lid = e["local_id"].as_i64();
+    let label_tabel = table_label(&table);
+
+    // Entri hapus / non-cermin / tanpa baris lokal: cukup buang antreannya,
+    // baris lokalnya memang sudah tidak ada.
+    if op != "UPSERT" || !mirrored(&table) || lid.is_none() {
+        c.execute("DELETE FROM sync_queue WHERE id=?1", [id])?;
+        return Ok(serde_json::json!({ "removed": 0, "cloud": 0, "label": label_tabel }));
+    }
+    let lid = lid.unwrap_or_default();
+
+    let mut pohon: Vec<(String, i64, Option<String>)> = Vec::new();
+    kumpulkan_pohon(c, &table, lid, &mut pohon)?;
+
+    c.execute_batch("BEGIN IMMEDIATE").map_err(|e| AppError::Internal(e.to_string()))?;
+    let mut terhapus = 0usize;
+    let mut ke_cloud: Vec<String> = Vec::new();
+    for (t, rid, cid) in pohon.iter().rev() {
+        match c.execute(&format!("DELETE FROM {t} WHERE id=?1"), [*rid]) {
+            Ok(n) => terhapus += n,
+            Err(e) => {
+                let _ = c.execute_batch("ROLLBACK");
+                return biz(format!(
+                    "Data {} masih dirujuk data lain sehingga tidak bisa dihapus ({e}). Hapus dulu data yang merujuknya.",
+                    table_label(t)
+                ));
+            }
+        }
+        if let Some(cid) = cid {
+            ke_cloud.push(cid.clone());
+        }
+    }
+    // Entri antrean lain yang menunjuk baris yang sudah dihapus ikut dibuang
+    // (dilakukan lebih dulu agar entri hapus-Cloud yang baru tidak tersapu).
+    for (t, rid, _) in &pohon {
+        c.execute("DELETE FROM sync_queue WHERE table_name=?1 AND local_id=?2", params![t.as_str(), *rid])?;
+    }
+    for cid in &ke_cloud {
+        let req = new_request_id();
+        c.execute(
+            "INSERT INTO sync_queue(request_id, table_name, local_id, op, payload, created_at)
+             VALUES (?1,?2,?3,'DELETE',?4,?5) ON CONFLICT(request_id) DO NOTHING",
+            params![req, table, lid, serde_json::json!({ "cloud_id": cid }).to_string(), now_str()],
+        )?;
+    }
+    c.execute_batch("COMMIT").map_err(|e| AppError::Internal(e.to_string()))?;
+    Ok(serde_json::json!({ "removed": terhapus, "cloud": ke_cloud.len(), "label": label_tabel }))
 }
 
 /// Mencatat **hapus keras** ke antrean. Dipanggil **sebelum** `DELETE`: UUID Cloud
@@ -1208,5 +1386,76 @@ mod uji_mapping {
             .query_row("SELECT COUNT(*), MAX(bytes) FROM photo_sync WHERE name='a.jpg'", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!((n, bytes), (1, 1234));
+    }
+
+    #[test]
+    fn daftar_antrean_berlabel_dan_status() {
+        let c = db_uji();
+        c.execute("INSERT INTO classes(id, name) VALUES (1, '7A')", []).unwrap();
+        c.execute(
+            "INSERT INTO patients(id, class_id, full_name, created_at) VALUES (1, 1, 'Budi', '2026-12-31 08:00:00')",
+            [],
+        )
+        .unwrap();
+        enqueue(&c, "patients", 1, "req-1").unwrap();
+        mark_failed(&c, 1, "ditolak server").unwrap();
+        let v = list_queue(&c, 10).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0]["label"], serde_json::json!("Budi"));
+        assert_eq!(v[0]["table_label"], serde_json::json!("Pasien"));
+        assert_eq!(v[0]["status"], serde_json::json!("FAILED"));
+        assert_eq!(v[0]["error"], serde_json::json!("ditolak server"));
+        // Data belum pernah terkirim → tidak dianggap ada di Cloud.
+        assert_eq!(v[0]["in_cloud"], serde_json::json!(false));
+    }
+
+    #[test]
+    fn ulang_satu_dan_buang_satu_beserta_anaknya() {
+        let c = db_uji();
+        c.execute("INSERT INTO classes(id, name) VALUES (1, '7A')", []).unwrap();
+        c.execute(
+            "INSERT INTO patients(id, class_id, full_name, created_at) VALUES (1, 1, 'Budi', '2026-12-31 08:00:00')",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO patient_flags(id, patient_id, kind, created_at) VALUES (1, 1, 'ALLERGY', '2026-12-31 08:00:00')",
+            [],
+        )
+        .unwrap();
+        // Pasien sempat terkirim (ber-cloud_id); flag-nya belum.
+        c.execute("UPDATE patients SET cloud_id='p-1' WHERE id=1", []).unwrap();
+        enqueue(&c, "patients", 1, "req-p1").unwrap();
+        enqueue(&c, "patient_flags", 1, "req-f1").unwrap();
+        mark_failed(&c, 1, "ditolak").unwrap();
+
+        // Retry satu baris: kembali PENDING & bersih dari galat.
+        retry_one(&c, 1).unwrap();
+        let (st, err): (String, Option<String>) = c
+            .query_row("SELECT status, error FROM sync_queue WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((st.as_str(), err.is_none()), ("PENDING", true));
+        assert!(retry_one(&c, 99).is_err());
+
+        // Buang entri pasien: data lokal pasien + flag (kaskade) ikut hilang,
+        // dan hanya pasien yang diantrekan hapusnya di Cloud (ber-cloud_id).
+        let ringkas = discard_one(&c, 1).unwrap();
+        assert_eq!(ringkas["removed"], serde_json::json!(2));
+        assert_eq!(ringkas["cloud"], serde_json::json!(1));
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM patients", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM patient_flags", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        // Semua entri lama tersapu; tersisa satu entri DELETE untuk Cloud.
+        let (n, op, payload): (i64, String, String) = c
+            .query_row("SELECT COUNT(*), MIN(op), MIN(payload) FROM sync_queue", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!((n, op.as_str()), (1, "DELETE"));
+        assert!(payload.contains("p-1"));
+
+        // Entri sudah tersapu di langkah sebelumnya → galat jelas, bukan diam-diam.
+        assert!(discard_one(&c, 1).is_err());
     }
 }

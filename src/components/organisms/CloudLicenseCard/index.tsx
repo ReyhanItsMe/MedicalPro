@@ -172,7 +172,8 @@ export function CloudLicenseCard() {
         <AlertBanner tone="warning" icon={RefreshCw} title={`${failed} data gagal terkirim`}>
           <p className="mb-2">
             Pengiriman data ini sudah dicoba beberapa kali lalu dihentikan otomatis supaya tidak mengulang terus. Periksa
-            koneksi internet, lalu masukkan kembali ke antrean.
+            koneksi internet, lalu masukkan kembali ke antrean. Rincian tiap data (beserta tombol coba ulang &amp; hapus
+            per baris) ada di bagian <b>Antrean Cloud</b> di bawah.
           </p>
           <Button
             variant="secondary"

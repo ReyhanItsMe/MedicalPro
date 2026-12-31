@@ -606,6 +606,31 @@ impl Core {
                 self.emit(json!({ "type": "status" }));
                 return Ok(json!({ "retried": n }));
             }
+            // Tabel "Antrean Cloud": rincian per baris + aksi retry & buang.
+            "cloud.queue_list" => {
+                let v = self.with_db(|c| sync::list_queue(c, 200))?;
+                return Ok(Value::Array(v));
+            }
+            "cloud.queue_retry" => {
+                let id = a.need_int("id", "Baris antrean")?;
+                self.with_db(|c| sync::retry_one(c, id))?;
+                // Kirim segera di latar belakang: pengguna tidak menunggu siklus
+                // 60 detik, dan jawaban IPC tetap instan walau jaringan lambat.
+                let inti = self.clone();
+                tokio::spawn(async move {
+                    let _ = inti.flush_sync_batch(2).await;
+                    inti.emit(json!({ "type": "status" }));
+                });
+                self.emit(json!({ "type": "status" }));
+                return Ok(json!({ "ok": true }));
+            }
+            "cloud.queue_discard" => {
+                let id = a.need_int("id", "Baris antrean")?;
+                let r = self.with_db(|c| sync::discard_one(c, id))?;
+                // 'changed' agar semua halaman ikut segar: data lokalnya hilang.
+                self.emit(json!({ "type": "changed", "table": "cloud" }));
+                return Ok(r);
+            }
             "cloud.pull" => return self.cloud_pull_now().await,
             // ---- Pengelola unduhan foto (halaman Setelan) ----
             "cloud.photos" => return self.cloud_photos_info(a.flag("refresh")).await,

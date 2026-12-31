@@ -34,6 +34,7 @@ import { SegmentedTabs } from '@/components/molecules/SegmentedTabs'
 import { AuditLogTimeline } from '@/components/organisms/AuditLogTimeline'
 import { EmergencyContactList } from '@/components/organisms/EmergencyContactList'
 import { CloudLicenseCard } from '@/components/organisms/CloudLicenseCard'
+import { CloudQueueTable } from '@/components/organisms/CloudQueueTable'
 import { UpdateBanner } from '@/components/organisms/UpdateBanner'
 import { BlockingOverlay } from '@/components/organisms/BlockingOverlay'
 import { CloudPairingCard } from '@/components/organisms/CloudPairingCard'
@@ -679,6 +680,9 @@ export function SettingsPage() {
           <UpdateBanner />
 
           <CloudLicenseCard />
+
+          {/* Antrean Cloud: rincian per baris + retry + buang (juga ikut gating cloud). */}
+          {status?.cloud_enabled && <CloudQueueTable />}
 
           {/* Dua kartu berikut hanya berguna bila perangkat memakai Cloud. */}
           {status?.cloud_enabled && (
