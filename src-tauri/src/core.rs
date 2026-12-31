@@ -52,7 +52,7 @@ pub enum Mode {
 /// Keadaan khusus perangkat ini; sengaja di luar database agar tidak ikut backup.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Device {
+pub(crate) struct Device {
     mode: Mode,
     device_name: String,
     host_enabled: bool,
