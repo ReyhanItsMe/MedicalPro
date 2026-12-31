@@ -170,11 +170,16 @@ mod uji {
         let b = build(&[s1]);
         assert!(b.starts_with(b"PK"), "harus zip");
         let mut ar = zip::ZipArchive::new(Cursor::new(b)).unwrap();
-        let workbook = ar.by_name("xl/workbook.xml").unwrap();
-        let isi = String::from_utf8_lossy(&workbook.bytes().unwrap()[..]).into_owned();
+        let baca = |nama: &str| -> String {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            ar.by_name(nama).unwrap().read_to_end(&mut buf).unwrap();
+            String::from_utf8_lossy(&buf).into_owned()
+        };
+        let isi = baca("xl/workbook.xml");
         assert!(isi.contains("LPJ UKS Semester Ganjil 2026an"));
         assert!(isi.contains("sheetId=\"1\""));
-        let sheet = String::from_utf8_lossy(&ar.by_name("xl/worksheets/sheet1.xml").unwrap().bytes().unwrap()[..]).into_owned();
+        let sheet = baca("xl/worksheets/sheet1.xml");
         assert!(sheet.contains("Kunjungan"));
         assert!(sheet.contains("<v>123</v>"));
     }

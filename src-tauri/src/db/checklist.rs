@@ -57,6 +57,7 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
     let notes = a.text("notes").unwrap_or_default();
     let checked_by = a.text("checked_by").unwrap_or_default();
     let sudah: Option<i64> = c.query_row("SELECT id FROM daily_checklists WHERE date = ?1", [&date], |r| r.get(0)).ok();
+    let terisi = items.values().filter(|v| v.as_bool() == Some(true)).count();
     let id = match sudah {
         Some(id) => {
             c.execute(
@@ -73,7 +74,6 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
             c.last_insert_rowid()
         }
     };
-    let terisi = items.values().filter(|v| v.as_bool() == Some(true)).count();
     Done::ok(
         json!({ "id": id, "date": date }),
         "daily_checklists",

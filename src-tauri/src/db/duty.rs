@@ -747,7 +747,14 @@ mod uji {
         // Sari tukar shift, digantikan Rina: Rina dapat "pengganti".
         mark(&c, &json!({ "volunteer_id": vol2, "date": tanggal, "status": "SWAPPED", "swap_with_id": vol })).unwrap();
         let r = rekap(&c, &json!({ "from": tanggal, "to": tanggal })).unwrap();
-        let baris = |nama: &str| r.iter().find(|x| x["full_name"] == json!(nama)).unwrap().clone();
+        let baris = |nama: &str| {
+            r.as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["full_name"] == json!(nama))
+                .unwrap()
+                .clone()
+        };
         let rina = baris("Rina");
         assert_eq!(rina["hadir"], json!(1));
         assert_eq!(rina["pengganti"], json!(1), "menggantikan Sari");
