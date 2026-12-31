@@ -1206,7 +1206,7 @@ impl Core {
         for &(_anak, kolom, induk) in sync::RELASI.iter().filter(|f| f.0 == table) {
             let mut uuids: Vec<String> = rows
                 .iter()
-                .filter_map(|r| r[*kolom].as_str().map(String::from))
+                .filter_map(|r| r[kolom].as_str().map(String::from))
                 .collect();
             uuids.sort();
             uuids.dedup();
