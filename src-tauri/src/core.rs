@@ -9,13 +9,18 @@ use std::{
 };
 
 use rusqlite::{params, Connection, OptionalExtension};
+use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::{sync::broadcast, task::JoinHandle};
 
 use crate::{
     backup,
-    cloud::{sync, Cloud},
+    cloud::{
+        realtime,
+        sync,
+        Cloud,
+    },
     commands::{self, Ctx},
     db::{self, account, settings},
     error::{biz, AppError, AppResult},
@@ -288,6 +293,10 @@ impl Core {
             }
             _ => {}
         }
+        // Realtime Cloud (Supabase): event "data berubah" -> tarik segera.
+        // Tugas ini mengurus konek ulang & sinkron-ulang sendiri; polling
+        // periodik di bawah tetap berjalan sebagai jaring pengaman.
+        self.spawn_realtime();
         let mut tick = tokio::time::interval(Duration::from_secs(60));
         let mut beat: u32 = 0;
         loop {
@@ -295,6 +304,9 @@ impl Core {
             beat = beat.wrapping_add(1);
             // Aturan langganan Cloud berlaku untuk Host maupun Client.
             self.enforce_cloud_state().await;
+            // Denyut kehadiran (sync_pulse): perangkat lain tahu kita online,
+            // dan perubahan baris ini memicu event Realtime di perangkat lain.
+            self.publish_pulse().await;
             // Sisa hari & masa tenggang diperbarui tiap 5 menit (hemat kuota).
             if beat % 5 == 0 {
                 self.refresh_cloud_quiet().await;
@@ -645,6 +657,7 @@ impl Core {
             "cloud.devices" => return self.cloud_devices().await,
             "cloud.revoke" => return self.cloud_revoke(a).await,
             "app.update" => return self.update_check(true).await,
+            "cloud.diag" => return self.diagnostik().await,
             "cloud.sync" => return self.cloud_sync_now().await,
             "cloud.retry_failed" => {
                 let n = self.with_db(|c| sync::retry_failed(c))?;
@@ -1320,7 +1333,7 @@ impl Core {
     /// Satu siklus: tarik data Cloud dulu, lalu kirim antrean lokal, lalu unggah foto.
     /// Saat GRACE/EXPIRED penulisan tidak dicoba sama sekali (RLS juga menolak),
     /// tetapi pembacaan tetap tersedia lewat `cloud.pull` / Backup Cloud.
-    async fn sync_cycle(self: &Arc<Self>, pull: bool) -> AppResult<usize> {
+    pub(crate) async fn sync_cycle(self: &Arc<Self>, pull: bool) -> AppResult<usize> {
         let d = lock(&self.device).clone();
         if d.mode == Mode::None || !d.cloud || !self.cloud.signed_in() {
             return Ok(0);
@@ -1364,6 +1377,11 @@ impl Core {
             }
             let terkirim = self.flush_sync().await?;
             n += terkirim;
+            if terkirim > 0 {
+                // Beri tahu perangkat lain lewat tabel denyut (Realtime): data baru saja berubah.
+                let me = self.clone();
+                tokio::spawn(async move { me.publish_pulse().await; });
+            }
             // Foto diunggah saat tarik rutin MAUPUN sesudah ada data terkirim
             // (baris berfoto baru tersinkron → fotonya langsung menyusul, tidak
             // menunggu siklus tarik 5 menit). Gagal unggah tidak menggagalkan
@@ -2408,6 +2426,77 @@ impl Core {
         });
     }
 
+    // ==================== Realtime Cloud (Supabase) ====================
+
+    fn spawn_realtime(self: &Arc<Self>) {
+        // Hindari tugas ganda: statis modul realtime menandai mulai sekali.
+        if realtime::mulai_sekali() {
+            let me = self.clone();
+            tokio::spawn(async move { realtime_loop(me).await; });
+        }
+    }
+
+    /// Denyut kehadiran + penanda "data berubah" untuk Realtime (tabel
+    /// `sync_pulse`, satu baris per perangkat). Diam bila tidak signed-in.
+    async fn publish_pulse(&self) {
+        if !self.cloud.signed_in() {
+            return;
+        }
+        let Some(school) = self.cloud.school_id() else { return };
+        let device_id = match self.with_db(|c| settings::get(c, "pulse_device_id")) {
+            Ok(v) if !v.trim().is_empty() => v,
+            _ => {
+                let baru = sync::new_cloud_id();
+                let _ = self.with_db(|c| settings::put(c, "pulse_device_id", &baru));
+                baru
+            }
+        };
+        let row = json!({
+            "school_id": school,
+            "device_id": device_id,
+            "device_name": lock(&self.device).device_name.clone(),
+            "updated_at": sync::server_now_str(),
+        });
+        let _ = self.cloud.upsert_on("sync_pulse", "school_id,device_id", &[row]).await;
+    }
+
+    /// Diagnostik sinkron satu payload (audit ketiga #12): status realtime,
+    /// tarik terakhir, antrean menunggu/gagal + sampel penyebab, konflik
+    /// belum ditinjau, dan daftar perangkat lain sesuai denyut terakhir.
+    async fn diagnostik(self: &Arc<Self>) -> AppResult<Value> {
+        let rt = json!({
+            "state": realtime::state_str(),
+            "last_event_secs_ago": realtime::event_terakhir_dtk(),
+        });
+        let last_pull = self.with_db(|c| settings::get(c, "cloud_last_pull")).unwrap_or_default();
+        let (menunggu, gagal, sampel) = match self.with_db(|c| -> AppResult<(i64, i64, Vec<Value>)> {
+            let p: i64 = c.query_row("SELECT COUNT(*) FROM sync_queue WHERE status='PENDING'", [], |r| r.get(0))?;
+            let f: i64 = c.query_row("SELECT COUNT(*) FROM sync_queue WHERE status='FAILED'", [], |r| r.get(0))?;
+            let s = db::rows(c, "SELECT table_name, op, error FROM sync_queue WHERE status='FAILED' ORDER BY id DESC LIMIT 3", [])?;
+            Ok((p, f, s))
+        }) {
+            Ok(v) => v,
+            Err(_) => (0, 0, Vec::new()),
+        };
+        let konflik = self.with_db(|c| Ok(sync::conflict_count(c))).unwrap_or(0);
+        let mut perangkat: Vec<Value> = Vec::new();
+        if let Some(school) = self.cloud.school_id() {
+            let q = format!("/rest/v1/sync_pulse?school_id=eq.{school}&select=device_name,device_id,updated_at&order=updated_at.desc&limit=20");
+            if let Ok(v) = self.cloud.rest_get(&q).await {
+                if let Some(rows) = v.as_array() {
+                    perangkat = rows.clone();
+                }
+            }
+        }
+        Ok(json!({
+            "realtime": rt,
+            "last_pull": last_pull,
+            "queue": { "pending": menunggu, "failed": gagal, "failed_sample": sampel },
+            "conflicts": konflik,
+            "devices": perangkat,
+        }))
+    }
+
     async fn start_host(self: &Arc<Self>) -> AppResult<()> {
         if lock(&self.device).mode != Mode::Host {
             return biz("Hanya Akun Pusat yang bisa mengaktifkan jaringan");
@@ -2573,6 +2662,92 @@ impl Core {
     }
 }
 
+
+/// Tugas Realtime Cloud: WS phoenix ke Supabase Realtime, berlangganan
+/// `postgres_changes` tabel `sync_pulse` (filter sekolah; RLS menjamin
+/// perangkat hanya menerima event sekolahnya). Event = tanda "ada perubahan"
+/// → tarik inkremental segera (debounce 5 dtk, event sendiri diabaikan).
+/// Konek ulang dengan backoff; setelah pulih, sinkron-ulang penuh dijalankan;
+/// polling periodik tetap berjalan sebagai jaring pengaman.
+async fn realtime_loop(core: Arc<Core>) {
+    let mut backoff: u64 = 3;
+    loop {
+        tokio::time::sleep(Duration::from_secs(backoff)).await;
+        if !core.cloud.signed_in() {
+            realtime::set_state(realtime::OFF);
+            backoff = 5;
+            continue;
+        }
+        let Some(school) = core.cloud.school_id() else { continue };
+        realtime::set_state(realtime::CONNECTING);
+        let token = match core.cloud.token().await {
+            Ok(t) => t,
+            Err(_) => {
+                realtime::set_state(realtime::OFF);
+                backoff = (backoff * 2).min(60);
+                continue;
+            }
+        };
+        let device_saya = core
+            .with_db(|c| settings::get(c, "pulse_device_id"))
+            .unwrap_or_default();
+        let request = match realtime::ws_url().as_str().into_client_request() {
+            Ok(r) => r,
+            Err(_) => {
+                realtime::set_state(realtime::OFF);
+                return; // URL salah → jangan buang CPU, polling tetap jalan.
+            }
+        };
+        match tokio_tungstenite::connect_async(request).await {
+            Ok((mut ws, _resp)) => {
+                realtime::set_state(realtime::CONNECTED);
+                backoff = 3;
+                // Sinkron-ulang setelah koneksi pulih (audit ketiga #4).
+                if realtime::boleh_picu() {
+                    let c = core.clone();
+                    tokio::spawn(async move { let _ = c.sync_cycle(true).await; });
+                }
+                let _ = ws.send(Message::Text(realtime::join_msg(&school, &token).into())).await;
+                let _ = ws.send(Message::Text(realtime::token_msg(&token).into())).await;
+                let mut detak = tokio::time::interval(Duration::from_secs(25));
+                loop {
+                    tokio::select! {
+                        _ = detak.tick() => {
+                            let _ = ws.send(Message::Text(realtime::heartbeat_msg().into())).await;
+                        }
+                        masuk = ws.next() => {
+                            match masuk {
+                                Some(Ok(Message::Text(t))) => {
+                                    if let Some((sekolah_ev, perangkat_ev)) = realtime::parse_pulse_event(&t) {
+                                        realtime::catat_event();
+                                        if sekolah_ev == school
+                                            && perangkat_ev != device_saya
+                                            && realtime::boleh_picu()
+                                        {
+                                            let c = core.clone();
+                                            tokio::spawn(async move { let _ = c.sync_cycle(true).await; });
+                                        }
+                                    }
+                                }
+                                Some(Ok(Message::Ping(p))) => {
+                                    let _ = ws.send(Message::Pong(p)).await;
+                                }
+                                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                realtime::set_state(realtime::CONNECTING);
+                backoff = (backoff * 2).min(60);
+            }
+            Err(_) => {
+                realtime::set_state(realtime::OFF);
+                backoff = (backoff * 2).min(60);
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod uji {

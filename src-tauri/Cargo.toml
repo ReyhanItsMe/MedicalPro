@@ -69,7 +69,9 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # Versinya harus sama dengan rustls yang dipakai reqwest agar tipe ClientConfig cocok.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 webpki-roots = "1"
-tokio-tungstenite = "0.30"
+# `rustls-tls-webpki-roots` supaya wss:// Supabase Realtime jalan di Android/
+# Windows/Linux tanpa OpenSSL (pola sama dengan reqwest di atas).
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 # UUID Cloud v4 (mengganti penyusunan manual dari token acak).
 uuid = { version = "1", features = ["v4"] }

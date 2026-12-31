@@ -402,10 +402,35 @@ pub fn mark_retry(c: &Connection, id: i64, err: &str) -> AppResult<()> {
 
 /// Galat permanen (ditolak server: RLS/validasi/4xx) → FAILED, tetap terlihat di UI.
 /// Baris begini tidak pernah diambil ulang otomatis oleh `take()`.
+/// Kelompokkan penyebab kegagalan supaya UI tidak hanya menampilkan
+/// "Coba lagi" — kategori dicantumkan sebagai awalan teks galat, pesan asli
+/// tetap utuh di belakangnya.
+pub fn klasifikasi_galat(err: &str) -> &'static str {
+    let e = err.to_lowercase();
+    if e.contains("foreign key") || e.contains("23503") {
+        "Ketergantungan data"
+    } else if e.contains("401") || e.contains("jwt") || e.contains("unauthorized") || e.contains("token") || e.contains("sesi") {
+        "Autentikasi"
+    } else if e.contains("42501") || e.contains("row-level security") || e.contains("policy") || e.contains("permission") {
+        "Izin (RLS)"
+    } else if e.contains("23505") || e.contains("duplicate key") || e.contains("unique constraint") {
+        "Konflik unik"
+    } else if e.contains("timeout") || e.contains("timed out") || e.contains("koneksi") || e.contains("jaringan") || e.contains("dns") || e.contains("gagal tersambung") {
+        "Jaringan"
+    } else if e.contains("23514") || e.contains("check constraint") || e.contains("null value") || e.contains("not-null") {
+        "Validasi"
+    } else {
+        "Database"
+    }
+}
+
 pub fn mark_failed(c: &Connection, id: i64, err: &str) -> AppResult<()> {
+    // Awalan kategori hanya sekali: bila penelepon sudah mengirim teks
+    // berkategori, simpan apa adanya.
+    let berlabel = if err.starts_with('[') { err.to_string() } else { format!("[{}] {err}", klasifikasi_galat(err)) };
     c.execute(
         "UPDATE sync_queue SET status='FAILED', attempts = attempts + 1, error = ?2, next_retry_at = NULL WHERE id = ?1",
-        params![id, err],
+        params![id, berlabel],
     )?;
     Ok(())
 }

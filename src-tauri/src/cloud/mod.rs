@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 
 use crate::error::{biz, AppError, AppResult};
 
+pub mod realtime;
 pub mod sync;
 
 /// Proyek Supabase MedicalPro. Kunci publishable aman dibundel: seluruh izin via RLS.
@@ -395,7 +396,54 @@ impl Cloud {
 
     /// Sama seperti `send`, dengan header tambahan (mis. `Prefer` untuk upsert)
     /// dan batas waktu eksplisit per request.
+    /// Pintu utama: bila token ditolak 401 di tengah permintaan (revoke
+    /// perangkat, geser jam, sesi diputar server), segarkan token SEKALI lalu
+    /// ulang permintaan yang sama. Tanpa ini operasi bisa gagal padahal
+    /// refresh token masih valid.
     async fn send_h(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+        token: Option<&str>,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> AppResult<Value> {
+        match self.send_once(method, path, body, token, headers, timeout).await {
+            Err(AppError::Unauthorized(_)) if token.is_some() && !path.contains("/auth/v1/") => {
+                self.force_refresh().await?;
+                self.send_once(method, path, body, token, headers, timeout).await
+            }
+            hasil => hasil,
+        }
+    }
+
+    /// Segarkan sesi secara paksa (dipakai retry-401). Gagal `sesi berakhir`
+    /// dilaporkan jelas; gagal jaringan DIBIARKAN (sesi lokal dipertahankan
+    /// agar tetap bisa bekerja offline — pola sama dengan `token()`).
+    async fn force_refresh(&self) -> AppResult<()> {
+        let Ok(_guard) = self.refreshing.try_lock() else {
+            return Ok(());
+        };
+        let Some(s) = self.session() else { return Ok(()) };
+        let body = json!({ "refresh_token": s.refresh_token });
+        match self
+            .send(reqwest::Method::POST, "/auth/v1/token?grant_type=refresh_token", Some(&body), None)
+            .await
+        {
+            Ok(v) => {
+                self.adopt_session(&s.email, &v)?;
+                Ok(())
+            }
+            Err(e) if sesi_berakhir(&e) => {
+                self.forget()?;
+                Err(AppError::Unauthorized("Sesi berakhir. Silakan sambungkan ulang.".into()))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn send_once(
         &self,
         method: reqwest::Method,
         path: &str,
@@ -514,7 +562,7 @@ impl Cloud {
     }
 
     /// Memastikan token masih sah; memperbarui otomatis bila hampir kedaluwarsa.
-    async fn token(&self) -> AppResult<String> {
+    pub(crate) async fn token(&self) -> AppResult<String> {
         let Some(s) = self.session() else {
             return Err(AppError::Unauthorized("Belum tersambung ke Server Pusat".into()));
         };

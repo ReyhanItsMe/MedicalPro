@@ -5,7 +5,7 @@ import { Button } from '@/components/atoms/Button'
 import { CustomToggle } from '@/components/atoms/CustomToggle'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
 import { Chip } from '@/components/molecules/Chip'
-import { dateTime, NETWORK_MODES } from '@/lib/format'
+import { cx, dateTime, NETWORK_MODES } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
 
 import { call } from '@/services/api'
@@ -16,6 +16,14 @@ import type { QueueEntry, SettingsMap } from '@/types'
 import { CustomModal } from '../CustomModal'
 import { QrPairingCard } from '../QrPairingCard'
 
+interface SyncDiag {
+  realtime: { state: string; last_event_secs_ago: number | null }
+  last_pull: string
+  queue: { pending: number; failed: number; failed_sample: { table_name: string; op: string; error: string }[] }
+  conflicts: number
+  devices: { device_id: string; device_name: string; updated_at: string }[]
+}
+
 export function NetworkPanel() {
   const open = useUi((s) => s.network)
   const status = useApp((s) => s.status)
@@ -24,6 +32,8 @@ export function NetworkPanel() {
   const [busy, setBusy] = useState(false)
 
   const queue = useQuery<QueueEntry[]>('queue.list', {}, open && status?.mode === 'client')
+  const diagQ = useQuery<SyncDiag>('cloud.diag', {}, open && !!status?.cloud_enabled)
+  const diag = diagQ.data
 
   const toggleHost = async (on: boolean) => {
     setBusy(true)
@@ -84,6 +94,57 @@ export function NetworkPanel() {
       }
     >
       <div className="grid gap-4">
+        {diag && (
+          <section className="grid gap-2 rounded-lg border border-border-subtle bg-bg-subtle p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold">Diagnostik Sinkron Cloud</p>
+              <span
+                className={cx(
+                  'text-caption font-semibold',
+                  diag.realtime.state === 'connected' ? 'text-success' : 'text-text-secondary',
+                )}
+              >
+                {diag.realtime.state === 'connected'
+                  ? 'Realtime tersambung'
+                  : diag.realtime.state === 'connecting'
+                    ? 'Realtime menyambung…'
+                    : 'Realtime mati · polling jalan'}
+              </span>
+            </div>
+            <div className="grid gap-1 text-caption font-normal text-text-secondary">
+              <p>
+                Tarik data terakhir: {diag.last_pull ? dateTime(diag.last_pull) : 'belum pernah'}
+                {diag.realtime.last_event_secs_ago != null
+                  ? ` · event realtime ${diag.realtime.last_event_secs_ago} dtk lalu`
+                  : ''}
+              </p>
+              <p>
+                Antrean: {diag.queue.pending} menunggu · {diag.queue.failed} gagal · konflik belum ditinjau:{' '}
+                {diag.conflicts}
+              </p>
+              {(diag.queue.failed_sample ?? []).map((s, i) => (
+                <p key={i} className="break-all text-text-muted">
+                  • Gagal {s.op} {s.table_name}: {s.error}
+                </p>
+              ))}
+              {(diag.devices ?? []).length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                  {diag.devices.map((d) => (
+                    <span key={d.device_id} className="flex items-center gap-1.5">
+                      <span
+                        className={cx(
+                          'size-2 rounded-full',
+                          new Date(d.updated_at).getTime() > Date.now() - 120_000 ? 'bg-success' : 'bg-border-strong',
+                        )}
+                      />
+                      {d.device_name || d.device_id}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
         {isHost && boot && (
           <>
             <div className="rounded-lg border border-border-subtle bg-bg-subtle p-4">
