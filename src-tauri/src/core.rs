@@ -2472,15 +2472,14 @@ impl Core {
             "last_event_secs_ago": realtime::event_terakhir_dtk(),
         });
         let last_pull = self.with_db(|c| settings::get(c, "cloud_last_pull")).unwrap_or_default();
-        let (menunggu, gagal, sampel) = match self.with_db(|c| -> AppResult<(i64, i64, Vec<Value>)> {
-            let p: i64 = c.query_row("SELECT COUNT(*) FROM sync_queue WHERE status='PENDING'", [], |r| r.get(0))?;
-            let f: i64 = c.query_row("SELECT COUNT(*) FROM sync_queue WHERE status='FAILED'", [], |r| r.get(0))?;
-            let s = db::rows(c, "SELECT table_name, op, error FROM sync_queue WHERE status='FAILED' ORDER BY id DESC LIMIT 3", [])?;
-            Ok((p, f, s))
-        }) {
-            Ok(v) => v,
-            Err(_) => (0, 0, Vec::new()),
-        };
+        let (menunggu, gagal, sampel) = self
+            .with_db(|c| -> AppResult<(i64, i64, Vec<Value>)> {
+                let p: i64 = c.query_row("SELECT COUNT(*) FROM sync_queue WHERE status='PENDING'", [], |r| r.get(0))?;
+                let f: i64 = c.query_row("SELECT COUNT(*) FROM sync_queue WHERE status='FAILED'", [], |r| r.get(0))?;
+                let s = db::rows(c, "SELECT table_name, op, error FROM sync_queue WHERE status='FAILED' ORDER BY id DESC LIMIT 3", [])?;
+                Ok((p, f, s))
+            })
+            .unwrap_or_default();
         let konflik = self.with_db(|c| Ok(sync::conflict_count(c))).unwrap_or(0);
         let mut perangkat: Vec<Value> = Vec::new();
         if let Some(school) = self.cloud.school_id() {
