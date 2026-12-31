@@ -47,7 +47,7 @@ export function QrPairingCard({ ips, port, username, schoolName }: Props) {
   }
 
   return (
-    <div className="grid gap-4 rounded-xl border border-border-subtle bg-bg-elevated p-5 shadow-xs sm:grid-cols-[auto_1fr] sm:items-center">
+    <div className="grid min-w-0 gap-4 rounded-xl border border-border-subtle bg-bg-elevated p-5 shadow-xs sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
       <div className="mx-auto rounded-lg border border-border-subtle bg-white p-3">
         <QrImage value={uri} className="size-40" />
       </div>
@@ -70,8 +70,8 @@ export function QrPairingCard({ ips, port, username, schoolName }: Props) {
           </div>
         )}
 
-        <div className="flex items-center gap-2 rounded-md border border-border-subtle bg-bg-subtle px-3 py-2">
-          <code className={cx('tnum min-w-0 flex-1 truncate font-mono text-mono select-all text-text-primary')}>
+        <div className="flex min-w-0 items-center gap-2 overflow-hidden rounded-md border border-border-subtle bg-bg-subtle px-3 py-2">
+          <code className={cx('tnum w-0 min-w-0 flex-1 truncate font-mono text-mono select-all text-text-primary')}>
             {address}
           </code>
           <Button size="sm" variant="secondary" icon={copied ? Check : Copy} onClick={copy}>

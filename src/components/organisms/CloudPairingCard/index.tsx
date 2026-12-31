@@ -79,13 +79,13 @@ export function CloudPairingCard() {
   }
 
   return (
-    <div className="grid gap-3">
+    <div className="grid min-w-0 gap-3">
       <AlertBanner tone="info" icon={Cloud} title="Mode Cloud aktif">
         Perangkat relawan bisa terhubung dari mana saja memakai QR di bawah. Alur pindai tetap sama seperti LAN.
       </AlertBanner>
 
       {token ? (
-        <div className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-4 sm:grid-cols-[auto_1fr] sm:items-center">
+        <div className="grid min-w-0 gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
           <div className="mx-auto rounded-lg border border-border-subtle bg-white p-3">
             <QrImage value={cloudUri(token)} className="size-40" />
           </div>
@@ -116,7 +116,7 @@ export function CloudPairingCard() {
               <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle px-3 py-2">
                 <div className="min-w-0">
                   <p className="truncate font-semibold">{d.device_name}</p>
-                  <p className="truncate text-caption font-normal text-text-muted">
+                  <p className="break-all text-caption font-normal text-text-muted">
                     {d.platform} · {d.role} {d.user_email ? `· ${d.user_email}` : ''}
                   </p>
                 </div>
