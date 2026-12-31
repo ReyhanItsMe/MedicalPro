@@ -427,8 +427,10 @@ impl Cloud {
         };
         let Some(s) = self.session() else { return Ok(()) };
         let body = json!({ "refresh_token": s.refresh_token });
+        // Langsung send_once (BUKAN send/send_h): menghindari rekursi async
+        // retry-401 — refresh token memang tidak boleh di-retry-401 lagi.
         match self
-            .send(reqwest::Method::POST, "/auth/v1/token?grant_type=refresh_token", Some(&body), None)
+            .send_once(reqwest::Method::POST, "/auth/v1/token?grant_type=refresh_token", Some(&body), None, &[], TIMEOUT_NORMAL)
             .await
         {
             Ok(v) => {
