@@ -1538,7 +1538,9 @@ mod uji_mapping {
         assert_eq!(v[0]["label"], serde_json::json!("Budi"));
         assert_eq!(v[0]["table_label"], serde_json::json!("Pasien"));
         assert_eq!(v[0]["status"], serde_json::json!("FAILED"));
-        assert_eq!(v[0]["error"], serde_json::json!("ditolak server"));
+        // Galat kini berprefix kategori klasifikasi (pesan asli tetap utuh).
+        let galat = v[0]["error"].as_str().unwrap_or_default();
+        assert!(galat.starts_with('[') && galat.contains("ditolak server"), "{galat}");
         // Data belum pernah terkirim → tidak dianggap ada di Cloud.
         assert_eq!(v[0]["in_cloud"], serde_json::json!(false));
     }
