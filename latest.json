@@ -1,6 +1,6 @@
 {
-  "version": "1.20.0",
+  "version": "1.20.1",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
-  "changelog": "Navigasi bawah HP baru: 3 kiri (Beranda, Pasien, Stok) + 3 kanan (Statistik, Presensi, Lainnya) dengan fallback otomatis di layar sempit; tabel Antrean Cloud di Pengaturan (rincian per data, coba-ulang & hapus per baris, pesan galat terlihat); kartu Ceklis Kesiapan Harian tidak lagi muncul empat kali di Beranda; splash awal kini bertahap dan bercentang sesuai pemuatan nyata; tautan repo & profil GitHub di Tentang Aplikasi.",
+  "changelog": "Persetujuan Ketentuan & Privasi: ceklis wajib di layar masuk (sekali per instalasi, tautan dokumen terbuka langsung). Perbaikan sinkronisasi Cloud menyeluruh: semua perubahan (stok masuk/opname, presensi, sanksi, RAB & kas realisasi, draf belanja, penangan kunjungan) kini terkirim ke Server Pusat, penghapusan ikut menghapus data cloud, tarikan data berhalaman agar tidak ada baris terlewat. Klien Cloud otomatis keluar saat langganan berakhir/dicabut. Keamanan diperketat di server: kode Cloud wajib + nama sekolah cocok, token dari CSPRNG, Kas & RAB hanya Akun Pusat, perbaikan jenjang MI/MTs/MA.",
   "published_at": "2026-12-31"
 }
