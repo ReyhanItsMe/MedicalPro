@@ -209,9 +209,10 @@ mod uji {
         assert!(s.contains("KOP SEKOLAH"));
         assert!(s.contains("halaman 2"));
         assert!(!s.contains('™'));
-        // xref offset harus menunjuk objek 1 yang valid.
+        // startxref menunjuk tabel xref; offset objek 1 menunjuk "1 0 obj".
         let pos = s.find("startxref").unwrap();
         let xref: usize = s[pos..].split_whitespace().nth(1).unwrap().parse().unwrap();
-        assert!(s[xref..].starts_with("1 0 obj"));
+        assert!(s[xref..].starts_with("xref"));
+        assert!(s[9..].starts_with("1 0 obj"), "objek pertama di offset yang benar");
     }
 }

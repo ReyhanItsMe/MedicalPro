@@ -394,7 +394,7 @@ mod uji {
         let l = lpj(&c, &json!({ "from": "2026-12-01", "to": "2026-12-31" })).unwrap();
         assert_eq!(l["kunjungan"]["total"], json!(1));
         assert_eq!(l["kunjungan"]["per_kelas"][0]["name"], json!("X-1"));
-        assert_eq!(l["obat"]["terpakai"][0]["qty"], json!(2.0));
+        assert_eq!(l["obat"]["terpakai"][0]["qty"].as_f64(), Some(2.0));
         assert_eq!(l["kas"]["income"], json!(100000));
         assert_eq!(l["sekolah"]["school_name"], json!("SMK Al-Marwah Pamengpeuk"));
 
