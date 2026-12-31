@@ -243,6 +243,31 @@ pub fn new_request_id() -> String {
     random_token()
 }
 
+/// Terapkan catatan hapus dari Cloud (tombstone `cloud_deleted`).
+///
+/// Tarikan delta hanya mengirim baris yang MASIH ada; baris yang dihapus
+/// perangkat lain tidak pernah muncul lagi. Tanpa tombstone, salinan lokal di
+/// perangkat lain jadi hantu yang tak pernah hilang. Baris yang sedang menunggu
+/// dikirim ikut dibuang dari antrean supaya tidak gagal mendorong baris mati.
+pub fn terapkan_hapus(c: &Connection, rows: &[Value]) -> AppResult<usize> {
+    let mut n = 0usize;
+    for r in rows {
+        let Some(table) = r.get("table_name").and_then(Value::as_str) else { continue };
+        if !mirrored(table) {
+            continue;
+        }
+        let Some(cloud_id) = r.get("cloud_id").and_then(Value::as_str) else { continue };
+        let Some(local_id) = local_id_for_cloud(c, table, cloud_id) else { continue };
+        let _ = c.execute(
+            "DELETE FROM sync_queue WHERE table_name = ?1 AND local_id = ?2",
+            params![table, local_id],
+        );
+        c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![local_id])?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 /// Bersihkan seluruh cermin lokal + antrean kirim + kursor tarik.
 /// Dipakai saat perangkat bergabung ke Cloud: isinya akan diisi PENUH dari
 /// Server Pusat (Cloud sumber kebenaran), bukan dikirim dari perangkat.
@@ -1170,6 +1195,39 @@ mod tests {
         assert!(beda.num_minutes() >= 59 && beda.num_minutes() <= 61, "selisih {beda}");
         set_clock_offset_ms(0);
         assert_eq!(clock_offset_ms(), 0);
+    }
+
+    #[test]
+    fn tombstone_hapus_baris_dan_buang_antreannya() {
+        let mut c = uji();
+        let uuid = new_cloud_id();
+        let awal = json!({
+            "id": uuid, "school_id": "s", "name": "X IPA 2",
+            "updated_at": "2026-12-30T08:00:00Z"
+        });
+        assert_eq!(apply_rows(&mut c, "classes", &[awal]).unwrap(), 1);
+        let baris = local_id_for_cloud(&c, "classes", &uuid).unwrap();
+        // Baris ini sedang menunggu dikirim.
+        enqueue(&c, "classes", baris, &new_request_id()).unwrap();
+        assert_eq!(stats(&c), (1, 0));
+
+        // Tombstone dari Cloud: barisnya ikut hilang + antreannya dibuang.
+        let n = terapkan_hapus(
+            &c,
+            &[json!({ "table_name": "classes", "cloud_id": uuid, "deleted_at": "2026-12-31T00:00:00Z" })],
+        )
+        .unwrap();
+        assert_eq!(n, 1);
+        assert!(local_id_for_cloud(&c, "classes", &uuid).is_none());
+        assert_eq!(stats(&c), (0, 0));
+
+        // Tombstone untuk baris yang tidak ada: diabaikan.
+        let n = terapkan_hapus(
+            &c,
+            &[json!({ "table_name": "classes", "cloud_id": new_cloud_id(), "deleted_at": "2026-12-31T01:00:00Z" })],
+        )
+        .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]

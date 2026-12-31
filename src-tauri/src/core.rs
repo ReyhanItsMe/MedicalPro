@@ -1358,6 +1358,16 @@ impl Core {
             });
             let _ = self.with_db(|c| settings::put(c, &key, &nilai));
         }
+        // Catatan hapus (tombstone): baris yang dihapus perangkat lain ikut
+        // dihapus di sini — tarikan biasa tidak pernah memberi tahu.
+        match self.pull_deleted(&school).await {
+            Ok(n) => total += n,
+            Err(e) => {
+                if gagal.is_none() {
+                    gagal = Some(e);
+                }
+            }
+        }
         // Profil sekolah: Host menulis baris `schools`, perangkat Client Cloud
         // membacanya supaya nama/tingkat/tahun/pembina terisi tanpa onboarding.
         match self.cloud.school_profile(&school).await {
@@ -1383,6 +1393,55 @@ impl Core {
             Some(e) => Err(e),
             None => Ok(total),
         }
+    }
+
+    /// Menarik catatan hapus (`cloud_deleted`) lalu menghapus cermin lokalnya.
+    /// Berhalaman seperti `pull_cloud`; kursor disimpan per server dengan
+    /// stempel `deleted_at` baris terakhir yang diterima.
+    async fn pull_deleted(self: &Arc<Self>, school: &str) -> AppResult<usize> {
+        let key = "cloud_last_pull:cloud_deleted".to_string();
+        let last = self.with_db(|c| settings::get(c, &key)).unwrap_or_default();
+        let pertama = last.trim().is_empty();
+        let since = if pertama { "1970-01-01T00:00:00Z".to_string() } else { sync::rfc_from_local(&last) };
+        let mut total = 0usize;
+        let mut terakhir: Option<String> = None;
+        let mut lewat = 0i64;
+        loop {
+            let q = format!(
+                "cloud_deleted?select=table_name,cloud_id,deleted_at&school_id=eq.{s}&deleted_at=gt.{sejak}&order=deleted_at.asc&limit=1000&offset={o}",
+                s = urlencoding::encode(school),
+                sejak = urlencoding::encode(&since),
+                o = lewat
+            );
+            let v = match self.cloud.rest_get(&q).await {
+                Ok(v) => v,
+                Err(e) => {
+                    // Sekali saja per siklus: pembersihan lama tetap dijalankan.
+                    let _ = self.cloud.rpc_fast("bersihkan_hapus_lama", json!({})).await;
+                    return Err(e);
+                }
+            };
+            let n = match v {
+                Value::Array(ref rows) => {
+                    if !rows.is_empty() {
+                        total += self.with_db(|c| sync::terapkan_hapus(c, rows))?;
+                        terakhir =
+                            rows.last().and_then(|r| r.get("deleted_at").and_then(Value::as_str)).map(str::to_string);
+                    }
+                    rows.len()
+                }
+                _ => 0,
+            };
+            if n < 1000 {
+                break;
+            }
+            lewat += 1000;
+        }
+        let _ = self.cloud.rpc_fast("bersihkan_hapus_lama", json!({})).await;
+        // Perangkat baru tidak perlu catatan hapus lama: mulai dari sekarang.
+        let nilai = terakhir.unwrap_or_else(|| if pertama { sync::server_now_str() } else { last.clone() });
+        let _ = self.with_db(|c| settings::put(c, &key, &nilai));
+        Ok(total)
     }
 
     /// Mengirim antrean lokal ke Server Pusat.
