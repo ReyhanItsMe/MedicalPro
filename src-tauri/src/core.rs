@@ -195,6 +195,12 @@ impl Core {
         d.mode == Mode::Client && d.cloud && d.remote.is_none() && self.cloud.signed_in()
     }
 
+    /// Tandai persetujuan Ketentuan & Privasi. Dipakai uji integrasi; di produksi
+    /// tanda ini ditulis otomatis saat aktivasi/berhasil masuk mode.
+    pub fn set_terms_ok(&self) -> AppResult<()> {
+        self.save_device(|d| d.terms_ok = true)
+    }
+
     pub(crate) fn save_device(&self, f: impl FnOnce(&mut Device)) -> AppResult<()> {
         let mut d = lock(&self.device);
         f(&mut d);

@@ -51,6 +51,7 @@ async fn host(d: &Dir, port: u16) -> Arc<Core> {
     let vk = sk.verifying_key().to_bytes();
     let h = Core::new_with_verifying_key(&d.0, vk).unwrap();
     let lic_key = sign_test_license(&sk, "SCHOOL");
+    h.set_terms_ok().unwrap();
     call(&h, "license.activate", json!({ "key": lic_key })).await;
     call(&h, "app.register", json!({ "school_name": "SMK Contoh A", "school_level": "SMK", "username": "ukssekolahA",
         "password": "rahasia1", "academic_year": "2026/2027", "classes": ["X RPL 1", "XI TKJ 2"] })).await;
