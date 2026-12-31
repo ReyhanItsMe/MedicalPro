@@ -63,6 +63,11 @@ fn recompute(c: &Connection, vol: i64, d: NaiveDate) -> AppResult<()> {
         "SELECT COUNT(*) FROM duty_attendances WHERE volunteer_id=?1 AND status='ABSENT' AND cleared=0 AND date BETWEEN ?2 AND ?3",
         params![vol, from, to],
     )?;
+    for r in crate::db::rows(c, "SELECT id FROM sanction_logs WHERE volunteer_id=?1 AND period_key=?2 AND archived=0 AND absence_count > ?3", params![vol, key, n])? {
+        if let Some(sid) = r["id"].as_i64() {
+            let _ = crate::cloud::sync::enqueue_delete(c, "sanction_logs", sid, &crate::cloud::sync::new_request_id());
+        }
+    }
     c.execute(
         "DELETE FROM sanction_logs WHERE volunteer_id=?1 AND period_key=?2 AND archived=0 AND absence_count > ?3",
         params![vol, key, n],
@@ -82,6 +87,7 @@ fn recompute(c: &Connection, vol: i64, d: NaiveDate) -> AppResult<()> {
             "INSERT INTO sanction_logs(volunteer_id, period_key, absence_count, level, sanction_text, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
             params![vol, key, i, level, settings::get(c, k)?, now_str()],
         )?;
+        let _ = crate::cloud::sync::enqueue(c, "sanction_logs", c.last_insert_rowid(), &crate::cloud::sync::new_request_id());
     }
     Ok(())
 }
@@ -291,10 +297,23 @@ pub fn save_volunteer(c: &Connection, photos: &Path, a: &Value) -> AppResult<Don
         )?;
         keep.push(d.to_string());
     }
+    for r in crate::db::rows(c, "SELECT id, day_of_week FROM duty_schedules WHERE volunteer_id=?1", [id])? {
+        let hari = r["day_of_week"].as_i64().unwrap_or(0).to_string();
+        if !keep.contains(&hari) {
+            if let Some(sid) = r["id"].as_i64() {
+                let _ = crate::cloud::sync::enqueue_delete(c, "duty_schedules", sid, &crate::cloud::sync::new_request_id());
+            }
+        }
+    }
     c.execute(
         &format!("DELETE FROM duty_schedules WHERE volunteer_id=?1 AND day_of_week NOT IN ({})", if keep.is_empty() { "0".into() } else { keep.join(",") }),
         [id],
     )?;
+    for r in crate::db::rows(c, "SELECT id FROM duty_schedules WHERE volunteer_id=?1", [id])? {
+        if let Some(sid) = r["id"].as_i64() {
+            let _ = crate::cloud::sync::enqueue(c, "duty_schedules", sid, &crate::cloud::sync::new_request_id());
+        }
+    }
     Done::ok(json!({ "id": id }), "volunteers", Some(id), format!("Menyimpan relawan {name}"))
 }
 
@@ -302,6 +321,11 @@ pub fn delete_volunteer(c: &Connection, a: &Value) -> AppResult<Done> {
     let id = a.need_int("id", "Relawan")?;
     let v = need_row(c, "SELECT full_name FROM volunteers WHERE id=?1", [id], "Relawan")?;
     c.execute("UPDATE volunteers SET is_active=0 WHERE id=?1", [id])?;
+    for r in crate::db::rows(c, "SELECT id FROM duty_schedules WHERE volunteer_id=?1", [id])? {
+        if let Some(sid) = r["id"].as_i64() {
+            let _ = crate::cloud::sync::enqueue_delete(c, "duty_schedules", sid, &crate::cloud::sync::new_request_id());
+        }
+    }
     c.execute("DELETE FROM duty_schedules WHERE volunteer_id=?1", [id])?;
     Done::ok(json!(null), "volunteers", Some(id), format!("Menonaktifkan relawan {}", v["full_name"].as_str().unwrap_or("")))
 }
@@ -340,7 +364,7 @@ pub fn scan(c: &Connection, a: &Value) -> AppResult<Done> {
     put_status(c, id, &d.to_string(), status, Some(&fmt(at)), None, None)?;
     recompute(c, id, d)?;
     let label = if late { "terlambat" } else { "hadir" };
-    Done::ok(json!({ "full_name": name, "status": status }), "duty_attendances", Some(id), format!("Presensi {name}: {label}"))
+    Done::ok(json!({ "full_name": name, "status": status }), "duty_attendances", None, format!("Presensi {name}: {label}"))
 }
 
 fn put_status(c: &Connection, vol: i64, date: &str, status: &str, at: Option<&str>, note: Option<&str>, swap: Option<i64>) -> AppResult<()> {
@@ -350,6 +374,13 @@ fn put_status(c: &Connection, vol: i64, date: &str, status: &str, at: Option<&st
            note=excluded.note, swap_with_id=excluded.swap_with_id, is_auto=0, cleared=0",
         params![vol, date, status, at, note, swap],
     )?;
+    // Antrekan baris kehadiran yang benar (bukan volunteer_id).
+    let aid: i64 = c
+        .query_row("SELECT id FROM duty_attendances WHERE volunteer_id=?1 AND date=?2", params![vol, date], |r| r.get(0))
+        .unwrap_or(0);
+    if aid > 0 {
+        let _ = crate::cloud::sync::enqueue(c, "duty_attendances", aid, &crate::cloud::sync::new_request_id());
+    }
     Ok(())
 }
 
@@ -373,7 +404,7 @@ pub fn mark(c: &Connection, a: &Value) -> AppResult<Done> {
     let v = need_row(c, "SELECT full_name FROM volunteers WHERE id=?1", [vol], "Relawan")?;
     put_status(c, vol, &d.to_string(), &status, None, a.text("note").as_deref(), swap)?;
     recompute(c, vol, d)?;
-    Done::ok(json!(null), "duty_attendances", Some(vol), format!("Menandai {} sebagai {status} pada {d}", v["full_name"].as_str().unwrap_or("")))
+    Done::ok(json!(null), "duty_attendances", None, format!("Menandai {} sebagai {status} pada {d}", v["full_name"].as_str().unwrap_or("")))
 }
 
 pub fn holiday(c: &Connection, a: &Value) -> AppResult<Done> {
@@ -426,6 +457,16 @@ pub fn reset(c: &Connection, a: &Value) -> AppResult<Done> {
     let vol = a.int("volunteer_id");
     c.execute("UPDATE duty_attendances SET cleared=1 WHERE status='ABSENT' AND (?1 IS NULL OR volunteer_id=?1)", [vol])?;
     c.execute("UPDATE sanction_logs SET archived=1, resolved=1 WHERE ?1 IS NULL OR volunteer_id=?1", [vol])?;
+    for r in crate::db::rows(c, "SELECT id FROM duty_attendances WHERE status='ABSENT' AND cleared=1 AND (?1 IS NULL OR volunteer_id=?1)", [vol])? {
+        if let Some(aid) = r["id"].as_i64() {
+            let _ = crate::cloud::sync::enqueue(c, "duty_attendances", aid, &crate::cloud::sync::new_request_id());
+        }
+    }
+    for r in crate::db::rows(c, "SELECT id FROM sanction_logs WHERE archived=1 AND (?1 IS NULL OR volunteer_id=?1)", [vol])? {
+        if let Some(sid) = r["id"].as_i64() {
+            let _ = crate::cloud::sync::enqueue(c, "sanction_logs", sid, &crate::cloud::sync::new_request_id());
+        }
+    }
     Done::ok(json!(null), "sanction_logs", vol, format!("Mereset hitungan pelanggaran per {}", today_str()))
 }
 

@@ -1118,7 +1118,9 @@ impl Cloud {
         let Ok(dt) = chrono::DateTime::parse_from_rfc3339(expires).map(|d| d.with_timezone(&chrono::Utc)) else {
             return (sub["status"].as_str().unwrap_or("NONE").to_string(), 0);
         };
-        let now = chrono::Utc::now();
+        // Pakai jam Server Pusat (offset tersinkron), bukan jam perangkat:
+        // memundurkan jam HP/PC tidak lagi memperpanjang langganan secara lokal.
+        let now = chrono::Utc::now() + chrono::Duration::milliseconds(lock(&self.state).clock_offset_ms);
         if now <= dt {
             let days = (dt - now).num_days();
             ("ACTIVE".into(), days)

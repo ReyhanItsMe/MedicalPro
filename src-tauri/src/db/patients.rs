@@ -129,6 +129,7 @@ fn use_items(c: &Connection, treatment: i64, items: &[Value]) -> AppResult<()> {
         let qty = it.min_num("qty", "Jumlah pemakaian", 0.01)?;
         inventory::consume(c, item, qty, treatment, "Pemakaian pasien")?;
         c.execute("INSERT INTO treatment_items(treatment_id, item_id, qty_used) VALUES (?1,?2,?3)", params![treatment, item, qty])?;
+        let _ = crate::cloud::sync::enqueue(c, "treatment_items", c.last_insert_rowid(), &crate::cloud::sync::new_request_id());
     }
     Ok(())
 }
@@ -181,6 +182,11 @@ fn vitals(a: &Value) -> AppResult<Vitals> {
 
 /// Relawan yang menangani (boleh lebih dari satu karena pergantian shift).
 fn use_handlers(c: &Connection, treatment: i64, ids: &[Value]) -> AppResult<()> {
+    for r in crate::db::rows(c, "SELECT id FROM treatment_handlers WHERE treatment_id = ?1", [treatment])? {
+        if let Some(hid) = r["id"].as_i64() {
+            let _ = crate::cloud::sync::enqueue_delete(c, "treatment_handlers", hid, &crate::cloud::sync::new_request_id());
+        }
+    }
     c.execute("DELETE FROM treatment_handlers WHERE treatment_id = ?1", [treatment])?;
     for id in ids {
         let Some(v) = id.as_i64() else { continue };
@@ -191,6 +197,13 @@ fn use_handlers(c: &Connection, treatment: i64, ids: &[Value]) -> AppResult<()> 
             "INSERT OR IGNORE INTO treatment_handlers(treatment_id, volunteer_id) VALUES (?1,?2)",
             params![treatment, v],
         )?;
+        if let Ok(hid) = c.query_row(
+            "SELECT id FROM treatment_handlers WHERE treatment_id=?1 AND volunteer_id=?2",
+            params![treatment, v],
+            |r| r.get::<_, i64>(0),
+        ) {
+            let _ = crate::cloud::sync::enqueue(c, "treatment_handlers", hid, &crate::cloud::sync::new_request_id());
+        }
     }
     Ok(())
 }
@@ -214,7 +227,11 @@ fn checkout_times(check_in: &str, a: &Value) -> AppResult<(String, i64)> {
 pub fn create_treatment(c: &Connection, device: &str, a: &Value) -> AppResult<Done> {
     // `patient` memungkinkan daftar pasien + kunjungan sekaligus (juga saat offline).
     let pid = match a.get("patient").filter(|p| p.is_object()) {
-        Some(p) => upsert(c, p)?.0,
+        Some(p) => {
+            let (pid, _) = upsert(c, p)?;
+            let _ = crate::cloud::sync::enqueue(c, "patients", pid, &crate::cloud::sync::new_request_id());
+            pid
+        }
         None => a.need_int("patient_id", "Pasien")?,
     };
     let p = need_row(c, "SELECT full_name FROM patients WHERE id = ?1 AND is_deleted = 0", [pid], "Pasien")?;
@@ -295,6 +312,26 @@ pub fn delete_treatment(c: &Connection, a: &Value) -> AppResult<Done> {
     let id = a.need_int("id", "Kunjungan")?;
     need_row(c, "SELECT id FROM treatments WHERE id = ?1", [id], "Kunjungan")?;
     inventory::restore_for_treatment(c, id)?;
+    // Antrekan penghapusan ke Cloud SEBELUM baris lokal hilang, termasuk anak
+    // dan batch yang stoknya dikembalikan (FK Cloud cascade anak otomatis).
+    for tabel in ["treatment_items", "treatment_handlers"] {
+        let anak = crate::db::rows(c, &format!("SELECT id FROM {tabel} WHERE treatment_id = ?1"), [id])?;
+        for r in anak {
+            let Some(cid) = r["id"].as_i64() else { continue };
+            let _ = crate::cloud::sync::enqueue_delete(c, tabel, cid, &crate::cloud::sync::new_request_id());
+            c.execute(&format!("DELETE FROM {tabel} WHERE id = ?1"), [cid])?;
+        }
+    }
+    for r in crate::db::rows(
+        c,
+        "SELECT DISTINCT batch_id FROM stock_mutations WHERE ref_id = ?1 AND type = 'OUT' AND batch_id IS NOT NULL",
+        [id],
+    )? {
+        if let Some(bid) = r["batch_id"].as_i64() {
+            let _ = crate::cloud::sync::enqueue(c, "inventory_batches", bid, &crate::cloud::sync::new_request_id());
+        }
+    }
+    let _ = crate::cloud::sync::enqueue_delete(c, "treatments", id, &crate::cloud::sync::new_request_id());
     c.execute("DELETE FROM treatments WHERE id = ?1", [id])?;
     Done::ok(json!(null), "treatments", Some(id), "Menghapus kunjungan dan mengembalikan stok")
 }

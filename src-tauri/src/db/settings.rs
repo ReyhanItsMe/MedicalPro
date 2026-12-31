@@ -174,7 +174,8 @@ pub fn import_classes(c: &Connection, a: &Value) -> AppResult<Done> {
     let mut n = 0;
     for v in a.list("names") {
         if let Some(s) = v.as_str().filter(|s| !s.trim().is_empty()) {
-            upsert_class(c, s)?;
+            let cid = upsert_class(c, s)?;
+            let _ = crate::cloud::sync::enqueue(c, "classes", cid, &crate::cloud::sync::new_request_id());
             n += 1;
         }
     }

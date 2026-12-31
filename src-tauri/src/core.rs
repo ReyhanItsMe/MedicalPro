@@ -383,14 +383,17 @@ impl Core {
         }
         match d.mode {
             Mode::Client => {
-                if d.remote.is_none() {
-                    return;
-                }
                 let label = if state == "GRACE" { "masa tenggang 7 hari" } else { "berakhir (EXPIRED)" };
-                self.stop_client();
-                let _ = self.client.clear();
-                self.drop_remote();
-                let _ = self.save_device(|d| d.cloud = false);
+                if d.remote.is_some() {
+                    self.stop_client();
+                    let _ = self.client.clear();
+                    self.drop_remote();
+                    let _ = self.save_device(|d| d.cloud = false);
+                } else {
+                    // Client Cloud (tanpa remote LAN): sesi Cloud dihapus total
+                    // supaya tidak ada lagi akses baca cermin lokal.
+                    let _ = self.cloud_logout();
+                }
                 self.emit(json!({
                     "type": "cloud_locked",
                     "cloud_state": state,
@@ -430,9 +433,27 @@ impl Core {
         if !d.cloud || !self.cloud.signed_in() {
             return;
         }
-        if let Ok(sub) = self.cloud.refresh().await {
-            self.cache_cloud(&sub);
-            self.emit(json!({ "type": "status" }));
+        match self.cloud.refresh().await {
+            Ok(sub) => {
+                self.cache_cloud(&sub);
+                self.emit(json!({ "type": "status" }));
+            }
+            Err(e) => {
+                // Perangkat yang dicabut Host kehilangan keanggotaannya: RPC
+                // status menjawab "akun belum terhubung ke sekolah". Keluar
+                // segera, jangan diam-diam tetap memakai cermin lokal.
+                if e.to_string().contains("belum terhubung")
+                    && lock(&self.device).mode == Mode::Client
+                {
+                    let _ = self.cloud_logout();
+                    self.emit(json!({
+                        "type": "cloud_locked",
+                        "cloud_state": "REVOKED",
+                        "message": "Akses perangkat ini dicabut oleh Akun Pusat. Minta QR Pairing baru untuk masuk kembali.",
+                    }));
+                    self.emit(json!({ "type": "status" }));
+                }
+            }
         }
     }
 
@@ -1285,26 +1306,47 @@ impl Core {
             } else {
                 sync::rfc_from_local(&last)
             };
-            let q = sync::pull_query(table, &school, &since, 1000);
-            match self.cloud.rest_get(&q).await {
-                Ok(v) => {
-                    if let Value::Array(rows) = v {
-                        if !rows.is_empty() {
-                            total += self.with_db(|c| sync::apply_rows(c, table, &rows))?;
+            // Tarik berhalaman (maks 1000 baris/request): tabel besar tidak
+            // lagi melewatkan baris ke-1001 dan seterusnya.
+            let mut lewat = 0i64;
+            let mut terakhir: Option<String> = None;
+            loop {
+                let q = sync::pull_query(table, &school, &since, 1000, lewat);
+                let v = match self.cloud.rest_get(&q).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        // Tabel lain tetap dicoba; kegagalan pertama dilaporkan di akhir.
+                        if gagal.is_none() {
+                            gagal = Some(e);
                         }
+                        break;
                     }
-                    // Cursor tabel ini baru maju setelah tabel ini benar-benar sukses.
-                    // Nilainya memakai jam Server Pusat: jam perangkat yang mundur
-                    // tidak boleh membuat perubahan berikutnya terlewat.
-                    let _ = self.with_db(|c| settings::put(c, &key, &sync::server_now_str()));
-                }
-                Err(e) => {
-                    // Tabel lain tetap dicoba; kegagalan pertama dilaporkan di akhir.
-                    if gagal.is_none() {
-                        gagal = Some(e);
+                };
+                let n = match v {
+                    Value::Array(ref rows) => {
+                        if !rows.is_empty() {
+                            total += self.with_db(|c| sync::apply_rows(c, table, rows))?;
+                            // Cursor dari stempel baris TERAKHIR yang diterima
+                            // (bukan jam lokal/server): perubahan yang commit pada
+                            // detik yang sama tidak lagi terlewat.
+                            terakhir = rows.last().and_then(sync::stempel_baris);
+                        }
+                        rows.len()
                     }
+                    _ => 0,
+                };
+                if n < 1000 {
+                    break;
                 }
+                lewat += 1000;
             }
+            // Cursor tabel ini baru maju setelah tabel ini benar-benar sukses.
+            // Tanpa baris baru: maju ke jam server hanya pada tarikan penuh;
+            // tarikan delta mempertahankan cursor lama agar tidak ada yang terlewat.
+            let nilai = terakhir.unwrap_or_else(|| {
+                if full { sync::server_now_str() } else { last.clone() }
+            });
+            let _ = self.with_db(|c| settings::put(c, &key, &nilai));
         }
         // Profil sekolah: Host menulis baris `schools`, perangkat Client Cloud
         // membacanya supaya nama/tingkat/tahun/pembina terisi tanpa onboarding.

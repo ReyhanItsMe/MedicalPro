@@ -65,6 +65,7 @@ pub fn generate(c: &Connection, _a: &Value) -> AppResult<Done> {
                 now_str()
             ],
         )?;
+        let _ = crate::cloud::sync::enqueue(c, "shopping_items", c.last_insert_rowid(), &crate::cloud::sync::new_request_id());
         catatan.push(name);
         n += 1;
     }
@@ -165,6 +166,7 @@ pub fn to_rab(c: &Connection, a: &Value) -> AppResult<Done> {
     for i in &items {
         if let Some(id) = i["id"].as_i64() {
             c.execute("UPDATE shopping_items SET done = 1 WHERE id = ?1", [id])?;
+            let _ = crate::cloud::sync::enqueue(c, "shopping_items", id, &crate::cloud::sync::new_request_id());
         }
     }
     Done::ok(

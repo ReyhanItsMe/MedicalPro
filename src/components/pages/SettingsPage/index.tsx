@@ -474,8 +474,12 @@ export function SettingsPage() {
         // Sisa antrean (mis. sinyal jelek) tetap dikirim otomatis setelah ini.
         if (hasil.pending > 0) {
           toast('warning', 'Sebagian data masih menunggu', `${hasil.pending} data akan dikirim otomatis saat sambungan stabil.`)
+          // Jangan tandai DONE saat masih ada sisa: Server Pusat menganggap
+          // pemulihan batal supaya Client tidak menarik data setengah jadi.
+          await call('cloud.restore_end', { status: 'CANCELLED' })
+        } else {
+          await call('cloud.restore_end', { status: 'DONE' })
         }
-        await call('cloud.restore_end', { status: 'DONE' })
         setRestore({ open: true, tahap: 'Menyiapkan aplikasi…', catatan: 'Aplikasi akan dimulai ulang otomatis.' })
         setTimeout(() => window.location.reload(), 1200)
         return

@@ -63,6 +63,7 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
 pub fn delete(c: &Connection, a: &Value) -> AppResult<Done> {
     let id = a.need_int("id", "Transaksi")?;
     not_rab(c, id)?;
+    let _ = crate::cloud::sync::enqueue_delete(c, "cash_transactions", id, &crate::cloud::sync::new_request_id());
     c.execute("DELETE FROM cash_transactions WHERE id=?1", [id])?;
     Done::ok(json!(null), "cash_transactions", Some(id), "Menghapus transaksi kas")
 }

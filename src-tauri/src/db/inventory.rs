@@ -75,6 +75,7 @@ pub fn mutate(
         "INSERT INTO stock_mutations(item_id, batch_id, type, qty, ref_id, note, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![item, batch, kind, qty, r, note, now_str()],
     )?;
+    let _ = crate::cloud::sync::enqueue(c, "stock_mutations", c.last_insert_rowid(), &crate::cloud::sync::new_request_id());
     Ok(())
 }
 
@@ -98,6 +99,7 @@ pub fn receive(c: &Connection, i: Incoming) -> AppResult<i64> {
         params![i.item, i.batch_code, i.qty, i.expired, now_str()],
     )?;
     let batch = c.last_insert_rowid();
+    let _ = crate::cloud::sync::enqueue(c, "inventory_batches", batch, &crate::cloud::sync::new_request_id());
     mutate(c, i.item, Some(batch), i.kind, i.qty, i.ref_id, i.note)?;
     Ok(batch)
 }
@@ -136,6 +138,7 @@ pub fn consume(c: &Connection, item: i64, qty: f64, ref_id: i64, note: &str) -> 
             "UPDATE inventory_batches SET qty_remaining = qty_remaining - ?1 WHERE id = ?2",
             params![take, id],
         )?;
+        let _ = crate::cloud::sync::enqueue(c, "inventory_batches", id, &crate::cloud::sync::new_request_id());
         mutate(c, item, Some(id), "OUT", -take, Some(ref_id), Some(note))?;
         left -= take;
         if left.abs() < 0.000_5 {
@@ -223,7 +226,7 @@ pub fn stock_in(c: &Connection, a: &Value) -> AppResult<Done> {
     Done::ok(
         json!(null),
         "inventory_batches",
-        Some(id),
+        None,
         format!(
             "Stok masuk {} {}",
             qty_text(qty),
@@ -262,6 +265,7 @@ pub fn adjust(c: &Connection, a: &Value) -> AppResult<Done> {
         ));
     }
     c.execute("UPDATE inventory_batches SET qty_remaining = ?1 WHERE id = ?2", params![next, id])?;
+    let _ = crate::cloud::sync::enqueue(c, "inventory_batches", id, &crate::cloud::sync::new_request_id());
     let note = a.text("note");
     mutate(
         c,
@@ -280,7 +284,7 @@ pub fn adjust(c: &Connection, a: &Value) -> AppResult<Done> {
     Done::ok(
         json!(null),
         "inventory_batches",
-        Some(id),
+        None,
         format!(
             "{verb} {}: {} menjadi {}",
             b["name"].as_str().unwrap_or(""),
@@ -308,6 +312,9 @@ pub fn restore_for_treatment(c: &Connection, treatment: i64) -> AppResult<()> {
             "UPDATE inventory_batches SET qty_remaining = qty_remaining + ?1 WHERE id = ?2",
             params![qty, batch],
         )?;
+        if let Some(bid) = batch {
+            let _ = crate::cloud::sync::enqueue(c, "inventory_batches", bid, &crate::cloud::sync::new_request_id());
+        }
         mutate(
             c,
             item,

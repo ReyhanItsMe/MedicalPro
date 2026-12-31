@@ -62,6 +62,8 @@ pub const RELASI: &[(&str, &str, &str)] = &[
     ("rab_items", "item_id", "inventory_items"),
     ("letters", "treatment_id", "treatments"),
     ("shopping_items", "inventory_item_id", "inventory_items"),
+    ("treatment_handlers", "treatment_id", "treatments"),
+    ("treatment_handlers", "volunteer_id", "volunteers"),
 ];
 
 /// Tabel induk untuk satu kolom relasi lokal (mis. ("patients","class_id") -> "classes").
@@ -191,6 +193,9 @@ pub const TABLES: &[&str] = &[
     "letters",
     "daily_checklists",
     "shopping_items",
+    // Audit kedua #4: penangan kunjungan ikut tersinkron (butuh kolom cloud_id
+    // lokal via schema_v13 + kolom cloud di Server Pusat).
+    "treatment_handlers",
 ];
 
 pub fn mirrored(table: &str) -> bool {
@@ -657,7 +662,7 @@ fn label_baris(row: &Value) -> String {
 }
 
 /// Stempel waktu sebuah baris (`updated_at`, lalu `created_at`).
-fn stempel_baris(row: &Value) -> Option<String> {
+pub fn stempel_baris(row: &Value) -> Option<String> {
     ["updated_at", "created_at", "check_in_at"]
         .iter()
         .find_map(|k| row.get(*k).and_then(Value::as_str).map(str::to_string))
@@ -872,6 +877,20 @@ pub fn apply_rows(c: &mut Connection, table: &str, rows: &[Value]) -> AppResult<
             ),
             _ => (None, false),
         };
+        // LWW ringan: versi lokal yang LEBIH BARU dan tidak sedang menunggu
+        // dikirim tidak ditimpa oleh versi Cloud yang lebih tua. Baris yang
+        // masih PENDING tetap ditimpa + dicatat sebagai konflik (di bawah).
+        if !baru && !tertunda {
+            let lokal = lama.as_ref().and_then(stempel_baris)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok());
+            let server = stempel_baris(r)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok());
+            if let (Some(l), Some(s)) = (lokal, server) {
+                if l >= s {
+                    continue;
+                }
+            }
+        }
 
         // 4. Susun kolom + nilai (relasi sudah diterjemahkan ke rowid lokal).
         let mut names: Vec<String> = vec!["cloud_id".into()];
@@ -886,6 +905,13 @@ pub fn apply_rows(c: &mut Connection, table: &str, rows: &[Value]) -> AppResult<
                     if has("is_deleted") {
                         names.push("is_deleted".into());
                         values.push(rusqlite::types::Value::Integer(i64::from(!v.is_null())));
+                    }
+                    // Tabel yang hapus-lunaknya memakai `is_active` (classes,
+                    // volunteers, emergency_contacts, medical_assets) tetap
+                    // menerima status hapus dari Cloud.
+                    if has("is_active") {
+                        names.push("is_active".into());
+                        values.push(rusqlite::types::Value::Integer(i64::from(v.is_null())));
                     }
                     continue;
                 }
@@ -970,13 +996,14 @@ pub fn apply_rows(c: &mut Connection, table: &str, rows: &[Value]) -> AppResult<
 
 /// Query PostgREST untuk menarik baris satu tabel sejak `since` (RFC3339).
 /// Nilai di-encode (`urlencoding`) agar karakter khusus tidak memecah filter.
-pub fn pull_query(table: &str, school_id: &str, since: &str, limit: i64) -> String {
+pub fn pull_query(table: &str, school_id: &str, since: &str, limit: i64, offset: i64) -> String {
     format!(
-        "{table}?select=*&school_id=eq.{school}&{stamp}=gt.{sejak}&order={stamp}.asc&limit={limit}",
+        "{table}?select=*&school_id=eq.{school}&{stamp}=gt.{sejak}&order={stamp}.asc&limit={limit}&offset={offset}",
         school = urlencoding::encode(school_id),
         sejak = urlencoding::encode(since),
         stamp = stamp_column(table),
-        limit = limit.clamp(1, 1000)
+        limit = limit.clamp(1, 1000),
+        offset = offset.max(0)
     )
 }
 
@@ -1192,10 +1219,10 @@ mod tests {
 
     #[test]
     fn query_tarik_memakai_stempel_yang_benar() {
-        let q = pull_query("audit_logs", "s1", "2026-01-01T00:00:00Z", 5000);
+        let q = pull_query("audit_logs", "s1", "2026-01-01T00:00:00Z", 5000, 0);
         assert!(q.contains("created_at=gt."), "{q}");
         assert!(q.contains("limit=1000"), "{q}");
-        let q = pull_query("patients", "s1", "2026-01-01T00:00:00Z", 10);
+        let q = pull_query("patients", "s1", "2026-01-01T00:00:00Z", 10, 0);
         assert!(q.contains("updated_at=gt."), "{q}");
     }
 

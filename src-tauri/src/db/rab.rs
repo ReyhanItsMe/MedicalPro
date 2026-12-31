@@ -37,7 +37,12 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
             return biz("Hanya RAB berstatus draft yang bisa diubah");
         }
         c.execute("UPDATE rab_plans SET title=?1 WHERE id=?2", params![title, id])?;
-        c.execute("DELETE FROM rab_items WHERE rab_id=?1", [id])?;
+        for r in crate::db::rows(c, "SELECT id FROM rab_items WHERE rab_id=?1", [id])? {
+            if let Some(iid) = r["id"].as_i64() {
+                let _ = crate::cloud::sync::enqueue_delete(c, "rab_items", iid, &crate::cloud::sync::new_request_id());
+                c.execute("DELETE FROM rab_items WHERE id=?1", [iid])?;
+            }
+        }
         id
     } else {
         c.execute("INSERT INTO rab_plans(title, created_at) VALUES (?1,?2)", params![title, now_str()])?;
@@ -55,6 +60,7 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
             params![id, i.int("item_id"), i.need_text("item_name", "Nama barang")?, i.need_text("category", "Kategori")?,
                     i.need_text("unit", "Satuan")?, qty, price, sub],
         )?;
+        let _ = crate::cloud::sync::enqueue(c, "rab_items", c.last_insert_rowid(), &crate::cloud::sync::new_request_id());
     }
     c.execute("UPDATE rab_plans SET total_amount=?1 WHERE id=?2", params![total, id])?;
     Done::ok(json!({ "id": id }), "rab_plans", Some(id), format!("Menyimpan RAB {title} senilai Rp{total}"))
@@ -77,6 +83,13 @@ pub fn delete(c: &Connection, a: &Value) -> AppResult<Done> {
     if p["status"] == "REALIZED" {
         return biz("RAB yang sudah direalisasi tidak bisa dihapus");
     }
+    for r in crate::db::rows(c, "SELECT id FROM rab_items WHERE rab_id=?1", [id])? {
+        if let Some(iid) = r["id"].as_i64() {
+            let _ = crate::cloud::sync::enqueue_delete(c, "rab_items", iid, &crate::cloud::sync::new_request_id());
+            c.execute("DELETE FROM rab_items WHERE id=?1", [iid])?;
+        }
+    }
+    let _ = crate::cloud::sync::enqueue_delete(c, "rab_plans", id, &crate::cloud::sync::new_request_id());
     c.execute("DELETE FROM rab_plans WHERE id=?1", [id])?;
     Done::ok(json!(null), "rab_plans", Some(id), format!("Menghapus RAB {}", p["title"].as_str().unwrap_or("")))
 }
@@ -106,15 +119,19 @@ pub fn realize(c: &Connection, a: &Value) -> AppResult<Done> {
         };
         let item = if known > 0 {
             c.execute("UPDATE inventory_items SET unit_price=?1, updated_at=?2 WHERE id=?3", params![price, now_str(), known])?;
+            let _ = crate::cloud::sync::enqueue(c, "inventory_items", known, &crate::cloud::sync::new_request_id());
             known
         } else {
             c.execute(
                 "INSERT INTO inventory_items(name, category, unit, unit_price, updated_at) VALUES (?1,?2,?3,?4,?5)",
                 params![name, i["category"].as_str(), i["unit"].as_str(), price, now_str()],
             )?;
-            c.last_insert_rowid()
+            let nid = c.last_insert_rowid();
+            let _ = crate::cloud::sync::enqueue(c, "inventory_items", nid, &crate::cloud::sync::new_request_id());
+            nid
         };
         c.execute("UPDATE rab_items SET item_id=?1 WHERE id=?2", params![item, rid])?;
+        let _ = crate::cloud::sync::enqueue(c, "rab_items", rid, &crate::cloud::sync::new_request_id());
         let b = batches.iter().find(|b| b["rab_item_id"].as_i64() == rid).cloned().unwrap_or(Value::Null);
         inventory::receive(c, inventory::Incoming {
             item,
@@ -132,6 +149,7 @@ pub fn realize(c: &Connection, a: &Value) -> AppResult<Done> {
             "INSERT INTO cash_transactions(type, category, amount, description, date, ref_rab_id) VALUES ('EXPENSE','Realisasi RAB',?1,?2,?3,?4)",
             params![total, title, today_str(), id],
         )?;
+        let _ = crate::cloud::sync::enqueue(c, "cash_transactions", c.last_insert_rowid(), &crate::cloud::sync::new_request_id());
     }
     c.execute("UPDATE rab_plans SET status='REALIZED', realized_at=?1 WHERE id=?2", params![now_str(), id])?;
     Done::ok(json!(null), "rab_plans", Some(id), format!("Merealisasikan RAB {title} senilai Rp{total}"))

@@ -85,6 +85,11 @@ const HOST_ONLY: &[&str] = &[
     "letters.delete",
     "shopping.remove",
     "shopping.clear_done",
+    // Konsisten dengan RLS Cloud (Kas/RAB hanya OWNER/ADVISOR) supaya Client
+    // tidak menulis data yang nanti gagal saat disinkronkan.
+    "cash.save",
+    "rab.save",
+    "shopping.to_rab",
 ];
 
 pub fn is_read(cmd: &str) -> bool {
@@ -204,7 +209,14 @@ fn write(c: &Connection, ctx: &Ctx, cmd: &str, a: &Value) -> AppResult<Done> {
         "asset.save" => assets::save(c, a),
         "asset.adjust" => assets::adjust(c, a),
         "asset.delete" => assets::delete(c, a),
-        "calendar.save" => calendar::save(c, a),
+        "calendar.save" => {
+            // Hari libur menentukan hitungan absen & sanksi SELURUH relawan:
+            // hanya boleh diatur di perangkat Akun Pusat (bypass duty.holiday ditutup).
+            if ctx.remote && a["kind"].as_str() == Some("HOLIDAY") {
+                return biz("Hari libur hanya bisa diatur di perangkat Akun Pusat");
+            }
+            calendar::save(c, a)
+        }
         "calendar.toggle" => calendar::toggle(c, a),
         "calendar.delete" => calendar::delete(c, a),
         "notify.sync" => notify::sync(c),

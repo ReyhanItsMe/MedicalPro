@@ -65,6 +65,7 @@ pub fn save(c: &Connection, a: &Value) -> AppResult<Done> {
 pub fn delete(c: &Connection, a: &Value) -> AppResult<Done> {
     let id = a.need_int("id", "Kontak")?;
     let row = need_row(c, "SELECT name FROM emergency_contacts WHERE id = ?1", [id], "Kontak")?;
+    let _ = crate::cloud::sync::enqueue_delete(c, "emergency_contacts", id, &crate::cloud::sync::new_request_id());
     c.execute("DELETE FROM emergency_contacts WHERE id = ?1", [id])?;
     Done::ok(
         json!(null),
