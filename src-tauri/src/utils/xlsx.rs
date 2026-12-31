@@ -170,7 +170,7 @@ mod uji {
         let b = build(&[s1]);
         assert!(b.starts_with(b"PK"), "harus zip");
         let mut ar = zip::ZipArchive::new(Cursor::new(b)).unwrap();
-        let baca = |nama: &str| -> String {
+        let mut baca = |nama: &str| -> String {
             use std::io::Read;
             let mut buf = Vec::new();
             ar.by_name(nama).unwrap().read_to_end(&mut buf).unwrap();
