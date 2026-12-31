@@ -32,7 +32,7 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
             className="absolute inset-0"
             particleCount={70}
             speed={0.3}
-            particleColors={['#ffffff', '#ffd7d7']}
+            particleColors={['rgb(255 255 255)', 'rgb(255 215 215)']}
             opacity={0.5}
             alphaParticles
             shape="circle"
@@ -54,8 +54,8 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
           </h1>
           <ShinyText
             text="Data tetap lokal · Sinkron tanpa kuota"
-            color="#ffffff"
-            shineColor="#ffd7d7"
+            color="white"
+            shineColor="rgb(255 215 215)"
             speed={4}
             className="text-sm font-semibold"
           />

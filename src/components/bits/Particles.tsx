@@ -354,7 +354,7 @@ const Particles = ({
   particleCount = 200,
   particleSpread = 10,
   speed = 0.1,
-  particleColors = ['#ffffff'],
+  particleColors = ['rgb(255 255 255)'],
   moveParticlesOnHover = true,
   particleHoverFactor = 1,
   alphaParticles = false,
@@ -392,7 +392,7 @@ const Particles = ({
     count: clamp(Math.round(particleCount), 1, MAX_COUNT),
     spread: Math.max(0.1, particleSpread),
     speed,
-    colors: palette.length ? palette : ['#ffffff'],
+    colors: palette.length ? palette : ['rgb(255 255 255)'],
     mouse: moveParticlesOnHover,
     hoverFactor: Math.max(0, particleHoverFactor),
     soft: alphaParticles,
@@ -485,7 +485,7 @@ const Particles = ({
       let rgb = [1, 1, 1];
       if (probe) {
         probe.clearRect(0, 0, 1, 1);
-        probe.fillStyle = '#ffffff';
+        probe.fillStyle = 'rgb(255 255 255)';
         probe.fillStyle = value;
         probe.fillRect(0, 0, 1, 1);
         const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;

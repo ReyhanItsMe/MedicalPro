@@ -324,7 +324,7 @@ export function OnboardingPage() {
               <h2 className="text-h1">
                 Selamat datang di{' '}
                 {animations ? (
-                  <GradientText colors={['#c62828', '#ef5350', '#026fac']} animationSpeed={9}>
+                  <GradientText colors={['rgb(198 40 40)', 'rgb(239 83 80)', 'rgb(2 111 172)']} animationSpeed={9}>
                     MedicalPro
                   </GradientText>
                 ) : (
