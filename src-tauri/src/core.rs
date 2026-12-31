@@ -10,6 +10,9 @@ use std::{
 
 use rusqlite::{params, Connection, OptionalExtension};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+
+// SinkExt (ws.send) & StreamExt (ws.next) untuk Realtime — pola sama dengan client.rs.
+use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::{sync::broadcast, task::JoinHandle};

@@ -409,7 +409,7 @@ impl Cloud {
         headers: &[(&str, &str)],
         timeout: Duration,
     ) -> AppResult<Value> {
-        match self.send_once(method, path, body, token, headers, timeout).await {
+        match self.send_once(method.clone(), path, body, token, headers, timeout).await {
             Err(AppError::Unauthorized(_)) if token.is_some() && !path.contains("/auth/v1/") => {
                 self.force_refresh().await?;
                 self.send_once(method, path, body, token, headers, timeout).await
