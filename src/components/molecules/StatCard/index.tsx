@@ -38,13 +38,13 @@ export const StatCard = ({ label, value, note, icon, tone = 'neutral', onClick, 
   const body = (
     <>
       {/* Ikon dalam kotak pastel membulat + label di sebelahnya (baris atas kartu) */}
-      <div className="mb-3 flex items-center gap-3">
-        <span className={cx('grid size-12 shrink-0 place-items-center rounded-2xl', TONE[tone])}>
-          <Icon as={icon} size={22} />
+      <div className="mb-3 flex items-center gap-2.5">
+        <span className={cx('grid size-10 shrink-0 place-items-center rounded-xl', TONE[tone])}>
+          <Icon as={icon} size={20} />
         </span>
-        <p className="min-w-0 text-body font-semibold text-text-secondary">{label}</p>
+        <p className="min-w-0 text-caption font-semibold text-text-secondary">{label}</p>
       </div>
-      <p className="tnum text-display leading-8 break-words">{value}</p>
+      <p className="tnum break-words text-[24px] leading-7 font-bold">{value}</p>
       {note && <p className="tnum mt-1 text-caption font-normal text-text-secondary">{note}</p>}
       {onClick && actionLabel && (
         <span className="mt-2 flex items-center gap-1 text-caption font-bold text-pmi-600">
