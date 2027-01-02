@@ -16,6 +16,8 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { Icon } from '@/components/atoms/Icon'
 import { BannerDecor } from '@/components/atoms/BannerDecor'
 import { CardDecor } from '@/components/atoms/CardDecor'
+import { CardTexture } from '@/components/atoms/CardTexture'
+import { SoftBlob } from '@/components/atoms/SoftBlob'
 import { Button } from '@/components/atoms/Button'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
@@ -125,6 +127,9 @@ export function DashboardPage() {
     <div className="grid gap-5">
       {/* Banner utama: gradien merah tua→terang + ilustrasi medis transparan di kanan */}
       <div className="mp-gradient-red mp-rise relative overflow-hidden rounded-[34px] shadow-pmi-soft ring-1 ring-inset ring-white/25">
+        <CardTexture i={1} opacity="opacity-25 mix-blend-soft-light" />
+        <SoftBlob tint="bg-gradient-to-br from-white/35 via-white/10 to-transparent" className="absolute -top-14 -right-10 size-56" />
+        <div aria-hidden className="absolute -bottom-8 -left-10 size-28 rounded-full border-[10px] border-white/15" />
         <BannerDecor className="absolute inset-y-0 right-0 w-3/5 text-white sm:w-1/2" />
         {anim && (
           <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-2/3">
@@ -274,7 +279,8 @@ export function DashboardPage() {
 
       {/* Periode & ekspor laporan */}
       <section className="mp-glass relative overflow-hidden rounded-2xl p-4 sm:p-5">
-        {/* Hiasan: dokumen bergradasi kanan-atas + bola lembut merah muda kiri-bawah */}
+        {/* Hiasan: texture + dokumen bergradasi kanan-atas + bola lembut merah muda kiri-bawah */}
+        <CardTexture i={0} opacity="opacity-[0.10]" />
         <div aria-hidden className="absolute -bottom-14 -left-14 size-40 rounded-full bg-pmi-100 opacity-70 blur-2xl" />
         <CardDecor variant={4} className="absolute -top-5 -right-7 h-32 w-32 text-pmi-600" />
         <div className="relative mb-3 flex items-center gap-2">
@@ -308,9 +314,12 @@ export function DashboardPage() {
 
       {/* Tren kunjungan dengan grafik area ringan dan pilihan rentang */}
       <section className="mp-glass relative overflow-hidden rounded-2xl p-4 sm:p-5">
+        <CardTexture i={1} opacity="opacity-[0.10]" />
+        <SoftBlob className="absolute -bottom-14 -left-12 size-48" />
+        <CardDecor variant={5} className="absolute -top-5 -right-8 h-28 w-28 opacity-60 text-pmi-600" />
         <div className="relative mb-3 flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-2.5">
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-pmi-50 text-pmi-700">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl mp-gradient-red text-white shadow-pmi-soft">
               <Activity size={18} aria-hidden />
             </span>
             <div className="min-w-0">
@@ -387,13 +396,14 @@ export function DashboardPage() {
       {/* Daftar ringkasan berperingkat */}
       {stats && (
         <section className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-          <RankCard title="Keluhan Terbanyak" rows={topComplaints.map((c) => [c.name, `${c.count}×`])} icon={ClipboardList} />
-          <RankCard title="Kelas Terbanyak" rows={topClasses.map((c) => [c.name, `${c.count}×`])} icon={Package} />
-          <RankCard title="Obat / Alat Sering Dipakai" rows={topItems.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} icon={HeartPulse} />
+          <RankCard title="Keluhan Terbanyak" rows={topComplaints.map((c) => [c.name, `${c.count}×`])} icon={ClipboardList} i={0} />
+          <RankCard title="Kelas Terbanyak" rows={topClasses.map((c) => [c.name, `${c.count}×`])} icon={Package} i={1} />
+          <RankCard title="Obat / Alat Sering Dipakai" rows={topItems.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} icon={HeartPulse} i={2} />
           <RankCard
             title="Rekap Presensi Jaga"
             rows={byStatus.map((d) => [lookup(ATTENDANCE, d.status)[0], `${d.count}×`])}
             icon={ShieldAlert}
+            i={3}
           />
         </section>
       )}
@@ -402,11 +412,14 @@ export function DashboardPage() {
   )
 }
 
-function RankCard({ title, rows, icon }: { title: string; rows: [string, string][]; icon: typeof ClipboardList }) {
+function RankCard({ title, rows, icon, i = 0 }: { title: string; rows: [string, string][]; icon: typeof ClipboardList; i?: number }) {
   return (
     <section className="mp-glass relative overflow-hidden rounded-2xl p-4">
-      <div className="mb-3 flex items-center gap-2.5">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-pmi-50 text-pmi-700">
+      <CardTexture i={i % 3} opacity="opacity-[0.09]" />
+      <SoftBlob className="absolute -top-12 -right-10 size-32" />
+      <CardDecor variant={5 + (i % 2)} className="absolute -right-4 -bottom-6 h-20 w-20 opacity-60 text-pmi-600" />
+      <div className="relative mb-3 flex items-center gap-2.5">
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl mp-gradient-red text-white shadow-pmi-soft">
           <Icon as={icon} size={18} />
         </span>
         <h3 className="text-h3">{title}</h3>

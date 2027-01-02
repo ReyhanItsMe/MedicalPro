@@ -2,18 +2,20 @@ import type { LucideIcon } from 'lucide-react'
 import { ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { TONE } from '@/components/atoms/Badge'
+import { SoftBlob } from '@/components/atoms/SoftBlob'
 import { CardDecor } from '@/components/atoms/CardDecor'
+import { CardTexture } from '@/components/atoms/CardTexture'
 import { Icon } from '@/components/atoms/Icon'
 import { cx, type Tone } from '@/lib/format'
 
 /** Aksen dekor per kategori (Modern Floating Soft UI): bentuk abstrak + warna pastel. */
-const DECOR: Record<Tone, { variant: number; tint: string }> = {
-  pmi: { variant: 0, tint: 'text-pmi-600' },
-  success: { variant: 1, tint: 'text-success' },
-  warning: { variant: 3, tint: 'text-warning' },
-  danger: { variant: 3, tint: 'text-danger' },
-  info: { variant: 2, tint: 'text-info' },
-  neutral: { variant: 0, tint: 'text-text-secondary' },
+const DECOR: Record<Tone, { variant: number; tint: string; texture: number; blob: string }> = {
+  pmi: { variant: 0, tint: 'text-pmi-600', texture: 0, blob: 'bg-gradient-to-br from-pmi-100 via-pmi-50 to-transparent' },
+  success: { variant: 1, tint: 'text-success', texture: 1, blob: 'bg-gradient-to-br from-success-soft via-bg-subtle to-transparent' },
+  warning: { variant: 3, tint: 'text-warning', texture: 2, blob: 'bg-gradient-to-br from-warning-soft via-bg-subtle to-transparent' },
+  danger: { variant: 3, tint: 'text-danger', texture: 2, blob: 'bg-gradient-to-br from-danger-soft via-bg-subtle to-transparent' },
+  info: { variant: 2, tint: 'text-info', texture: 0, blob: 'bg-gradient-to-br from-info-soft via-bg-subtle to-transparent' },
+  neutral: { variant: 6, tint: 'text-text-secondary', texture: 1, blob: 'bg-gradient-to-br from-bg-soft via-bg-subtle to-transparent' },
 }
 
 interface Props {
@@ -58,6 +60,9 @@ export const StatCard = ({ label, value, note, icon, tone = 'neutral', onClick, 
 
   const isi = (
     <>
+      {/* Texture dasar (auto-crop object-cover) + bola gradasi + shape di atasnya */}
+      <CardTexture i={decor.texture} opacity="opacity-[0.08]" />
+      <SoftBlob tint={decor.blob} className="absolute -top-10 -right-8 size-32" />
       <CardDecor variant={decor.variant} className={cx('absolute -right-5 -bottom-7 h-24 w-24 opacity-75', decor.tint)} />
       <div className="relative">{body}</div>
     </>

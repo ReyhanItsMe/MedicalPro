@@ -1,6 +1,9 @@
 import { ClipboardCheck, Save } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/atoms/Button'
+import { CardDecor } from '@/components/atoms/CardDecor'
+import { CardTexture } from '@/components/atoms/CardTexture'
+import { SoftBlob } from '@/components/atoms/SoftBlob'
 import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
 import { cx } from '@/lib/format'
 import { errorMessage } from '@/lib/error'
@@ -63,10 +66,15 @@ export function ChecklistCard() {
   }
 
   return (
-    <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ClipboardCheck size={22} className="text-pmi-600" />
+    <section className="mp-glass relative grid gap-4 overflow-hidden rounded-2xl p-5">
+      <CardTexture i={2} opacity="opacity-[0.09]" />
+      <SoftBlob className="absolute -top-14 -right-12 size-44" />
+      <CardDecor variant={6} className="absolute -bottom-7 -left-6 h-28 w-28 rotate-180 opacity-60 text-pmi-600" />
+      <div className="relative flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl mp-gradient-red text-white shadow-pmi-soft">
+            <ClipboardCheck size={20} aria-hidden />
+          </span>
           <div>
             <h2 className="text-h2">Ceklis Kesiapan Harian</h2>
             <p className="text-caption text-text-secondary">
@@ -78,12 +86,12 @@ export function ChecklistCard() {
             </p>
           </div>
         </div>
-        <span className="tnum rounded-full bg-bg-subtle px-3 py-1 text-caption font-bold text-text-secondary">
+        <span className="tnum rounded-full mp-gradient-red px-3 py-1 text-caption font-bold text-white shadow-pmi-soft">
           {terisi}/{ITEMS.length} siap
         </span>
       </div>
 
-      <div className="grid gap-1.5 sm:grid-cols-2">
+      <div className="relative grid gap-1.5 sm:grid-cols-2">
         {ITEMS.map(([k, label]) => (
           <button
             key={k}
@@ -107,7 +115,7 @@ export function ChecklistCard() {
         ))}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+      <div className="relative grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <CustomInput label="Petugas Pagi" placeholder="Nama pemeriksa" value={checkedBy} onChange={setCheckedBy} />
         <CustomTextarea label="Catatan (opsional)" value={notes} onChange={setNotes} rows={1} placeholder="Misal: termometer rusak" />
         <Button variant="primary" icon={Save} loading={busy} onClick={() => void simpan()}>
