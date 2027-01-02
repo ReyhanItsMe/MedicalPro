@@ -60,8 +60,10 @@ export const StatCard = ({ label, value, note, icon, tone = 'neutral', onClick, 
 
   const isi = (
     <>
-      {/* Texture dasar (auto-crop object-cover) + bola gradasi + shape di atasnya */}
-      <CardTexture i={decor.texture} opacity="opacity-[0.08]" />
+      {/* Background texture putih (bg-paper, auto-crop object-cover) sebagai
+          dasar kartu — terlihat jelas namun tetap lembut; di atasnya bola
+          gradasi & shape pojok per kategori. */}
+      <CardTexture i={2} opacity="opacity-[0.55]" />
       <SoftBlob tint={decor.blob} className="absolute -top-10 -right-8 size-32" />
       <CardDecor variant={decor.variant} className={cx('absolute -right-5 -bottom-7 h-24 w-24 opacity-75', decor.tint)} />
       <div className="relative">{body}</div>
