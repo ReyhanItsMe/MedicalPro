@@ -412,12 +412,21 @@ export function DashboardPage() {
   )
 }
 
+/** Gradasi bola per kartu agar keempat kartu punya aksen warna berbeda. */
+const RANK_BLOBS = [
+  'bg-gradient-to-br from-pmi-100 via-pmi-50 to-transparent',
+  'bg-gradient-to-br from-info-soft via-bg-subtle to-transparent',
+  'bg-gradient-to-br from-success-soft via-bg-subtle to-transparent',
+  'bg-gradient-to-br from-warning-soft via-bg-subtle to-transparent',
+]
+
 function RankCard({ title, rows, icon, i = 0 }: { title: string; rows: [string, string][]; icon: typeof ClipboardList; i?: number }) {
   return (
     <section className="mp-glass relative overflow-hidden rounded-2xl p-4">
-      <CardTexture i={i % 3} opacity="opacity-[0.09]" />
-      <SoftBlob className="absolute -top-12 -right-10 size-32" />
-      <CardDecor variant={5 + (i % 2)} className="absolute -right-4 -bottom-6 h-20 w-20 opacity-60 text-pmi-600" />
+      {/* Texture foto lebih terlihat + bola gradasi per kartu + shape gelombang */}
+      <CardTexture i={i % 3} opacity="opacity-[0.22]" />
+      <SoftBlob tint={RANK_BLOBS[i % 4]} className="absolute -top-14 -right-10 size-40" />
+      <CardDecor variant={1} className="absolute -right-4 -bottom-7 h-24 w-24 opacity-70 text-pmi-600" />
       <div className="relative mb-3 flex items-center gap-2.5">
         <span className="grid size-9 shrink-0 place-items-center rounded-xl mp-gradient-red text-white shadow-pmi-soft">
           <Icon as={icon} size={18} />
