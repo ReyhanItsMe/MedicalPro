@@ -160,6 +160,15 @@
   background-color: var(--color-pmi-100);
 }
 
+/* Halaman utama (scroller dokumen) TANPA scrollbar — gulir tetap berfungsi.
+   Scrollbar hanya menjadi penanda di komponen dalam: tabel, daftar, modal, dll. */
+html {
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  display: none;
+}
+
 /* Scanner native Android (windowed) menggambar kamera DI BELAKANG WebView.
    `#root` WAJIB disembunyikan (bukan di-unmount) agar yang terlihat lewat lubang
    bidik benar-benar feed kamera, bukan halaman di belakangnya. `visibility`

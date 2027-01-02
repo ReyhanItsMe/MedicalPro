@@ -37,7 +37,7 @@ export function KioskScreen() {
   const jam = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
 
   return (
-    <div className="fixed inset-0 z-50 grid grid-rows-[auto_1fr] gap-4 overflow-auto bg-bg-canvas p-4 lg:p-8">
+    <div className="no-scrollbar fixed inset-0 z-50 grid grid-rows-[auto_1fr] gap-4 overflow-auto bg-bg-canvas p-4 lg:p-8">
       <header className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate text-h1 font-bold text-text-primary">{school}</h1>
