@@ -6,7 +6,7 @@ export const SITE_URL = 'https://medicalpro.prixmastudio.web.id'
 export const SUPPORT_WA = '6283177694170'
 
 /** Versi aplikasi (sinkron dengan tauri.conf.json & package.json). */
-export const APP_VERSION = '1.20.4'
+export const APP_VERSION = '1.20.5'
 
 /** Repo & profil GitHub resmi proyek ini (dipakai di Tentang Aplikasi). */
 export const GITHUB_REPO = 'https://github.com/ReyhanItsMe/MedicalPro'

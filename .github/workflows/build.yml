@@ -166,6 +166,11 @@ jobs:
       - name: Patch Gradle release signing
         run: node scripts/patch-android-signing.mjs
 
+      # Status bar (jam/baterai) & navigation bar (back/home/recent) putih dengan
+      # ikon gelap — menyatu dengan tema terang aplikasi.
+      - name: Patch Android system bars (light theme)
+        run: node scripts/patch-android-theme.mjs
+
       - name: Configure release signing from GitHub Secrets
         if: env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != ''
         run: |

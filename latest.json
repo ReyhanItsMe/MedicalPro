@@ -1,6 +1,6 @@
 {
-  "version": "1.20.4",
+  "version": "1.20.5",
   "download_url": "https://github.com/ReyhanItsMe/MedicalPro/releases/latest",
-  "changelog": "Fitur baru: tombol Edit Siswa di profil & kartu siswa (HP). Awal masuk Cloud kini MENIRU isi Server Pusat (cloud -> perangkat), bukan mengirim data perangkat ke cloud. Penghapusan data kini menyebar ke semua perangkat (sinkron dua arah utuh). Perbaikan kecil sinkronisasi & kebersihan index.",
-  "published_at": "2026-12-31"
+  "changelog": "Tampilan baru Modern Floating Soft UI di semua halaman: kartu kaca bertekstur, dock navigasi mengambang, banner gradien, dekorasi kartu bergradasi. Status bar & navigasi sistem Android kini putih dengan ikon gelap. Scrollbar seragam & perbaikan tampilan kontak darurat.",
+  "published_at": "2027-01-02"
 }
