@@ -1,6 +1,7 @@
 import { Bell, CalendarDays, DatabaseBackup, QrCode } from 'lucide-react'
 import { Avatar } from '@/components/atoms/Avatar'
 import { Button } from '@/components/atoms/Button'
+import { HeaderWave } from '@/components/atoms/HeaderWave'
 import { Icon } from '@/components/atoms/Icon'
 import { ConnectionPill, useConnection } from '@/components/molecules/ConnectionPill'
 import { cx, daysUntil } from '@/lib/format'
@@ -39,9 +40,9 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
   const backupDue =
     status?.mode === 'host' && (!last || -daysUntil(last) >= interval)
 
-  return (
-    <header className="sticky top-0 z-30 pt-safe">
-      <div className="mp-glass-bar flex h-14 items-center justify-between gap-3 border-x-0 border-t-0 px-4 lg:h-[60px] lg:px-6 lg:rounded-b-xl">
+  // Konten header dipakai dua layout: mobile (gelombang merah di puncak, judul
+  // langsung di latar lembut) dan desktop (bar kaca membulat ke bawah).
+  const judul = (
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="truncate text-h2 lg:text-h1">{title}</h1>
@@ -53,7 +54,8 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
           </div>
           <p className="hidden truncate text-caption font-normal text-text-secondary lg:block">{sub}</p>
         </div>
-
+  )
+  const aksi = (
         <div className="flex shrink-0 items-center gap-2">
           {backupDue && (
             <button
@@ -133,6 +135,21 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
             </button>
           </div>
         </div>
+  )
+  return (
+    <header className="sticky top-0 z-30 pt-safe">
+      {/* Mobile: gelombang merah di puncak layar, judul langsung di latar lembut */}
+      <div className="relative bg-bg-canvas/70 pb-2 backdrop-blur-md lg:hidden">
+        <HeaderWave />
+        <div className="flex items-center justify-between gap-3 px-4 pt-1">
+          {judul}
+          {aksi}
+        </div>
+      </div>
+      {/* Desktop: bar kaca membulat ke bawah */}
+      <div className="mp-glass-bar hidden h-[60px] items-center justify-between gap-3 px-6 lg:flex">
+        {judul}
+        {aksi}
       </div>
     </header>
   )

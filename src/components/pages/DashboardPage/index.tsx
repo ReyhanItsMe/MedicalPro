@@ -1,6 +1,7 @@
 import {
   Activity,
   AlertTriangle,
+  CalendarDays,
   DatabaseBackup,
   FileSpreadsheet,
   FileText,
@@ -12,6 +13,7 @@ import {
 import { useMemo, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Badge } from '@/components/atoms/Badge'
+import { Icon } from '@/components/atoms/Icon'
 import { CardDecor } from '@/components/atoms/CardDecor'
 import { BannerDecor } from '@/components/atoms/BannerDecor'
 import { Button } from '@/components/atoms/Button'
@@ -138,13 +140,17 @@ export function DashboardPage() {
             />
           </div>
         )}
-        <div className="absolute inset-0 flex items-center justify-between px-4">
-          <div>
+        <div className="relative flex items-center gap-3 px-4 py-5">
+          <span className="h-11 w-1.5 shrink-0 rounded-full bg-white/85" aria-hidden />
+          <div className="min-w-0 flex-1">
             <p className="text-h2 leading-tight text-white drop-shadow-xs">Ringkasan UKS</p>
-            <p className="text-caption font-normal text-white/85">{date(today())}</p>
+            <p className="flex items-center gap-1.5 text-caption font-normal text-white/85">
+              <Icon as={CalendarDays} size={12} />
+              {date(today())}
+            </p>
           </div>
-          <span className="grid size-11 shrink-0 place-items-center rounded-full bg-white/15 ring-1 ring-white/30 sm:grid">
-            <HeartPulse className="text-white/90" size={24} aria-hidden />
+          <span className="grid size-12 shrink-0 place-items-center rounded-full bg-white/15 ring-1 ring-white/30">
+            <HeartPulse className="text-white/90" size={26} aria-hidden />
           </span>
         </div>
       </div>
@@ -268,12 +274,13 @@ export function DashboardPage() {
       )}
 
       {/* Filter & Export toolbar */}
-      <div className="mp-glass flex flex-wrap items-end justify-between gap-3 rounded-xl p-4">
-        <div className="flex flex-wrap items-end gap-3">
+      <div className="mp-glass relative overflow-hidden rounded-xl p-4">
+        <CardDecor variant={3} className="absolute -top-6 -bottom-6 -right-8 h-32 w-32 text-pmi-600/10" />
+        <div className="relative flex flex-wrap items-end gap-3">
           <CustomDatePicker label="Dari Tanggal" value={from} onChange={setFrom} max={to ?? undefined} />
           <CustomDatePicker label="Sampai Tanggal" value={to} onChange={setTo} min={from ?? undefined} />
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="relative flex flex-wrap gap-2">
           <Button
             size="sm"
             variant="soft"
@@ -303,7 +310,7 @@ export function DashboardPage() {
 
       {/* Visit Chart */}
       <section className="mp-glass relative overflow-hidden rounded-xl p-4 lg:p-5">
-        <CardDecor variant={1} className="absolute -top-6 -right-8 h-28 w-28 rotate-12 text-pmi-600/10" />
+        <CardDecor variant={1} className="absolute -top-6 -right-8 h-28 w-28 rotate-12 text-pmi-600/12" />
         <div className="relative mb-4 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-h2">Tren Kunjungan Pasien</h2>
@@ -383,7 +390,7 @@ export function DashboardPage() {
 function RankCard({ title, rows, decor = 0 }: { title: string; rows: [string, string][]; decor?: number }) {
   return (
     <div className="mp-glass relative overflow-hidden rounded-xl p-4">
-      <CardDecor variant={decor} className="absolute -right-3 -bottom-4 h-20 w-20 text-pmi-600/10" />
+      <CardDecor variant={decor} className="absolute -right-3 -bottom-4 h-20 w-20 text-pmi-600/12" />
       <h3 className="relative mb-3 text-h3">{title}</h3>
       {rows.length ? (
         <ul className="grid gap-2">

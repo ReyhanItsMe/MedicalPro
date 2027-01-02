@@ -8,12 +8,12 @@ import { cx, type Tone } from '@/lib/format'
 
 /** Aksen dekor per kategori (Modern Floating Soft UI): bentuk abstrak + warna pastel. */
 const DECOR: Record<Tone, { variant: number; tint: string }> = {
-  pmi: { variant: 0, tint: 'text-pmi-600/10' },
-  success: { variant: 1, tint: 'text-success/10' },
-  warning: { variant: 3, tint: 'text-warning/10' },
-  danger: { variant: 3, tint: 'text-danger/10' },
-  info: { variant: 2, tint: 'text-info/10' },
-  neutral: { variant: 0, tint: 'text-text-secondary/10' },
+  pmi: { variant: 0, tint: 'text-pmi-600/12' },
+  success: { variant: 1, tint: 'text-success/12' },
+  warning: { variant: 3, tint: 'text-warning/12' },
+  danger: { variant: 3, tint: 'text-danger/12' },
+  info: { variant: 2, tint: 'text-info/12' },
+  neutral: { variant: 0, tint: 'text-text-secondary/12' },
 }
 
 interface Props {
@@ -37,18 +37,19 @@ export const StatCard = ({ label, value, note, icon, tone = 'neutral', onClick, 
   const decor = DECOR[tone]
   const body = (
     <>
-      <div className="mb-2 flex items-start justify-between gap-2">
-        <p className="text-caption text-text-secondary">{label}</p>
-        <span className={cx('grid size-9 shrink-0 place-items-center rounded-lg', TONE[tone])}>
-          <Icon as={icon} size={18} />
+      {/* Ikon dalam kotak pastel membulat + label di sebelahnya (baris atas kartu) */}
+      <div className="mb-3 flex items-center gap-3">
+        <span className={cx('grid size-12 shrink-0 place-items-center rounded-2xl', TONE[tone])}>
+          <Icon as={icon} size={22} />
         </span>
+        <p className="min-w-0 text-body font-semibold text-text-secondary">{label}</p>
       </div>
-      <p className="tnum text-h1 break-words lg:text-display">{value}</p>
+      <p className="tnum text-display leading-8 break-words">{value}</p>
       {note && <p className="tnum mt-1 text-caption font-normal text-text-secondary">{note}</p>}
       {onClick && actionLabel && (
-        <span className="mt-2 flex items-center gap-1 text-caption font-semibold text-pmi-700">
+        <span className="mt-2 flex items-center gap-1 text-caption font-bold text-pmi-600">
           {actionLabel}
-          <Icon as={ChevronRight} size={13} />
+          <Icon as={ChevronRight} size={14} />
         </span>
       )}
     </>
@@ -58,7 +59,7 @@ export const StatCard = ({ label, value, note, icon, tone = 'neutral', onClick, 
 
   const isi = (
     <>
-      <CardDecor variant={decor.variant} className={cx('absolute -right-3 -bottom-4 h-24 w-24', decor.tint)} />
+      <CardDecor variant={decor.variant} className={cx('absolute -right-3 -bottom-5 h-28 w-28', decor.tint)} />
       <div className="relative">{body}</div>
     </>
   )
