@@ -1,7 +1,8 @@
 import {
-  Activity,
   AlertTriangle,
+  Activity,
   CalendarDays,
+  ClipboardList,
   DatabaseBackup,
   FileSpreadsheet,
   FileText,
@@ -12,9 +13,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Badge } from '@/components/atoms/Badge'
 import { Icon } from '@/components/atoms/Icon'
-import { CardDecor } from '@/components/atoms/CardDecor'
 import { BannerDecor } from '@/components/atoms/BannerDecor'
 import { Button } from '@/components/atoms/Button'
 import { SkeletonList } from '@/components/atoms/Skeleton'
@@ -124,7 +123,7 @@ export function DashboardPage() {
   return (
     <div className="grid gap-5">
       {/* Banner utama: gradien merah tua→terang + ilustrasi medis transparan di kanan */}
-      <div className="mp-gradient-red mp-rise relative overflow-hidden rounded-xl shadow-pmi-soft">
+      <div className="mp-gradient-red mp-rise relative overflow-hidden rounded-2xl shadow-pmi-soft">
         <BannerDecor className="absolute inset-y-0 right-0 w-3/5 text-white sm:w-1/2" />
         {anim && (
           <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-2/3">
@@ -140,18 +139,17 @@ export function DashboardPage() {
             />
           </div>
         )}
-        <div className="relative flex items-center gap-3 px-4 py-5">
-          <span className="h-11 w-1.5 shrink-0 rounded-full bg-white/85" aria-hidden />
+        <div className="relative flex items-center gap-3 px-4 py-4 sm:px-5 sm:py-5">
+          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-white/15 ring-1 ring-white/25">
+            <HeartPulse className="text-white" size={23} aria-hidden />
+          </span>
           <div className="min-w-0 flex-1">
-            <p className="text-h2 leading-tight text-white drop-shadow-xs">Ringkasan UKS</p>
-            <p className="flex items-center gap-1.5 text-caption font-normal text-white/85">
-              <Icon as={CalendarDays} size={12} />
+            <p className="text-h2 leading-tight font-bold text-white">Ringkasan UKS</p>
+            <p className="mt-0.5 flex items-center gap-1.5 text-caption font-medium text-white/85">
+              <Icon as={CalendarDays} size={13} />
               {date(today())}
             </p>
           </div>
-          <span className="grid size-12 shrink-0 place-items-center rounded-full bg-white/15 ring-1 ring-white/30">
-            <HeartPulse className="text-white/90" size={26} aria-hidden />
-          </span>
         </div>
       </div>
 
@@ -273,30 +271,26 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* Filter & Export toolbar */}
-      <div className="mp-glass relative overflow-hidden rounded-xl p-4">
-        <CardDecor variant={3} className="absolute -top-6 -bottom-6 -right-8 h-32 w-32 text-pmi-600" />
-        <div className="relative flex flex-wrap items-end gap-3">
+      {/* Periode & ekspor laporan */}
+      <section className="mp-glass relative overflow-hidden rounded-2xl p-4 sm:p-5">
+        <div className="mb-3 flex items-center gap-2">
+          <span className="grid size-9 place-items-center rounded-xl bg-pmi-50 text-pmi-700">
+            <FileSpreadsheet size={18} aria-hidden />
+          </span>
+          <div>
+            <h2 className="text-h3">Periode & Ekspor</h2>
+            <p className="text-caption font-normal text-text-secondary">Pilih rentang data untuk laporan UKS</p>
+          </div>
+        </div>
+        <div className="relative mb-3 grid gap-2 sm:grid-cols-2 sm:gap-3">
           <CustomDatePicker label="Dari Tanggal" value={from} onChange={setFrom} max={to ?? undefined} />
           <CustomDatePicker label="Sampai Tanggal" value={to} onChange={setTo} min={from ?? undefined} />
         </div>
         <div className="relative flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="soft"
-            icon={FileSpreadsheet}
-            loading={exporting === 'xlsx'}
-            onClick={() => void doExport('xlsx')}
-          >
+          <Button size="sm" variant="soft" icon={FileSpreadsheet} loading={exporting === 'xlsx'} onClick={() => void doExport('xlsx')}>
             Excel (.xlsx)
           </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            icon={FileText}
-            loading={exporting === 'pdf'}
-            onClick={() => void doExport('pdf')}
-          >
+          <Button size="sm" variant="primary" icon={FileText} loading={exporting === 'pdf'} onClick={() => void doExport('pdf')}>
             PDF Cetak
           </Button>
           <Button size="sm" variant="secondary" loading={exporting === 'csv'} onClick={() => void doExport('csv')}>
@@ -306,48 +300,64 @@ export function DashboardPage() {
             Berkas Data
           </Button>
         </div>
-      </div>
+      </section>
 
-      {/* Visit Chart */}
-      <section className="mp-glass relative overflow-hidden rounded-xl p-4 lg:p-5">
-        <CardDecor variant={1} className="absolute -top-6 -right-8 h-28 w-28 rotate-12 text-pmi-600" />
-        <div className="relative mb-4 flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-h2">Tren Kunjungan Pasien</h2>
-            <p className="text-caption font-normal text-text-secondary">
-              {stats ? `${date(stats.from)} – ${date(stats.to)}` : 'Memuat periode'}
-            </p>
+      {/* Tren kunjungan dengan grafik area ringan dan pilihan rentang */}
+      <section className="mp-glass relative overflow-hidden rounded-2xl p-4 sm:p-5">
+        <div className="relative mb-3 flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-pmi-50 text-pmi-700">
+              <Activity size={18} aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-h3">Tren Kunjungan Pasien</h2>
+              <p className="text-caption font-normal text-text-secondary">
+                {stats ? `${date(stats.from)} – ${date(stats.to)}` : 'Memuat periode'}
+              </p>
+            </div>
           </div>
-          <Badge tone="pmi">{visits.week} minggu ini</Badge>
+          <div className="flex shrink-0 items-center gap-1 rounded-full bg-pmi-50 px-2.5 py-1.5 text-[11px] font-semibold text-pmi-800">
+            {visits.week} minggu ini
+          </div>
         </div>
 
         {chartData.length > 0 ? (
-          <div className="h-64 w-full">
+          <div className="h-44 w-full sm:h-56">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 10, right: 8, left: -22, bottom: 0 }}>
                 <defs>
                   <linearGradient id="pmiArea" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--color-pmi-600)" stopOpacity={0.22} />
-                    <stop offset="95%" stopColor="var(--color-pmi-600)" stopOpacity={0.01} />
+                    <stop offset="0%" stopColor="var(--color-pmi-500)" stopOpacity={0.22} />
+                    <stop offset="100%" stopColor="var(--color-pmi-500)" stopOpacity={0.015} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-subtle)" vertical={false} />
+                <CartesianGrid strokeDasharray="3 4" stroke="var(--color-border-subtle)" vertical={false} />
                 <XAxis
                   dataKey="label"
-                  tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }}
+                  tick={{ fontSize: 10, fill: 'var(--color-text-secondary)' }}
                   tickLine={false}
                   axisLine={false}
-                  minTickGap={14}
+                  minTickGap={18}
+                  tickMargin={8}
                 />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: 'var(--color-text-secondary)' }} tickLine={false} axisLine={false} />
+                <YAxis
+                  allowDecimals={false}
+                  width={28}
+                  tick={{ fontSize: 10, fill: 'var(--color-text-secondary)' }}
+                  tickLine={false}
+                  axisLine={false}
+                  tickMargin={4}
+                />
                 <Tooltip
                   labelFormatter={(_v, payload) => (payload?.[0]?.payload as { full?: string })?.full ?? ''}
                   contentStyle={{
-                    borderRadius: 12,
+                    borderRadius: 14,
                     border: '1px solid var(--color-border-subtle)',
                     background: 'var(--color-bg-elevated)',
-                    fontSize: 13,
+                    boxShadow: 'var(--shadow-md)',
+                    fontSize: 12,
                   }}
+                  cursor={{ stroke: 'var(--color-pmi-600)', strokeDasharray: '3 3', strokeOpacity: 0.3 }}
                 />
                 <Area
                   type="monotone"
@@ -355,6 +365,7 @@ export function DashboardPage() {
                   name="Kunjungan"
                   stroke="var(--color-pmi-600)"
                   strokeWidth={2.5}
+                  activeDot={{ r: 4, strokeWidth: 2, stroke: '#fff', fill: 'var(--color-pmi-600)' }}
                   fill="url(#pmiArea)"
                 />
               </AreaChart>
@@ -369,41 +380,45 @@ export function DashboardPage() {
         )}
       </section>
 
-      {/* Breakdown lists */}
+      {/* Daftar ringkasan berperingkat */}
       {stats && (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <RankCard title="Keluhan Terbanyak" rows={topComplaints.map((c) => [c.name, `${c.count}×`])} decor={0} />
-          <RankCard title="Kelas Terbanyak" rows={topClasses.map((c) => [c.name, `${c.count}×`])} decor={2} />
-          <RankCard title="Obat / Alat Sering Dipakai" rows={topItems.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} decor={1} />
+        <section className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+          <RankCard title="Keluhan Terbanyak" rows={topComplaints.map((c) => [c.name, `${c.count}×`])} icon={ClipboardList} />
+          <RankCard title="Kelas Terbanyak" rows={topClasses.map((c) => [c.name, `${c.count}×`])} icon={Package} />
+          <RankCard title="Obat / Alat Sering Dipakai" rows={topItems.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} icon={HeartPulse} />
           <RankCard
             title="Rekap Presensi Jaga"
             rows={byStatus.map((d) => [lookup(ATTENDANCE, d.status)[0], `${d.count}×`])}
-            decor={3}
+            icon={ShieldAlert}
           />
-        </div>
+        </section>
       )}
       <ChecklistCard />
     </div>
   )
 }
 
-function RankCard({ title, rows, decor = 0 }: { title: string; rows: [string, string][]; decor?: number }) {
+function RankCard({ title, rows, icon }: { title: string; rows: [string, string][]; icon: typeof ClipboardList }) {
   return (
-    <div className="mp-glass relative overflow-hidden rounded-xl p-4">
-      <CardDecor variant={decor} className="absolute -right-3 -bottom-4 h-20 w-20 text-pmi-600" />
-      <h3 className="relative mb-3 text-h3">{title}</h3>
+    <section className="mp-glass relative overflow-hidden rounded-2xl p-4">
+      <div className="mb-3 flex items-center gap-2.5">
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-pmi-50 text-pmi-700">
+          <Icon as={icon} size={18} />
+        </span>
+        <h3 className="text-h3">{title}</h3>
+      </div>
       {rows.length ? (
-        <ul className="grid gap-2">
+        <ul className="relative grid gap-2">
           {rows.map(([label, val]) => (
-            <li key={label} className="flex items-center justify-between gap-2 text-body">
-              <span className="truncate text-text-secondary">{label}</span>
-              <span className="tnum shrink-0 font-semibold text-text-primary">{val}</span>
+            <li key={label} className="flex min-h-7 items-center justify-between gap-3 text-body">
+              <span className="min-w-0 truncate text-text-secondary">{label}</span>
+              <span className="tnum shrink-0 rounded-full bg-pmi-50 px-2.5 py-0.5 text-caption font-bold text-pmi-800">{val}</span>
             </li>
           ))}
         </ul>
       ) : (
         <p className="text-caption font-normal text-text-muted">Belum ada data pada periode ini.</p>
       )}
-    </div>
+    </section>
   )
 }

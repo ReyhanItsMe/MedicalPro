@@ -37,17 +37,16 @@ export const StatCard = ({ label, value, note, icon, tone = 'neutral', onClick, 
   const decor = DECOR[tone]
   const body = (
     <>
-      {/* Ikon dalam kotak pastel membulat + label di sebelahnya (baris atas kartu) */}
-      <div className="mb-3 flex items-center gap-2.5">
-        <span className={cx('grid size-10 shrink-0 place-items-center rounded-xl', TONE[tone])}>
-          <Icon as={icon} size={20} />
+      <div className="mb-2 flex items-center gap-2">
+        <span className={cx('grid size-9 shrink-0 place-items-center rounded-xl', TONE[tone])}>
+          <Icon as={icon} size={19} />
         </span>
-        <p className="min-w-0 text-caption font-semibold text-text-secondary">{label}</p>
+        <p className="min-w-0 text-caption font-bold text-text-primary">{label}</p>
       </div>
-      <p className="tnum break-words text-[24px] leading-7 font-bold">{value}</p>
-      {note && <p className="tnum mt-1 text-caption font-normal text-text-secondary">{note}</p>}
+      <p className="tnum break-words text-[22px] leading-7 font-bold text-text-primary">{value}</p>
+      {note && <p className="tnum mt-0.5 min-h-4 text-[11px] leading-4 text-text-secondary">{note}</p>}
       {onClick && actionLabel && (
-        <span className="mt-2 flex items-center gap-1 text-caption font-bold text-pmi-600">
+        <span className="mt-2 flex items-center gap-1 text-[11px] font-bold text-pmi-700">
           {actionLabel}
           <Icon as={ChevronRight} size={14} />
         </span>
@@ -55,11 +54,11 @@ export const StatCard = ({ label, value, note, icon, tone = 'neutral', onClick, 
     </>
   )
 
-  const base = 'mp-glass mp-hover-lift mp-sheen min-w-0 relative overflow-hidden rounded-xl p-4'
+  const base = 'mp-glass min-w-0 relative overflow-hidden rounded-2xl p-3 sm:p-4'
 
   const isi = (
     <>
-      <CardDecor variant={decor.variant} className={cx('absolute -right-3 -bottom-5 h-28 w-28', decor.tint)} />
+      <CardDecor variant={decor.variant} className={cx('absolute -right-5 -bottom-7 h-24 w-24 opacity-75', decor.tint)} />
       <div className="relative">{body}</div>
     </>
   )
