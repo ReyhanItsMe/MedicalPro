@@ -57,7 +57,7 @@ export function AdaptiveSidebar({ onQuickScan }: { onQuickScan: () => void }) {
   return (
     <aside
       aria-label="Navigasi utama"
-      className="sticky top-0 hidden h-dvh w-[248px] shrink-0 flex-col border-r border-border-subtle bg-bg-subtle lg:flex 2xl:w-[268px]"
+      className="mp-glass sticky top-3 my-3 ml-3 hidden h-[calc(100dvh-24px)] w-[240px] shrink-0 flex-col overflow-hidden rounded-xl lg:flex 2xl:w-[264px]"
     >
       <div className="flex h-[60px] items-center gap-3 border-b border-border-subtle px-4">
         <Logo className="size-9" />

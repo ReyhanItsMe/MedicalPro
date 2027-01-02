@@ -11,7 +11,7 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
   return (
     <div className="grid min-h-dvh bg-bg-canvas lg:grid-cols-[1.05fr_1fr]">
       {/* Brand Panel (Desktop) */}
-      <div className="relative hidden flex-col justify-between overflow-hidden bg-pmi-600 p-10 text-white lg:flex">
+      <div className="mp-gradient-red relative hidden flex-col justify-between overflow-hidden p-10 text-white shadow-pmi-soft lg:flex">
         <div
           aria-hidden
           className="pointer-events-none absolute -right-24 -bottom-24 size-96 rounded-full bg-white/10"

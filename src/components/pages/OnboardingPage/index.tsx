@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
+import { BannerDecor } from '@/components/atoms/BannerDecor'
 import { Button } from '@/components/atoms/Button'
 import { CustomCheckbox } from '@/components/atoms/CustomCheckbox'
 import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
@@ -315,11 +316,15 @@ export function OnboardingPage() {
       <Shake trigger={shake}>
         {step === 'choice' && (
           <div className="grid gap-4">
-            <img
-              src="/assets/banner-medis.webp"
-              alt="Banner medis MedicalPro"
-              className="mp-rise h-28 w-full rounded-lg border border-border-subtle object-cover"
-            />
+            <div className="mp-gradient-red mp-rise relative h-28 w-full overflow-hidden rounded-xl shadow-pmi-soft">
+              <BannerDecor className="absolute inset-y-0 right-0 w-3/5 text-white" />
+              <div className="absolute inset-0 flex items-center justify-between px-4">
+                <div>
+                  <p className="text-h2 leading-tight text-white">MedicalPro</p>
+                  <p className="text-caption font-normal text-white/85">Manajemen UKS Mandiri</p>
+                </div>
+              </div>
+            </div>
             <div>
               <h2 className="text-h1">
                 Selamat datang di{' '}

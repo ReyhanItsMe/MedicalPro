@@ -9,7 +9,8 @@ import { Icon } from '../Icon'
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'soft'
 const V: Record<Variant, string> = {
-  primary: 'bg-pmi-600 text-white shadow-pmi hover:bg-pmi-700',
+  // Modern Floating Soft UI: tombol utama gradien merah + bayangan merah lembut.
+  primary: 'mp-gradient-red text-white shadow-pmi-soft hover:opacity-95',
   secondary: 'border border-border-subtle bg-bg-elevated text-text-primary hover:border-border-strong hover:bg-bg-subtle',
   ghost: 'text-text-secondary hover:bg-bg-subtle hover:text-text-primary',
   danger: 'border border-border-subtle bg-bg-elevated text-danger hover:bg-danger-soft',
@@ -43,7 +44,7 @@ export function Button({ variant = 'secondary', size = 'md', icon, loading, sfx 
         onClick?.(e)
       }}
       className={cx(
-        'inline-flex shrink-0 items-center justify-center gap-2 rounded-md font-semibold whitespace-nowrap transition-colors disabled:opacity-55',
+        'inline-flex shrink-0 items-center justify-center gap-2 rounded-full font-semibold whitespace-nowrap transition-colors disabled:opacity-55',
         size === 'md' ? 'h-11' : 'h-11 lg:h-9',
         children ? (size === 'md' ? 'px-4' : 'px-3') : size === 'md' ? 'w-11' : 'w-11 lg:w-9',
         V[variant],

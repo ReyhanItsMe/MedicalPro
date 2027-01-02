@@ -21,6 +21,7 @@ import { spring } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
 import { cx } from '@/lib/format'
 import { go, openCalendar, openNetwork, useUi, type Page } from '@/stores/ui'
+import { usePrefs } from '@/stores/prefs'
 import { CustomModal } from '../CustomModal'
 
 /**
@@ -57,6 +58,8 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
   const [more, setMore] = useState(false)
   const wide = useWide()
   const play = useSfx()
+  // Toggle Animasi & Efek: indikator aktif berpindah halus bila menyala.
+  const anim = usePrefs((s) => s.animations)
 
   const pick = (p: Page, section?: string) => {
     play('tab_switch')
@@ -73,7 +76,7 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
         onClick={() => pick(item.id)}
         aria-current={active ? 'page' : undefined}
         className={cx(
-          'flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-caption transition-colors',
+          'relative flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 pt-1 text-caption transition-colors',
           item.vis === 'wide' && 'max-[359px]:hidden',
           item.vis === 'narrow' && 'min-[360px]:hidden',
           active ? 'font-bold text-pmi-600' : 'text-text-secondary',
@@ -81,6 +84,14 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
       >
         <Icon as={item.icon} size={20} />
         <span>{item.label}</span>
+        {/* Indikator aktif: garis kecil di bawah label (berpindah halus antar tab) */}
+        {active && (
+          <motion.span
+            layoutId={anim ? 'dock-indicator' : undefined}
+            transition={spring.snappy}
+            className="mp-dock-indicator"
+          />
+        )}
       </button>
     )
   }
@@ -90,27 +101,16 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
 
   return (
     <>
+      {/* Dock mengambang: kapsul kaca dengan jarak dari tepi layar; tombol QR
+          utama menonjol lebih tinggi di tengah (Modern Floating Soft UI). */}
       <nav
         aria-label="Navigasi bawah"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border-subtle bg-bg-canvas/95 pb-safe backdrop-blur-md lg:hidden"
+        className="fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 lg:hidden"
       >
-        <div className="flex h-[68px] items-center justify-around px-2">
+        <div className="mp-glass-strong flex h-16 items-center justify-around rounded-full px-1.5">
           {TAB_ITEMS.map(tabBtn)}
-          <div className="flex flex-1 justify-center">
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.92 }}
-              transition={spring.snappy}
-              aria-label="Scan QR"
-              onClick={() => {
-                play('tap')
-                onQuickScan()
-              }}
-              className="-mt-6 grid size-14 place-items-center rounded-full bg-pmi-600 text-white shadow-pmi ring-4 ring-bg-canvas"
-            >
-              <Icon as={QrCode} size={24} />
-            </motion.button>
-          </div>
+          {/* Slot kosong untuk QR menonjol (posisi 50% kapsul; tombol QR absolut di atasnya) */}
+          <div className="pointer-events-none flex-1" aria-hidden />
           {TAB_RIGHT_WIDE.map(tabBtn)}
           {TAB_RIGHT_NARROW.map(tabBtn)}
           <button
@@ -121,14 +121,35 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
             }}
             aria-expanded={more}
             className={cx(
-              'flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-caption transition-colors',
+              'relative flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 pt-1 text-caption transition-colors',
               moreActive ? 'font-bold text-pmi-600' : 'text-text-secondary',
             )}
           >
             <Icon as={Menu} size={20} />
             <span>Lainnya</span>
+            {moreActive && (
+              <motion.span
+                layoutId={anim ? 'dock-indicator' : undefined}
+                transition={spring.snappy}
+                className="mp-dock-indicator"
+              />
+            )}
           </button>
         </div>
+        {/* Tombol QR utama: lingkaran besar gradien merah, lebih tinggi dari kapsul */}
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          transition={spring.snappy}
+          aria-label="Scan QR"
+          onClick={() => {
+            play('tap')
+            onQuickScan()
+          }}
+          className="mp-gradient-red absolute bottom-[26px] left-1/2 grid size-[64px] -translate-x-1/2 place-items-center rounded-full text-white shadow-pmi-soft ring-[5px] ring-white/85"
+        >
+          <Icon as={QrCode} size={26} />
+        </motion.button>
       </nav>
 
       <CustomModal open={more} onClose={() => setMore(false)} title="Menu Lainnya" size="sm">

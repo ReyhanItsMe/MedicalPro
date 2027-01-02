@@ -40,8 +40,8 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
     status?.mode === 'host' && (!last || -daysUntil(last) >= interval)
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border-subtle bg-bg-canvas/90 pt-safe backdrop-blur-md">
-      <div className="flex h-14 items-center justify-between gap-3 px-4 lg:h-[60px] lg:px-6">
+    <header className="sticky top-0 z-30 pt-safe">
+      <div className="mp-glass-bar flex h-14 items-center justify-between gap-3 border-x-0 border-t-0 px-4 lg:h-[60px] lg:px-6 lg:rounded-b-xl">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="truncate text-h2 lg:text-h1">{title}</h1>
@@ -60,7 +60,7 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
               type="button"
               onClick={() => go('settings', 'backup')}
               aria-label="Pengingat backup data"
-              className="relative grid size-11 place-items-center rounded-md bg-warning-soft text-warning transition-colors hover:opacity-90"
+              className="relative grid size-11 place-items-center rounded-full bg-warning-soft text-warning transition-colors hover:opacity-90"
             >
               <Icon as={DatabaseBackup} size={18} />
               <span className="absolute top-2 right-2 size-2 rounded-full bg-warning" aria-hidden />
@@ -72,7 +72,7 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
             type="button"
             onClick={() => openCalendar(true)}
             aria-label="Buka kalender & pengingat"
-            className="grid size-11 place-items-center rounded-md border border-border-subtle text-text-secondary transition-colors hover:bg-bg-subtle"
+            className="grid size-11 place-items-center rounded-full border border-border-subtle bg-bg-elevated/80 text-text-secondary transition-colors hover:bg-bg-subtle"
           >
             <Icon as={CalendarDays} size={18} />
           </button>
@@ -82,7 +82,7 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
             type="button"
             onClick={() => go('notify')}
             aria-label={unread ? `Notifikasi, ${unread} belum dibaca` : 'Notifikasi'}
-            className="relative grid size-11 place-items-center rounded-md border border-border-subtle text-text-secondary transition-colors hover:bg-bg-subtle"
+            className="relative grid size-11 place-items-center rounded-full border border-border-subtle bg-bg-elevated/80 text-text-secondary transition-colors hover:bg-bg-subtle"
           >
             <Icon as={Bell} size={18} />
             {unread > 0 && (
@@ -97,7 +97,7 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
             type="button"
             onClick={() => openNetwork(true)}
             aria-label={`Status jaringan: ${conn.label}`}
-            className="flex h-11 items-center gap-2 rounded-md border border-border-subtle px-2.5 text-caption font-semibold text-text-secondary lg:hidden"
+            className="flex h-11 items-center gap-2 rounded-full border border-border-subtle bg-bg-elevated/80 px-3 text-caption font-semibold text-text-secondary lg:hidden"
           >
             <span
               className={cx(
@@ -120,7 +120,7 @@ export function TopHeader({ onQuickScan }: { onQuickScan: () => void }) {
             <button
               type="button"
               onClick={() => go('settings')}
-              className="flex h-11 items-center gap-2 rounded-md px-2 text-left transition-colors hover:bg-bg-subtle"
+              className="flex h-11 items-center gap-2 rounded-full px-2 text-left transition-colors hover:bg-bg-subtle"
               aria-label="Profil sekolah"
             >
               <Avatar

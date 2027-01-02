@@ -12,6 +12,8 @@ import {
 import { useMemo, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Badge } from '@/components/atoms/Badge'
+import { CardDecor } from '@/components/atoms/CardDecor'
+import { BannerDecor } from '@/components/atoms/BannerDecor'
 import { Button } from '@/components/atoms/Button'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
@@ -119,10 +121,9 @@ export function DashboardPage() {
 
   return (
     <div className="grid gap-5">
-      {/* Pita header memakai aset banner sekolah (WebP terkompresi) */}
-      <div className="mp-rise relative overflow-hidden rounded-lg border border-border-subtle shadow-xs">
-        <img src="/assets/banner-merah.webp" alt="" aria-hidden className="h-16 w-full object-cover sm:h-20" />
-        <div className="absolute inset-0 bg-gradient-to-r from-pmi-700/85 via-pmi-600/45 to-transparent" />
+      {/* Banner utama: gradien merah tua→terang + ilustrasi medis transparan di kanan */}
+      <div className="mp-gradient-red mp-rise relative overflow-hidden rounded-xl shadow-pmi-soft">
+        <BannerDecor className="absolute inset-y-0 right-0 w-3/5 text-white sm:w-1/2" />
         {anim && (
           <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-2/3">
             <Particles
@@ -139,10 +140,12 @@ export function DashboardPage() {
         )}
         <div className="absolute inset-0 flex items-center justify-between px-4">
           <div>
-            <p className="text-h2 leading-tight text-white">Ringkasan UKS</p>
+            <p className="text-h2 leading-tight text-white drop-shadow-xs">Ringkasan UKS</p>
             <p className="text-caption font-normal text-white/85">{date(today())}</p>
           </div>
-          <HeartPulse className="hidden text-white/90 sm:block" size={30} aria-hidden />
+          <span className="grid size-11 shrink-0 place-items-center rounded-full bg-white/15 ring-1 ring-white/30 sm:grid">
+            <HeartPulse className="text-white/90" size={24} aria-hidden />
+          </span>
         </div>
       </div>
 
@@ -227,7 +230,6 @@ export function DashboardPage() {
         <div className="mp-rise grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           <StatCard
             label="Kunjungan Hari Ini"
-            texture={0}
             value={angka(visits.today)}
             note={`${visits.resting} sedang istirahat · ${visits.month} bulan ini`}
             icon={HeartPulse}
@@ -237,7 +239,6 @@ export function DashboardPage() {
           />
           <StatCard
             label="Total Inventaris"
-            texture={1}
             value={angka(inv.total)}
             note={`Nilai aset ${rupiah(inv.asset_value)}`}
             icon={Package}
@@ -247,7 +248,6 @@ export function DashboardPage() {
           />
           <StatCard
             label="Saldo Kas UKS"
-            texture={2}
             value={angka(cash.balance, true)}
             note={`+${rupiah(cash.income)} / -${rupiah(cash.expense)}`}
             icon={Wallet}
@@ -257,7 +257,6 @@ export function DashboardPage() {
           />
           <StatCard
             label="Sanksi Jaga Aktif"
-            texture={3}
             value={angka(duty.active_sanctions)}
             note={`${expiring.length} mendekati kedaluwarsa`}
             icon={ShieldAlert}
@@ -269,7 +268,7 @@ export function DashboardPage() {
       )}
 
       {/* Filter & Export toolbar */}
-      <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+      <div className="mp-glass flex flex-wrap items-end justify-between gap-3 rounded-xl p-4">
         <div className="flex flex-wrap items-end gap-3">
           <CustomDatePicker label="Dari Tanggal" value={from} onChange={setFrom} max={to ?? undefined} />
           <CustomDatePicker label="Sampai Tanggal" value={to} onChange={setTo} min={from ?? undefined} />
@@ -303,8 +302,9 @@ export function DashboardPage() {
       </div>
 
       {/* Visit Chart */}
-      <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs lg:p-5">
-        <div className="mb-4 flex items-center justify-between gap-2">
+      <section className="mp-glass relative overflow-hidden rounded-xl p-4 lg:p-5">
+        <CardDecor variant={1} className="absolute -top-6 -right-8 h-28 w-28 rotate-12 text-pmi-600/10" />
+        <div className="relative mb-4 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-h2">Tren Kunjungan Pasien</h2>
             <p className="text-caption font-normal text-text-secondary">
@@ -365,12 +365,13 @@ export function DashboardPage() {
       {/* Breakdown lists */}
       {stats && (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <RankCard title="Keluhan Terbanyak" rows={topComplaints.map((c) => [c.name, `${c.count}×`])} />
-          <RankCard title="Kelas Terbanyak" rows={topClasses.map((c) => [c.name, `${c.count}×`])} />
-          <RankCard title="Obat / Alat Sering Dipakai" rows={topItems.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} />
+          <RankCard title="Keluhan Terbanyak" rows={topComplaints.map((c) => [c.name, `${c.count}×`])} decor={0} />
+          <RankCard title="Kelas Terbanyak" rows={topClasses.map((c) => [c.name, `${c.count}×`])} decor={2} />
+          <RankCard title="Obat / Alat Sering Dipakai" rows={topItems.map((c) => [c.name, c.unit ? formatQty(c.count, c.unit) : `${c.count}`])} decor={1} />
           <RankCard
             title="Rekap Presensi Jaga"
             rows={byStatus.map((d) => [lookup(ATTENDANCE, d.status)[0], `${d.count}×`])}
+            decor={3}
           />
         </div>
       )}
@@ -379,10 +380,11 @@ export function DashboardPage() {
   )
 }
 
-function RankCard({ title, rows }: { title: string; rows: [string, string][] }) {
+function RankCard({ title, rows, decor = 0 }: { title: string; rows: [string, string][]; decor?: number }) {
   return (
-    <div className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
-      <h3 className="mb-3 text-h3">{title}</h3>
+    <div className="mp-glass relative overflow-hidden rounded-xl p-4">
+      <CardDecor variant={decor} className="absolute -right-3 -bottom-4 h-20 w-20 text-pmi-600/10" />
+      <h3 className="relative mb-3 text-h3">{title}</h3>
       {rows.length ? (
         <ul className="grid gap-2">
           {rows.map(([label, val]) => (
