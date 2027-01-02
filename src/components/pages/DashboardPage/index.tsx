@@ -15,6 +15,7 @@ import { useMemo, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Icon } from '@/components/atoms/Icon'
 import { BannerDecor } from '@/components/atoms/BannerDecor'
+import { CardDecor } from '@/components/atoms/CardDecor'
 import { Button } from '@/components/atoms/Button'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
@@ -123,7 +124,7 @@ export function DashboardPage() {
   return (
     <div className="grid gap-5">
       {/* Banner utama: gradien merah tua→terang + ilustrasi medis transparan di kanan */}
-      <div className="mp-gradient-red mp-rise relative overflow-hidden rounded-2xl shadow-pmi-soft">
+      <div className="mp-gradient-red mp-rise relative overflow-hidden rounded-[34px] shadow-pmi-soft ring-1 ring-inset ring-white/25">
         <BannerDecor className="absolute inset-y-0 right-0 w-3/5 text-white sm:w-1/2" />
         {anim && (
           <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-2/3">
@@ -273,7 +274,10 @@ export function DashboardPage() {
 
       {/* Periode & ekspor laporan */}
       <section className="mp-glass relative overflow-hidden rounded-2xl p-4 sm:p-5">
-        <div className="mb-3 flex items-center gap-2">
+        {/* Hiasan: dokumen bergradasi kanan-atas + bola lembut merah muda kiri-bawah */}
+        <div aria-hidden className="absolute -bottom-14 -left-14 size-40 rounded-full bg-pmi-100 opacity-70 blur-2xl" />
+        <CardDecor variant={4} className="absolute -top-5 -right-7 h-32 w-32 text-pmi-600" />
+        <div className="relative mb-3 flex items-center gap-2">
           <span className="grid size-9 place-items-center rounded-xl bg-pmi-50 text-pmi-700">
             <FileSpreadsheet size={18} aria-hidden />
           </span>
