@@ -17,7 +17,7 @@ export function SegmentedTabs<T extends string | number>({ value, onChange, tabs
               play('tab_switch')
               onChange(t.value)
             }}
-            className={cx('relative h-11 shrink-0 rounded-sm px-4 font-semibold transition-colors', on ? 'text-pmi-700' : 'text-text-secondary hover:text-text-primary')}>
+            className={cx('relative h-11 shrink-0 rounded-full px-4 font-semibold transition-colors', on ? 'text-pmi-700' : 'text-text-secondary hover:text-text-primary')}>
             {t.label}
             {on && <motion.span layoutId={id} transition={spring.snappy} className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-pmi-600" />}
           </button>

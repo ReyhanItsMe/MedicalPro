@@ -80,7 +80,7 @@ export function CloudQueueTable() {
 
   if (!aktif) return null
   return (
-    <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+    <section className="grid gap-4 mp-panel p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <CloudUpload size={18} className="text-pmi-600" />

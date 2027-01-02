@@ -22,6 +22,7 @@ import {
   YAxis,
 } from 'recharts'
 import { Badge } from '@/components/atoms/Badge'
+import { PanelDecor } from '@/components/atoms/PanelDecor'
 import { Button } from '@/components/atoms/Button'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { AlertBanner } from '@/components/molecules/AlertBanner'
@@ -271,7 +272,8 @@ export function StatsPage() {
 
       {s && !empty && tab === 'ringkasan' && (
         <div className="grid gap-5">
-          <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+          <section className="mp-panel p-4">
+      <PanelDecor i={0} />
             <p className="mb-2 text-h3">Kunjungan per Hari</p>
             <div ref={dayBoxRef} className="w-full">
               <HScroll
@@ -310,19 +312,19 @@ export function StatsPage() {
           </section>
 
           <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+            <section className="mp-panel p-4">
               <p className="mb-2 text-h3">Kunjungan per Kelas</p>
               <Bars data={s.by_class.map((c) => ({ label: c.name, count: c.count }))} />
             </section>
-            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+            <section className="mp-panel p-4">
               <p className="mb-2 text-h3">Kunjungan per Jam</p>
               <Bars data={s.by_hour.map((h) => ({ label: `${h.hour}:00`, count: h.count }))} tone="info" />
             </section>
-            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+            <section className="mp-panel p-4">
               <p className="mb-2 text-h3">Kunjungan per Hari dalam Pekan</p>
               <Bars data={s.by_weekday.map((d) => ({ label: DOW[Number(d.dow)] ?? d.dow, count: d.count }))} tone="warning" />
             </section>
-            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+            <section className="mp-panel p-4">
               <p className="mb-2 text-h3">Tingkat Kegawatan</p>
               <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
                 {s.by_triage.map((t) => (
@@ -336,7 +338,7 @@ export function StatsPage() {
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+            <section className="mp-panel p-4">
               <p className="mb-2 text-h3">Semua Keluhan ({s.by_complaint.length})</p>
               <ul className="grid max-h-72 gap-1.5 overflow-y-auto pr-1">
                 {s.by_complaint.map((c) => (
@@ -348,7 +350,7 @@ export function StatsPage() {
               </ul>
             </section>
             <section className="grid gap-4">
-              <div className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+              <div className="mp-panel p-4">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <p className="text-h3">Relawan Penanganan</p>
                   <Button size="sm" variant="ghost" onClick={() => go('duty')}>
@@ -370,7 +372,7 @@ export function StatsPage() {
                   <p className="text-caption text-text-muted">Belum ada kunjungan yang mencantumkan relawan penangan.</p>
                 )}
               </div>
-              <div className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+              <div className="mp-panel p-4">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <p className="text-h3">Pemakaian Obat / Alat</p>
                   <Button size="sm" variant="ghost" onClick={() => go('inventory')}>
@@ -395,7 +397,7 @@ export function StatsPage() {
             </section>
           </div>
 
-          <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+          <section className="mp-panel p-4">
             <div className="mb-2 flex items-center justify-between gap-2">
               <p className="text-h3">Presensi Relawan</p>
               <Button size="sm" variant="ghost" onClick={() => go('duty')}>
@@ -464,7 +466,7 @@ export function StatsPage() {
             />
           </div>
 
-          <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+          <section className="mp-panel p-4">
             <p className="mb-2 text-h3">Siswa yang Sering Kembali ke UKS</p>
             <p className="mb-3 text-caption text-text-secondary">
               Diurutkan dari kunjungan terbanyak. Tandai <strong>Periksa Dokter</strong> agar ditindaklanjuti, lalu hapus tanda setelah berobat.
@@ -505,7 +507,7 @@ export function StatsPage() {
                   },
                 ]}
                 mobileCard={(r) => (
-                  <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4">
+                  <div className="grid gap-2 mp-panel p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="font-semibold">{r.full_name}</p>
@@ -531,7 +533,7 @@ export function StatsPage() {
             )}
           </section>
 
-          <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+          <section className="mp-panel p-4">
             <p className="mb-2 text-h3">Rujukan / Tindak Lanjut Tercatat ({s.referrals.length})</p>
             {s.referrals.length ? (
               <ul className="grid gap-2">
@@ -596,7 +598,7 @@ export function StatsPage() {
               { key: 'dur', header: 'Durasi', align: 'right', hideMobile: true, render: (t) => (t.status === 'RESTING' ? <Badge tone="pmi">Istirahat</Badge> : <span className="tnum">{t.duration_minutes != null ? duration(t.duration_minutes) : '-'}</span>) },
             ]}
             mobileCard={(t) => (
-              <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4">
+              <div className="grid gap-2 mp-panel p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-semibold">{t.full_name}</p>

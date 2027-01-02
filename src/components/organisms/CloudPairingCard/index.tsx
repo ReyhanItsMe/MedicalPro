@@ -85,7 +85,7 @@ export function CloudPairingCard() {
       </AlertBanner>
 
       {token ? (
-        <div className="grid min-w-0 gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
+        <div className="grid min-w-0 gap-4 mp-panel p-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
           <div className="mx-auto rounded-lg border border-border-subtle bg-white p-3">
             <QrImage value={cloudUri(token)} className="size-40" />
           </div>
@@ -104,7 +104,7 @@ export function CloudPairingCard() {
         </Button>
       )}
 
-      <div className="rounded-lg border border-border-subtle bg-bg-elevated">
+      <div className="mp-panel">
         <div className="bg-bg-subtle px-3 py-2 text-caption font-semibold text-text-secondary">
           Perangkat sekolah ({devices.length})
         </div>

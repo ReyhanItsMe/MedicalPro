@@ -36,7 +36,7 @@ function ToastItem({ item }: { item: Toast }) {
       onDragEnd={(_, info) => {
         if (info.offset.x > 70 || info.velocity.x > 400) dismiss(item.id)
       }}
-      className="pointer-events-auto relative overflow-hidden rounded-md border border-border-subtle bg-bg-elevated shadow-md"
+      className="pointer-events-auto relative overflow-hidden mp-panel rounded-lg shadow-md"
     >
       <div className="flex items-start gap-3 px-4 py-3 pr-2">
         <Icon as={m.icon} size={18} className={cx('mt-0.5 shrink-0', m.iconCls)} />

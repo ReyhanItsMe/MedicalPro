@@ -2,6 +2,9 @@ import { AlertTriangle, Bell, BellRing, CheckCheck, CheckCircle2, Info, Sparkles
 import { useEffect, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
+import { CardDecor } from '@/components/atoms/CardDecor'
+import { CardTexture } from '@/components/atoms/CardTexture'
+import { SoftBlob } from '@/components/atoms/SoftBlob'
 import { SkeletonList } from '@/components/atoms/Skeleton'
 import { EmptyState } from '@/components/molecules/EmptyState'
 import { cx, dateTime, lookup } from '@/lib/format'
@@ -111,11 +114,15 @@ export function NotificationsPage() {
               <li
                 key={n.id}
                 className={cx(
-                  'grid gap-2 rounded-lg border bg-bg-elevated p-4 shadow-xs',
-                  n.read_at ? 'border-border-subtle opacity-80' : 'border-pmi-200',
+                  'mp-glass relative grid gap-2 overflow-hidden rounded-2xl p-4',
+                  !n.read_at && 'ring-1 ring-pmi-300',
+                  !n.read_at ? '' : 'opacity-80',
                 )}
               >
-                <div className="flex items-start justify-between gap-3">
+                <CardTexture i={n.kind === 'WARNING' ? 2 : n.kind === 'SUCCESS' ? 1 : 0} opacity="opacity-[0.12]" />
+                <SoftBlob tint={n.kind === 'WARNING' ? 'bg-gradient-to-br from-danger-soft via-bg-subtle to-transparent' : n.kind === 'SUCCESS' ? 'bg-gradient-to-br from-success-soft via-bg-subtle to-transparent' : 'bg-gradient-to-br from-info-soft via-bg-subtle to-transparent'} className="absolute -top-10 -right-8 size-24" />
+                <CardDecor variant={n.kind === 'WARNING' ? 3 : n.kind === 'SUCCESS' ? 6 : 0} className="absolute -right-3 -bottom-6 h-16 w-16 opacity-50 text-pmi-600" />
+                <div className="relative flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-start gap-3">
                     <span className={cx('mt-0.5 grid size-9 shrink-0 place-items-center rounded-sm', n.kind === 'WARNING' ? 'bg-danger-soft text-danger' : n.kind === 'SUCCESS' ? 'bg-success-soft text-success' : 'bg-info-soft text-info')}>
                       <IconLike kind={n.kind} />

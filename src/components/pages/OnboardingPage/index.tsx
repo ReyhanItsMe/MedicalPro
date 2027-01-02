@@ -363,7 +363,7 @@ export function OnboardingPage() {
               <button
                 type="button"
                 onClick={() => setStep('register')}
-                className="flex items-start gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 text-left transition-colors hover:border-pmi-600 hover:bg-pmi-50/40"
+                className="flex items-start gap-3 mp-panel p-4 text-left transition-colors hover:border-pmi-600 hover:bg-pmi-50/40"
               >
                 <span className="grid size-10 shrink-0 place-items-center rounded-md bg-pmi-600 text-white">
                   <Server size={20} />
@@ -380,7 +380,7 @@ export function OnboardingPage() {
             <button
               type="button"
               onClick={() => setStep('connect')}
-              className="flex items-start gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 text-left transition-colors hover:border-pmi-600 hover:bg-pmi-50/40"
+              className="flex items-start gap-3 mp-panel p-4 text-left transition-colors hover:border-pmi-600 hover:bg-pmi-50/40"
             >
               <span className="grid size-10 shrink-0 place-items-center rounded-md bg-info-soft text-info">
                 <Wifi size={20} />

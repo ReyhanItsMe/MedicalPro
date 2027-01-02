@@ -51,7 +51,7 @@ export function BugReportCard({ version }: { version: string }) {
   }
 
   return (
-    <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+    <section className="grid gap-4 mp-panel p-5">
       <div className="flex items-start gap-3">
         <Bug size={22} className="mt-0.5 shrink-0 text-pmi-600" />
         <div>

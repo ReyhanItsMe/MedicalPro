@@ -54,7 +54,7 @@ export function CloudConflictCard() {
   }
 
   return (
-    <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+    <section className="grid gap-3 mp-panel p-5">
       <AlertBanner tone="warning" icon={AlertTriangle} title={`${total} data diubah dua perangkat`}>
         Data berikut diubah dari dua perangkat hampir bersamaan. Yang tersimpan adalah versi paling baru, jadi perubahan
         lain bisa tertimpa. Periksa kembali datanya bila terasa tidak sesuai.

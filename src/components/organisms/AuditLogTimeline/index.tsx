@@ -23,7 +23,7 @@ export function AuditLogTimeline({ logs }: { logs: AuditLog[] }) {
   return (
     <ol className="relative space-y-3 border-l border-border-subtle pl-5">
       {logs.map((l) => (
-        <li key={l.id} className="relative rounded-md border border-border-subtle bg-bg-elevated p-3">
+        <li key={l.id} className="relative mp-panel rounded-lg p-3">
           <span
             aria-hidden
             className="absolute top-4 -left-[25px] grid size-2.5 rounded-full border-2 border-bg-canvas bg-pmi-600"

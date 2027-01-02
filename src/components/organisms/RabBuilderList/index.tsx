@@ -123,7 +123,7 @@ export function RabBuilderList({ items, onChange, inventory, readOnly }: Props) 
           {items.map((item, idx) => (
             <li
               key={`${item.item_id ?? 'new'}-${idx}`}
-              className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-3 sm:grid-cols-[1fr_auto_auto] sm:items-center"
+              className="grid gap-3 mp-panel p-3 sm:grid-cols-[1fr_auto_auto] sm:items-center"
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">

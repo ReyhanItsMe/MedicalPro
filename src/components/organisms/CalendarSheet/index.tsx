@@ -1,6 +1,7 @@
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
+import { PanelDecor } from '@/components/atoms/PanelDecor'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea } from '@/components/atoms/CustomInput'
 import { Icon } from '@/components/atoms/Icon'
@@ -138,7 +139,7 @@ export function CalendarSheet() {
               {dayEvents.map((ev) => (
                 <li
                   key={ev.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-bg-elevated px-3 py-2"
+                  className="flex flex-wrap items-center justify-between gap-2 mp-panel rounded-lg px-3 py-2"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -175,7 +176,7 @@ export function CalendarSheet() {
           )}
 
           {form && (
-            <div className="grid gap-3 rounded-md border border-border-subtle bg-bg-elevated p-3">
+            <div className="grid gap-3 mp-panel rounded-lg p-3">
               <CustomInput
                 label="Judul"
                 required
@@ -205,7 +206,8 @@ export function CalendarSheet() {
           )}
         </div>
 
-        <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-3">
+        <div className="grid gap-2 mp-panel p-3">
+        <PanelDecor i={0} />
           <div className="flex items-center gap-2">
             <Icon as={CalendarDays} className="text-warning" />
             <p className="text-h3">Pengingat otomatis: obat mendekati kedaluwarsa</p>

@@ -60,7 +60,7 @@ function Panel({ onClose, anchor, width, title, children }: Props) {
       exit={{ opacity: 0, scale: 0.98, transition: ease.exit }}
       transition={spring.soft}
       style={pos ? { left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width, maxHeight: pos.max } : { visibility: 'hidden' }}
-      className="fixed z-[70] flex flex-col overflow-y-auto rounded-lg border border-border-subtle bg-bg-elevated p-2 shadow-md"
+      className="fixed z-[70] flex flex-col overflow-y-auto mp-panel p-2 shadow-md"
     >
       {children}
     </motion.div>

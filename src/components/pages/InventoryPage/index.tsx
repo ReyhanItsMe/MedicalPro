@@ -296,7 +296,7 @@ export function InventoryPage() {
                 setDetailItem(item)
                 setDetailTab('batches')
               }}
-              className="group flex flex-row gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-3 text-left shadow-xs transition-colors hover:border-border-strong sm:flex-col sm:p-4"
+              className="group flex flex-row gap-3 mp-panel p-3 text-left shadow-xs transition-colors hover:border-border-strong sm:flex-col sm:p-4"
             >
               <ItemPhoto name={item.photo_path} className="size-20 rounded-md sm:h-36 sm:w-full" />
               <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -435,7 +435,7 @@ export function InventoryPage() {
                     return (
                       <div
                         key={b.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-subtle bg-bg-elevated p-3"
+                        className="flex flex-wrap items-center justify-between gap-3 mp-panel rounded-lg p-3"
                       >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">

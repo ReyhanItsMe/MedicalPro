@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput } from '@/components/atoms/CustomInput'
 import { Badge } from '@/components/atoms/Badge'
+import { PanelDecor } from '@/components/atoms/PanelDecor'
 import { cx, rupiah } from '@/lib/format'
 import { openWhatsApp } from '@/services/links'
 import { saveB64 } from '@/services/api'
@@ -68,7 +69,8 @@ export function ShoppingCard() {
   }
 
   return (
-    <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+    <section className="grid gap-4 mp-panel p-5">
+      <PanelDecor i={1} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-h2">Draf Belanja UKS</h2>

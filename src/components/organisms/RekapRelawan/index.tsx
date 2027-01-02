@@ -1,6 +1,7 @@
 import { Award } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
+import { PanelDecor } from '@/components/atoms/PanelDecor'
 import { DataTable } from '@/components/organisms/DataTable'
 import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { number } from '@/lib/format'
@@ -23,7 +24,8 @@ export function RekapRelawan() {
   const q = useQuery<RekapRow[]>('duty.rekap', { from, to })
 
   return (
-    <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+    <section className="grid gap-4 mp-panel p-5">
+      <PanelDecor i={3} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Award size={22} className="text-pmi-600" />

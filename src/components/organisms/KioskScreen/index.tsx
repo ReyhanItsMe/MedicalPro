@@ -46,7 +46,7 @@ export function KioskScreen() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 rounded-md border border-border-subtle bg-bg-elevated px-3 py-2">
+          <div className="flex items-center gap-2 mp-panel rounded-lg px-3 py-2">
             <Clock size={20} className="text-pmi-600" />
             <span className="tnum text-h2 font-bold">{jam}</span>
           </div>
@@ -57,7 +57,7 @@ export function KioskScreen() {
       </header>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+        <section className="mp-panel p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-h2">Sedang di UKS</h2>
             <span className="tnum text-h2 font-bold text-pmi-600">{resting.data?.length ?? 0}</span>
@@ -81,7 +81,7 @@ export function KioskScreen() {
           )}
         </section>
 
-        <section className="rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs">
+        <section className="mp-panel p-4">
           <div className="mb-3 flex items-center gap-2">
             <UserCheck size={20} className="text-pmi-600" />
             <h2 className="text-h2">Petugas Jaga Hari Ini</h2>

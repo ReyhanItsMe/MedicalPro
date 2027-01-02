@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
+import { PanelDecor } from '@/components/atoms/PanelDecor'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput, NumberInput } from '@/components/atoms/CustomInput'
 import { SkeletonList } from '@/components/atoms/Skeleton'
@@ -259,7 +260,8 @@ export function CashRabPage() {
                 },
               ]}
               mobileCard={(t) => (
-                <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4">
+                <div className="grid gap-2 mp-panel p-4">
+                <PanelDecor i={2} />
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold">{t.category}</p>
@@ -293,7 +295,7 @@ export function CashRabPage() {
                 return (
                   <div
                     key={r.id}
-                    className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs"
+                    className="grid gap-3 mp-panel p-4"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">

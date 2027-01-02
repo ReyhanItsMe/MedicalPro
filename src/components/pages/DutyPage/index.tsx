@@ -15,6 +15,9 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Avatar } from '@/components/atoms/Avatar'
+import { CardDecor } from '@/components/atoms/CardDecor'
+import { CardTexture } from '@/components/atoms/CardTexture'
+import { SoftBlob } from '@/components/atoms/SoftBlob'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomCheckbox } from '@/components/atoms/CustomCheckbox'
@@ -304,9 +307,12 @@ export function DutyPage() {
                 return (
                   <div
                     key={r.volunteer_id}
-                    className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs"
+                    className="mp-glass relative grid gap-3 overflow-hidden rounded-2xl p-4"
                   >
-                    <div className="flex items-start justify-between gap-3">
+                    <CardTexture i={((r.volunteer_id % 3) + 3) % 3} opacity="opacity-[0.12]" />
+                    <SoftBlob tint={r.status === 'ABSENT' ? 'bg-gradient-to-br from-danger-soft via-bg-subtle to-transparent' : 'bg-gradient-to-br from-pmi-100 via-pmi-50 to-transparent'} className="absolute -top-10 -right-8 size-24" />
+                    <CardDecor variant={r.volunteer_id % 2 ? 1 : 0} className="absolute -right-3 -bottom-6 h-16 w-16 opacity-50 text-pmi-600" />
+                    <div className="relative flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
                         <Avatar name={r.full_name} />
                         <div className="min-w-0">
@@ -375,7 +381,7 @@ export function DutyPage() {
             volunteers.data.map((v) => (
               <div
                 key={v.id}
-                className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs"
+                className="grid gap-3 mp-panel p-4"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
@@ -447,7 +453,7 @@ export function DutyPage() {
               return (
                 <div
                   key={s.id}
-                  className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs"
+                  className="flex flex-wrap items-start justify-between gap-3 mp-panel p-4"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -638,7 +644,7 @@ export function DutyPage() {
                   onChange={(v) => setVolModal({ ...volModal, joined_at: v ?? '' })}
                 />
               </div>
-              <div className="rounded-md border border-border-subtle bg-bg-elevated px-4 py-2">
+              <div className="mp-panel rounded-lg px-4 py-2">
                 <CustomToggle
                   checked={volModal.is_advisor}
                   onChange={(v) => setVolModal({ ...volModal, is_advisor: v })}
@@ -761,7 +767,7 @@ export function DutyPage() {
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {detail.data.attendance.length ? (
                 detail.data.attendance.map((a) => (
-                  <div key={a.status} className="rounded-lg border border-border-subtle bg-bg-elevated p-3">
+                  <div key={a.status} className="mp-panel p-3">
                     <p className="text-caption text-text-secondary">{lookup(ATTENDANCE, a.status)[0]}</p>
                     <p className="tnum text-h2">{a.count}</p>
                   </div>
@@ -772,7 +778,7 @@ export function DutyPage() {
             </div>
 
             {(detail.data.volunteer.advisor_note || detail.data.volunteer.notes) && (
-              <div className="grid gap-1 rounded-lg border border-border-subtle bg-bg-elevated p-4">
+              <div className="grid gap-1 mp-panel p-4">
                 {detail.data.volunteer.advisor_note && (
                   <p className="text-body">
                     <strong>Catatan pembimbing:</strong> {detail.data.volunteer.advisor_note}
@@ -791,7 +797,7 @@ export function DutyPage() {
               {detail.data.handled.length ? (
                 <ul className="grid gap-2">
                   {detail.data.handled.map((h) => (
-                    <li key={h.id} className="rounded-md border border-border-subtle bg-bg-elevated px-3 py-2">
+                    <li key={h.id} className="mp-panel rounded-lg px-3 py-2">
                       <p className="truncate font-semibold">{h.full_name}</p>
                       <p className="text-caption font-normal text-text-secondary">
                         {date(h.check_in_at)} · {h.complaint}

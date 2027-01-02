@@ -103,7 +103,7 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
           aria-hidden
           className="pointer-events-none absolute inset-x-0 top-0 h-24 w-full object-cover opacity-[0.16]"
         />
-        <div className="relative mb-6 flex items-center gap-3 overflow-hidden rounded-lg border border-border-subtle bg-bg-elevated p-3 shadow-xs lg:hidden">
+        <div className="relative mb-6 flex items-center gap-3 overflow-hidden mp-panel p-3 lg:hidden">
           <img
             src="/assets/bg-waves.webp"
             alt=""
@@ -116,7 +116,7 @@ export function AuthTemplate({ children }: { children: ReactNode }) {
             <p className="text-caption font-normal text-text-secondary">Manajemen UKS Mandiri</p>
           </div>
         </div>
-        <div className="w-full max-w-lg rounded-xl border border-border-subtle bg-bg-elevated p-6 shadow-xs sm:p-8">
+        <div className="w-full max-w-lg mp-panel rounded-xl p-6 sm:p-8">
           {children}
         </div>
       </div>

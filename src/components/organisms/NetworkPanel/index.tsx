@@ -231,7 +231,7 @@ export function NetworkPanel() {
                   {queue.data.map((q) => (
                     <li
                       key={q.id}
-                      className="flex items-start justify-between gap-3 rounded-md border border-border-subtle bg-bg-elevated p-3"
+                      className="flex items-start justify-between gap-3 mp-panel rounded-lg p-3"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">

@@ -177,7 +177,7 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
               key={m.title}
               type="button"
               onClick={m.onClick}
-              className="mp-aurora relative flex min-h-14 items-center gap-3 overflow-hidden rounded-md border border-border-subtle bg-bg-elevated px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-bg-subtle"
+              className="mp-aurora relative flex min-h-14 items-center gap-3 overflow-hidden mp-panel rounded-lg px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-bg-subtle"
             >
               <CardTexture i={idx} opacity="opacity-20" />
               <span className="relative grid size-10 shrink-0 place-items-center rounded-sm bg-pmi-50 text-pmi-700">

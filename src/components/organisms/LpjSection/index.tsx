@@ -1,6 +1,7 @@
 import { Download, FileSpreadsheet } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/atoms/Button'
+import { PanelDecor } from '@/components/atoms/PanelDecor'
 import { CustomDatePicker } from '@/components/molecules/CustomDatePicker'
 import { errorMessage } from '@/lib/error'
 import { call, saveB64 } from '@/services/api'
@@ -34,7 +35,8 @@ export function LpjSection() {
   }
 
   return (
-    <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+    <section className="grid gap-4 mp-panel p-5">
+      <PanelDecor i={5} />
       <div>
         <h2 className="text-h2">Laporan LPJ &amp; Rekap Semesteran</h2>
         <p className="text-caption text-text-secondary">

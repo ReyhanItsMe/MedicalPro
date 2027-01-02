@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge } from '@/components/atoms/Badge'
+import { PanelDecor } from '@/components/atoms/PanelDecor'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea, NumberInput } from '@/components/atoms/CustomInput'
 import { CustomSlider } from '@/components/atoms/CustomSlider'
@@ -543,7 +544,8 @@ export function SettingsPage() {
               Perubahan profil sekolah dan password hanya dapat dilakukan dari Akun Pusat (Host).
             </AlertBanner>
           )}
-          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-4 mp-panel p-5">
+      <PanelDecor i={0} />
             <h2 className="text-h2">Profil Sekolah &amp; Akun</h2>
             <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
               <div className="grid gap-1.5">
@@ -580,7 +582,7 @@ export function SettingsPage() {
             )}
           </section>
 
-          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-4 mp-panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <KeyRound size={18} className="text-pmi-600" />
@@ -698,7 +700,7 @@ export function SettingsPage() {
           )}
 
           {isHost && (
-            <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+            <section className="grid gap-4 mp-panel p-5">
               <div>
                 <h2 className="text-h2">Ganti Password Akun</h2>
                 <p className="text-caption text-text-secondary">
@@ -719,7 +721,7 @@ export function SettingsPage() {
 
       {sec === 'classes' && (
         <div className="grid gap-5">
-          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-4 mp-panel p-5">
             <h2 className="text-h2">Daftar Kelas</h2>
             <p className="text-caption text-text-secondary">
               Daftar ini menjadi satu-satunya sumber dropdown Kelas pada form pasien agar statistik tetap rapi.
@@ -757,7 +759,7 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-3 mp-panel p-5">
             <h3 className="text-h3">Wali Kelas &amp; WhatsApp (untuk Kabar Cepat)</h3>
             <p className="text-caption text-text-secondary">
               Nomor ini otomatis terisi saat fitur "Kabar Cepat WhatsApp" dipilih penerima "Wali Kelas".
@@ -798,7 +800,7 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-3 mp-panel p-5">
             <h3 className="text-h3">Impor Cepat Banyak Kelas</h3>
             <CustomTextarea
               placeholder="Pisahkan dengan baris baru atau koma, contoh:&#10;X TKJ 1&#10;X TKJ 2&#10;XI TKJ 1"
@@ -814,7 +816,7 @@ export function SettingsPage() {
       )}
 
       {sec === 'rules' && rules && (
-        <section className="grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+        <section className="grid gap-5 mp-panel p-5">
           <div>
             <h2 className="text-h2">Aturan Sanksi Jaga &amp; Operasional</h2>
             <p className="text-caption text-text-secondary">
@@ -899,7 +901,7 @@ export function SettingsPage() {
 
       {sec === 'network' && (
         <div className="grid gap-5">
-          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-4 mp-panel p-5">
             <div className="flex items-center gap-3">
               <Smartphone size={22} className="text-pmi-600" />
               <div>
@@ -945,7 +947,7 @@ export function SettingsPage() {
 
           {isHost && boot && (
             <>
-              <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+              <section className="grid gap-4 mp-panel p-5">
                 <div className="flex items-center gap-3">
                   <Cloud size={22} className="text-pmi-600" />
                   <div>
@@ -976,7 +978,7 @@ export function SettingsPage() {
                 )}
               </section>
 
-              <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+              <section className="grid gap-4 mp-panel p-5">
                 <div className="flex items-center gap-3">
                   <Wifi size={22} className="text-pmi-600" />
                   <div>
@@ -1019,7 +1021,7 @@ export function SettingsPage() {
                 )}
               </section>
 
-              <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+              <section className="grid gap-3 mp-panel p-5">
                 <h2 className="text-h2">Perangkat Terhubung ({sessions.data?.length ?? 0})</h2>
                 {sessions.data?.length ? (
                   <ul className="grid gap-2">
@@ -1045,7 +1047,7 @@ export function SettingsPage() {
                 )}
               </section>
 
-              <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+              <section className="grid gap-3 mp-panel p-5">
                 <h2 className="text-h2">Audit Log Aktivitas</h2>
                 <AuditLogTimeline logs={audits.data ?? []} />
               </section>
@@ -1056,7 +1058,7 @@ export function SettingsPage() {
 
       {sec === 'audio' && (
         <>
-        <section className="mp-rise grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+        <section className="mp-rise grid gap-5 mp-panel p-5">
           <div className="flex items-center gap-3">
             <Sparkles size={22} className="text-pmi-600" />
             <div>
@@ -1075,7 +1077,7 @@ export function SettingsPage() {
           />
         </section>
 
-        <section className="grid gap-5 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+        <section className="grid gap-5 mp-panel p-5">
           <div className="flex items-center gap-3">
             <Volume2 size={22} className="text-pmi-600" />
             <div>
@@ -1119,7 +1121,7 @@ export function SettingsPage() {
 
       {sec === 'backup' && (
         <div className="grid gap-5">
-          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-4 mp-panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-h2">Cadangan &amp; Pemulihan Data</h2>
@@ -1158,7 +1160,7 @@ export function SettingsPage() {
             )}
           </section>
 
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="flex flex-wrap items-center justify-between gap-3 mp-panel p-5">
             <div>
               <h3 className="text-h3">Sesi Perangkat</h3>
               <p className="text-caption text-text-secondary">
@@ -1182,7 +1184,7 @@ export function SettingsPage() {
 
       {sec === 'device' && (
         <div className="grid gap-5">
-          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-4 mp-panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-h2">Mode Layar Meja UKS</h2>
@@ -1197,7 +1199,7 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-4 mp-panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-h2">Izin Kamera</h2>
@@ -1229,7 +1231,7 @@ export function SettingsPage() {
             )}
           </section>
 
-          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-4 mp-panel p-5">
             <div className="flex items-start gap-3">
               <BatteryCharging size={22} className="mt-0.5 shrink-0 text-pmi-600" />
               <div>
@@ -1264,7 +1266,7 @@ export function SettingsPage() {
             )}
           </section>
 
-          <section className="grid gap-4 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-4 mp-panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-h2">Izin Notifikasi</h2>
@@ -1309,7 +1311,7 @@ export function SettingsPage() {
 
           <BugReportCard version={APP_VERSION} />
 
-          <section className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-5 shadow-xs">
+          <section className="grid gap-3 mp-panel p-5">
             <h2 className="text-h2">Tentang Aplikasi</h2>
             <dl className="grid gap-2 text-body">
               <div className="flex justify-between gap-3">
