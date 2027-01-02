@@ -13,6 +13,9 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { Avatar } from '@/components/atoms/Avatar'
+import { CardDecor } from '@/components/atoms/CardDecor'
+import { CardTexture } from '@/components/atoms/CardTexture'
+import { SoftBlob } from '@/components/atoms/SoftBlob'
 import { Badge } from '@/components/atoms/Badge'
 import { Button } from '@/components/atoms/Button'
 import { CustomInput, CustomTextarea, NumberInput } from '@/components/atoms/CustomInput'
@@ -189,23 +192,28 @@ export function PatientsPage() {
 
   return (
     <div className="grid gap-5">
-      {/* Top action bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
-          <Button variant="primary" icon={QrCode} onClick={() => void scanPatient()}>
-            Scan QR Kartu Pelajar
-          </Button>
-          <Button variant="secondary" icon={Plus} onClick={() => openTreatment({})}>
-            Input Manual
+      {/* Aksi utama dalam banner kaca berdekor (Modern Floating Soft UI) */}
+      <div className="mp-glass relative overflow-hidden rounded-2xl p-4">
+        <CardTexture i={0} opacity="opacity-[0.14]" />
+        <SoftBlob className="absolute -top-12 -right-10 size-36" />
+        <CardDecor variant={5} className="absolute -right-4 -bottom-6 h-20 w-20 opacity-60 text-pmi-600" />
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" icon={QrCode} onClick={() => void scanPatient()}>
+              Scan QR Kartu Pelajar
+            </Button>
+            <Button variant="secondary" icon={Plus} onClick={() => openTreatment({})}>
+              Input Manual
+            </Button>
+          </div>
+          <Button
+            variant="soft"
+            icon={UserPlus}
+            onClick={() => setPatientModal({ full_name: '', class_id: classes[0]?.id ?? undefined })}
+          >
+            Tambah Siswa
           </Button>
         </div>
-        <Button
-          variant="soft"
-          icon={UserPlus}
-          onClick={() => setPatientModal({ full_name: '', class_id: classes[0]?.id ?? undefined })}
-        >
-          Tambah Siswa
-        </Button>
       </div>
 
       {/* Live resting alert banner at top */}
@@ -248,9 +256,12 @@ export function PatientsPage() {
                 return (
                   <div
                     key={t.id}
-                    className="grid gap-3 rounded-lg border border-border-subtle bg-bg-elevated p-4 shadow-xs"
+                    className="mp-glass relative grid gap-3 overflow-hidden rounded-2xl p-4"
                   >
-                    <div className="flex items-start justify-between gap-3">
+                    <CardTexture i={1} opacity="opacity-[0.12]" />
+                    <SoftBlob tint={over ? 'bg-gradient-to-br from-warning-soft via-bg-subtle to-transparent' : 'bg-gradient-to-br from-pmi-100 via-pmi-50 to-transparent'} className="absolute -top-12 -right-8 size-28" />
+                    <CardDecor variant={5} className="absolute -right-4 -bottom-6 h-20 w-20 opacity-60 text-pmi-600" />
+                    <div className="relative flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
                         <Avatar name={t.full_name} />
                         <div className="min-w-0">
@@ -260,33 +271,33 @@ export function PatientsPage() {
                           </p>
                         </div>
                       </div>
-                      <Badge tone={over ? 'warning' : 'pmi'} icon={Clock} className="tnum font-mono">
+                      <Badge tone={over ? 'warning' : 'pmi'} icon={Clock} className="tnum relative font-mono">
                         {clock(sec)}
                       </Badge>
                     </div>
 
                     {t.allergies && (
-                      <div className="flex items-center gap-2 rounded-sm bg-danger-soft px-3 py-1.5 text-caption font-semibold text-danger">
+                      <div className="relative flex items-center gap-2 rounded-sm bg-danger-soft px-3 py-1.5 text-caption font-semibold text-danger">
                         <AlertTriangle size={14} />
                         Alergi: {t.allergies}
                       </div>
                     )}
 
                     {over && (
-                      <div className="flex items-center gap-2 rounded-sm bg-warning-soft px-3 py-1.5 text-caption font-semibold text-warning">
+                      <div className="relative flex items-center gap-2 rounded-sm bg-warning-soft px-3 py-1.5 text-caption font-semibold text-warning">
                         <AlertTriangle size={14} />
                         Durasi melebihi batas {duration(restLimit)}! Periksa kondisi pasien.
                       </div>
                     )}
 
-                    <div className="text-body">
+                    <div className="relative text-body">
                       <p className="font-semibold text-text-primary">{t.complaint}</p>
                       {t.action_note && <p className="text-caption font-normal text-text-secondary">{t.action_note}</p>}
                       {t.items_text && <p className="mt-1 text-caption text-info">Obat/alat: {t.items_text}</p>}
                       <VitalsChips t={t} className="mt-1.5" />
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
+                    <div className="relative flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
                       <Button
                         variant="primary"
                         size="sm"
@@ -411,9 +422,13 @@ export function PatientsPage() {
             },
           ]}
           mobileCard={(t) => (
-            <div className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4">
-              <VitalsChips t={t} />
-              <div className="flex items-start justify-between gap-2">
+            <div className="mp-glass relative grid gap-2 overflow-hidden rounded-2xl p-4">
+              <CardTexture i={2} opacity="opacity-[0.16]" />
+              <CardDecor variant={1} className="absolute -right-3 -bottom-6 h-16 w-16 opacity-50 text-pmi-600" />
+              <div className="relative">
+                <VitalsChips t={t} />
+              </div>
+              <div className="relative flex items-start justify-between gap-2">
                 <div>
                   <p className="font-semibold">{t.full_name}</p>
                   <p className="text-caption font-normal text-text-secondary">
@@ -424,8 +439,8 @@ export function PatientsPage() {
                   {t.status === 'RESTING' ? 'Istirahat' : duration(t.duration_minutes ?? 0)}
                 </Badge>
               </div>
-              <p>{t.complaint}</p>
-              {t.items_text && <p className="text-caption text-info">{t.items_text}</p>}
+              <p className="relative">{t.complaint}</p>
+              {t.items_text && <p className="relative text-caption text-info">{t.items_text}</p>}
             </div>
           )}
         />
@@ -480,9 +495,12 @@ export function PatientsPage() {
           mobileCard={(p) => (
             <div
               onClick={() => setDetailId(p.id)}
-              className="grid gap-2 rounded-lg border border-border-subtle bg-bg-elevated p-4"
+              className="mp-glass relative grid gap-2 overflow-hidden rounded-2xl p-4"
             >
-              <div className="flex items-center justify-between gap-2">
+              <CardTexture i={0} opacity="opacity-[0.16]" />
+              <SoftBlob className="absolute -top-10 -right-8 size-24" />
+              <CardDecor variant={0} className="absolute -right-3 -bottom-6 h-16 w-16 opacity-50 text-pmi-600" />
+              <div className="relative flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-3">
                   <Avatar name={p.full_name} />
                   <div className="min-w-0">
