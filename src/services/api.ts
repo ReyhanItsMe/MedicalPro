@@ -10,6 +10,8 @@ const toError = (e: unknown): CoreError =>
     : { kind: 'internal', message: typeof e === 'string' ? e : 'Terjadi kesalahan tak terduga' }
 
 async function dev<T>(path: string, init?: RequestInit): Promise<T> {
+  // Pengaman mode preview: jangan pernah menyentuh jaringan devserver Rust.
+  if (MOCK_BACKEND) throw { kind: 'business', message: 'Mode preview: backend Rust tidak tersedia' } as CoreError
   const r = await fetch(path, init)
   if (!r.ok) throw await r.json()
   return r.json()

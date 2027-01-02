@@ -50,6 +50,18 @@ cargo run --no-default-features --example devserver -- /tmp/medpro-dev 1430
 
 Buka `http://127.0.0.1:1430` di browser.
 
+### Preview Frontend-Only tanpa Backend Rust (Mode Mock)
+
+```bash
+npm run dev:mock   # vite --mode mock (VITE_MOCK_BACKEND=1 dari .env.mock)
+```
+
+Buka `http://localhost:1420` — semua perintah inti dijawab data dummy rapi
+(`src/services/mock.ts`) tanpa menyentuh port 1430. Bila browser masih
+memanggil `/dev/invoke` (bundel lama ter-cache), paksa dengan
+`http://localhost:1420/?mock` dan cek DevTools untuk penanda
+`[MedicalPro] Mode preview mock aktif`.
+
 ## Build & Rilis (Fokus Android)
 
 Pipeline utama ada di `.github/workflows/build.yml` dan hanya membangun **Android universal APK**.

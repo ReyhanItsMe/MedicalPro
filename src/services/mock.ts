@@ -56,8 +56,21 @@ import type {
   VolunteerLink,
 } from '@/types'
 
-export const MOCK_BACKEND =
-  import.meta.env.VITE_MOCK_BACKEND === '1' || import.meta.env.MODE === 'mock'
+// Deteksi berlapis supaya tidak pernah gagal diam-diam:
+// 1) flag env dari `.env.mock` (npm run dev:mock) — diganti statis oleh Vite,
+// 2) nama mode `mock`,
+// 3) paksa lewat URL `?mock` (berguna saat cache browser menyimpan bundel lama).
+const envFlag = import.meta.env?.VITE_MOCK_BACKEND === '1'
+const modeFlag = import.meta.env?.MODE === 'mock'
+const urlFlag =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mock')
+
+export const MOCK_BACKEND = envFlag || modeFlag || urlFlag
+
+if (MOCK_BACKEND && typeof console !== 'undefined') {
+  // Penanda di DevTools: kalau baris ini TIDAK muncul berarti browser memakai bundel lama (cache).
+  console.info('[MedicalPro] Mode preview mock aktif — backend Rust tidak dipanggil')
+}
 
 type Args = Record<string, unknown>
 type Handler = (a: Args) => unknown
