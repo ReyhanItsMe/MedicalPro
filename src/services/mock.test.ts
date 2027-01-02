@@ -102,6 +102,19 @@ describe('services/mock', () => {
     expect(foto.startsWith('data:image/')).toBe(true)
   })
 
+  it('volunteer.list mengembalikan relawan penuh dengan jadwal (dipakai DutyPage)', async () => {
+    const vols = await mockCall<{ id: number; full_name: string; schedules: { day_of_week: number; start_time: string }[]; role_title: string; is_advisor: number; whatsapp: string | null }[]>('volunteer.list')
+    expect(vols.length).toBeGreaterThan(0)
+    for (const v of vols) {
+      expect(Array.isArray(v.schedules)).toBe(true)
+      expect(typeof v.role_title).toBe('string')
+      expect([0, 1]).toContain(v.is_advisor)
+    }
+    const adaJadwal = vols.filter((v) => v.schedules.length > 0)
+    expect(adaJadwal.length).toBeGreaterThan(0)
+    expect(vols.some((v) => v.is_advisor === 1)).toBe(true)
+  })
+
   it('filter pencarian pasien & barang bekerja', async () => {
     const pasien = await mockCall<{ full_name: string }[]>('patient.list', { search: 'nadia' })
     expect(pasien).toHaveLength(1)

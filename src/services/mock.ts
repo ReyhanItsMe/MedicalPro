@@ -52,6 +52,7 @@ import type {
   Stats,
   StatsFull,
   Treatment,
+  Volunteer,
   VolunteerDetail,
   VolunteerLink,
 } from '@/types'
@@ -292,6 +293,28 @@ const VOLUNTEER_LINKS: VolunteerLink[] = [
   { id: 5, patient_id: 8, full_name: 'Salma Nabila', is_active: 1 },
   { id: 6, patient_id: 10, full_name: 'Keisha Anindya', is_active: 1 },
 ]
+
+/** `volunteer.list` asli mengembalikan objek penuh (kontrak Volunteer) — dipakai DutyPage & PatientsPage. */
+const VOLUNTEERS: Volunteer[] = VOLUNTEER_LINKS.map((link, idx) => {
+  const p = PATIENTS.find((x) => x.id === link.patient_id)
+  const advisor = idx === 0
+  return {
+    id: link.id,
+    patient_id: link.patient_id,
+    qr_code: p?.qr_code ?? null,
+    full_name: link.full_name,
+    class_name: p?.class_name ?? null,
+    whatsapp: p?.wali_phone ?? null,
+    photo_path: null,
+    role_title: advisor ? 'Pembimbing UKS' : 'Relawan UKS',
+    grade_level: p?.class_name ?? null,
+    is_advisor: advisor ? 1 : 0,
+    advisor_note: advisor ? 'Pendamping jaga pagi & penanggung jawab alat' : null,
+    joined_at: '2026-07-21',
+    notes: null,
+    schedules: VOLUNTEER_SCHEDULES[link.id] ?? [],
+  }
+})
 
 // ---------- kunjungan (14 hari terakhir, sebagian masih istirahat) ----------
 const treat = (id: number, p: Patient, day: string, masuk: string, complaint: string, action: string | null, status: Treatment['status'], extra: Partial<Treatment> = {}): Treatment => {
@@ -814,7 +837,7 @@ const HANDLERS: Record<string, Handler> = {
   'treatment.delete': () => ({}),
 
   // relawan & piket & sanksi
-  'volunteer.list': () => VOLUNTEER_LINKS,
+  'volunteer.list': () => VOLUNTEERS,
   'volunteer.detail': (a) => volunteerDetail(asNum(a.id, 1)),
   'volunteer.save': () => ({}),
   'volunteer.delete': () => ({}),
