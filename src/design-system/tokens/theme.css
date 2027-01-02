@@ -496,12 +496,3 @@ html.mp-no-anim .mp-beat { animation: none; }
   border: 1px solid rgb(255 255 255 / 0.65);
 }
 
-/* Indikator tab aktif di dock bawah (digambar framer layoutId — transform saja) */
-.mp-dock-indicator {
-  position: absolute;
-  bottom: 7px;
-  height: 3px;
-  width: 22px;
-  border-radius: 999px;
-  background: var(--color-pmi-600);
-}

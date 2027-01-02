@@ -21,7 +21,6 @@ import { spring } from '@/design-system/motion'
 import { useSfx } from '@/design-system/sound/useSfx'
 import { cx } from '@/lib/format'
 import { go, openCalendar, openNetwork, useUi, type Page } from '@/stores/ui'
-import { usePrefs } from '@/stores/prefs'
 import { CustomModal } from '../CustomModal'
 
 /**
@@ -58,8 +57,6 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
   const [more, setMore] = useState(false)
   const wide = useWide()
   const play = useSfx()
-  // Toggle Animasi & Efek: indikator aktif berpindah halus bila menyala.
-  const anim = usePrefs((s) => s.animations)
 
   const pick = (p: Page, section?: string) => {
     play('tab_switch')
@@ -84,14 +81,6 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
       >
         <Icon as={item.icon} size={20} />
         <span>{item.label}</span>
-        {/* Indikator aktif: garis kecil di bawah label (berpindah halus antar tab) */}
-        {active && (
-          <motion.span
-            layoutId={anim ? 'dock-indicator' : undefined}
-            transition={spring.snappy}
-            className="mp-dock-indicator"
-          />
-        )}
       </button>
     )
   }
@@ -127,13 +116,6 @@ export function BottomNavBar({ onQuickScan }: { onQuickScan: () => void }) {
           >
             <Icon as={Menu} size={20} />
             <span>Lainnya</span>
-            {moreActive && (
-              <motion.span
-                layoutId={anim ? 'dock-indicator' : undefined}
-                transition={spring.snappy}
-                className="mp-dock-indicator"
-              />
-            )}
           </button>
         </div>
         {/* Tombol QR utama: lingkaran besar gradien merah, lebih tinggi dari kapsul */}

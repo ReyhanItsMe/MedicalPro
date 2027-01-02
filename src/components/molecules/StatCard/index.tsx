@@ -8,12 +8,12 @@ import { cx, type Tone } from '@/lib/format'
 
 /** Aksen dekor per kategori (Modern Floating Soft UI): bentuk abstrak + warna pastel. */
 const DECOR: Record<Tone, { variant: number; tint: string }> = {
-  pmi: { variant: 0, tint: 'text-pmi-600/12' },
-  success: { variant: 1, tint: 'text-success/12' },
-  warning: { variant: 3, tint: 'text-warning/12' },
-  danger: { variant: 3, tint: 'text-danger/12' },
-  info: { variant: 2, tint: 'text-info/12' },
-  neutral: { variant: 0, tint: 'text-text-secondary/12' },
+  pmi: { variant: 0, tint: 'text-pmi-600' },
+  success: { variant: 1, tint: 'text-success' },
+  warning: { variant: 3, tint: 'text-warning' },
+  danger: { variant: 3, tint: 'text-danger' },
+  info: { variant: 2, tint: 'text-info' },
+  neutral: { variant: 0, tint: 'text-text-secondary' },
 }
 
 interface Props {
