@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { CoreError, CoreEvent } from '@/types'
 import { inTauri } from './platform'
+import { MOCK_BACKEND, mockCall, mockOnEvent } from './mock'
 
 const toError = (e: unknown): CoreError =>
   e && typeof e === 'object' && 'kind' in e && 'message' in e
@@ -17,6 +18,7 @@ async function dev<T>(path: string, init?: RequestInit): Promise<T> {
 /** Satu pintu ke inti Rust. `requestId` membuat mutasi aman dikirim ulang. */
 export async function call<T>(cmd: string, args: object = {}, requestId?: string): Promise<T> {
   try {
+    if (MOCK_BACKEND) return await mockCall<T>(cmd, args)
     if (inTauri) return await invoke<T>('core_invoke', { cmd, args, requestId })
     return await dev<T>('/dev/invoke', {
       method: 'POST',
@@ -29,6 +31,7 @@ export async function call<T>(cmd: string, args: object = {}, requestId?: string
 }
 
 export function onEvent(fn: (e: CoreEvent) => void) {
+  if (MOCK_BACKEND) return mockOnEvent()
   if (inTauri) {
     const off = listen<CoreEvent>('medpro', (e) => fn(e.payload))
     return () => void off.then((f) => f())
@@ -82,6 +85,12 @@ export async function saveFile(name: string, blob: Blob): Promise<boolean> {
 
 export async function saveBackup(): Promise<boolean> {
   try {
+    if (MOCK_BACKEND) {
+      // Preview: backup nyata butuh SQLite — tulis berkas contoh agar alur tombol terasa.
+      const isi = JSON.stringify({ preview: true, generated_at: new Date().toISOString() }, null, 2)
+      download('MedicalPro-backup-PREVIEW.json', new Blob([isi], { type: 'application/json' }))
+      return true
+    }
     if (inTauri) return await invoke<boolean>('save_backup')
     const r = await fetch('/dev/backup')
     if (!r.ok) throw await r.json()
@@ -95,6 +104,11 @@ export async function saveBackup(): Promise<boolean> {
 /** Backup Cloud ke Lokal: tarik semua data Cloud lalu simpan `.medpro-backup`. */
 export async function saveCloudBackup(): Promise<boolean> {
   try {
+    if (MOCK_BACKEND) {
+      const isi = JSON.stringify({ preview: true, source: 'cloud', generated_at: new Date().toISOString() }, null, 2)
+      download('MedicalPro-cloud-backup-PREVIEW.json', new Blob([isi], { type: 'application/json' }))
+      return true
+    }
     if (inTauri) return await invoke<boolean>('save_cloud_backup')
     const r = await fetch('/dev/cloud-backup')
     if (!r.ok) throw await r.json()
@@ -116,6 +130,11 @@ const pickFile = () =>
 
 export async function restoreBackup(): Promise<boolean> {
   try {
+    if (MOCK_BACKEND) {
+      // Preview tanpa inti Rust: pemulihan tak ada yang dituju, jadi sampaikan dengan rapi.
+      const err: CoreError = { kind: 'business', message: 'Mode preview: pemulihan backup tidak tersedia' }
+      throw err
+    }
     if (inTauri) return await invoke<boolean>('restore_backup')
     const f = await pickFile()
     return f ? await dev<boolean>('/dev/restore', { method: 'POST', body: f }) : false
